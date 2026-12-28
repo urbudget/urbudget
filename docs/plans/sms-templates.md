@@ -1,5 +1,7 @@
 # Bank texts: templates written by the assistant, reviewed by the assistant
 
+> **1.2.0 update** — [Optional assistance and the on-device reader](../reviews/2026-12-27-optional-sms.md) supersede the original requirement for assistant review of every purchase. The plan below records the earlier implementation.
+
 **Status:** implemented, phases 1–4: templates are written, kept and used for the review lane;
 trusted skip templates and the code filter keep junk on the phone; requests are sized by lane;
 payees have their own table; accuracy shows on rows and in the formats list; drift and

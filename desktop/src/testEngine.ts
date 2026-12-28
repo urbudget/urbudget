@@ -57,6 +57,8 @@ type Api = typeof api;
 export const engineApi = {
   engineRead: ((budget: Budget, method: string, params?: Record<string, unknown>, signal?: AbortSignal, steps?: Step[]) =>
     answered(signal, () => engineRead(budget, method, params, steps))) as Api["engineRead"],
+  budgetPlan: ((budget: Budget, today: string, from: string, to: string, signal?: AbortSignal, spending?: string, steps?: Step[]) =>
+    answered(signal, () => engineRead(budget, "budget_plan", { today, from, to, spending }, steps))) as Api["budgetPlan"],
   payeeChoices: ((budget: Budget, signal?: AbortSignal) => answered(signal, () => engineRead(budget, "payeeChoices"))) as Api["payeeChoices"],
   needsCategory: ((budget: Budget, asOfDate: string, signal?: AbortSignal) =>
     answered(signal, () => engineRead(budget, "needsCategory", { asOfDate }))) as Api["needsCategory"],

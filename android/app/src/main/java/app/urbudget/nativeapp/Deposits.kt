@@ -118,8 +118,8 @@ internal object Deposits {
 
     // ---------- Words ----------
 
-    /** 450 is "4.50%". */
-    fun certificateRate(basisPoints: Long) = rate(basisPoints / 100.0, 2)
+    /** A certificate's rate, or null where it was given none: only the profit to expect. */
+    fun certificateRate(row: JSONObject): String? = row.optLong("ratePpm").takeIf { it > 0 }?.let(::savingsRate)
     /** 42000 is "4.20%", 41375 is "4.1375%". */
     fun savingsRate(ppm: Long) = rate(ppm / 10_000.0, 4)
     fun yieldRate(row: JSONObject): String? = if (row.isNull("yieldPercent")) null else rate(row.optDouble("yieldPercent"), 2)
@@ -254,7 +254,7 @@ internal object Deposits {
             issues = issues, certificates = active.map { row -> certificate(row, currency, issues.firstOrNull { it.key == row.text("id") && it.brief != null }, name) },
             upcoming = report.rows("upcoming").filterNot { it.optBoolean("due") }.let { ahead -> if (ahead.all { it.optBoolean("maturity") }) emptyList() else ahead }
                 .mapIndexed { i, row -> upcoming(row, i, currency) },
-            year = listOf(R.string.deposit_new_deposits to totals.optLong("placed"), R.string.deposit_principal_returned to totals.optLong("returned"),
+            year = listOf(R.string.deposit_new_certificates to totals.optLong("placed"), R.string.deposit_principal_returned to totals.optLong("returned"),
                 R.string.deposit_profit_paid_out to totals.optLong("distributed"), R.string.deposit_profit_kept_in to totals.optLong("retained"),
                 R.string.loan_fee_fees to -totals.optLong("fees")).filter { it.second != 0L }.map { (label, amount) -> DepositLine("year:$label", Words[label], value = money(amount)) }
                 .let { flows -> if (flows.isEmpty() && gain == 0L) flows else flows + DepositLine("year:net", Words[R.string.deposit_net_earnings], value = Money.signed(gain, currency), tone = tone(gain), total = true) },
@@ -269,7 +269,7 @@ internal object Deposits {
 
     /** A certificate as its account lists it: its rate stands beside its last day. */
     private fun line(row: JSONObject, currency: String) = line(row, currency, null,
-        Money.joined(listOfNotNull(row.optLong("rate").takeIf { it > 0 }?.let(::certificateRate), ends(row))))
+        Money.joined(listOfNotNull(certificateRate(row), ends(row))))
 
     fun line(row: JSONObject, currency: String, detail: String?, ends: String): CertificateLine {
         val next = row.optJSONObject("next")
@@ -290,7 +290,7 @@ internal object Deposits {
         val free = unlinked(row)
         return CertificateCard(
             id = line.id, name = line.name, amount = line.amount,
-            rate = row.optLong("rate").takeIf { it > 0 }?.let(::certificateRate), progress = line.progress,
+            rate = certificateRate(row), progress = line.progress,
             start = Money.date(row.text("start")), maturity = Money.date(row.text("maturity")),
             standing = line.standing, attention = line.due || line.soon, due = line.due,
             issue = issue, outcome = outcome(row, name),

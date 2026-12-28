@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { setAuthoringLimit } from "./budgetFeatures";
 import { engineCall } from "./engineCall";
 import { apply, diff, type Patch } from "./patch";
 import type { Step } from "./steps";
@@ -120,7 +121,9 @@ export const reset = <T>(method: string, params: Record<string, unknown>, budget
   queue(async () => {
     try {
       const result = await engineCall<T>(method, params);
-      synced = budget(result) ?? (clearOnNull ? null : synced);
+      const opened = budget(result);
+      setAuthoringLimit(opened, result);
+      synced = opened ?? (clearOnNull ? null : synced);
       return result;
     } catch (e) {
       synced = null;
@@ -174,9 +177,11 @@ const edited = <T extends object = object>(base: Budget, method: string, params:
     if (!change) {
       synced = null;
       const fresh = await engineCall<Snapshot & HistoryStatus>("load_budget", loadArgs());
+      setAuthoringLimit(fresh.budget, fresh);
       synced = fresh.budget;
       return { ...reply, ...fresh, patch: {}, summary: null };
     }
+    setAuthoringLimit(change.budget, reply, base);
     synced = change.budget;
     return { ...reply, ...change };
   });
@@ -217,11 +222,13 @@ export const api = {
           const reply = await engineCall<RefreshReply>("load_budget", { ...loadArgs(), sinceToken: revision.from });
           const snapshot = receivedSnapshot(base, revision.from, revision.to, reply);
           if (snapshot) {
+            setAuthoringLimit(snapshot.budget, snapshot);
             synced = snapshot.budget;
             return snapshot;
           }
         }
         const snapshot = await engineCall<OpenSnapshot>("load_budget", loadArgs());
+        setAuthoringLimit(snapshot.budget, snapshot);
         synced = snapshot.budget;
         return snapshot;
       } catch (e) {
@@ -293,8 +300,14 @@ export const api = {
   secretStore: () => invoke<string | null>("secret_store"),
   library: () => libraryCall<LibrarySnapshot>("library_snapshot"),
   listBudgets: async () => (await libraryCall<LibrarySnapshot>("library_snapshot")).entries,
-  libraryAction: async (action: "trash" | "restore" | "evict" | "recover", id: string, previousSecret?: string) => {
+  libraryAction: async (action: "trash" | "restore" | "evict" | "recover" | "purge", id: string, previousSecret?: string) => {
     const result = await libraryCall<LibraryMutation>("library_" + action, previousSecret ? { id, previousSecret } : { id });
+    window.dispatchEvent(new Event("urbudget-library-changed"));
+    return result;
+  },
+  /** Deletes for good the budgets put in Trash on this device; the ones it couldn't are in `failed`. */
+  emptyTrash: async () => {
+    const result = await libraryCall<LibraryMutation & { deleted: number; failed: { id: string; error: string }[] }>("library_empty_trash");
     window.dispatchEvent(new Event("urbudget-library-changed"));
     return result;
   },
@@ -377,6 +390,11 @@ export const api = {
    * budget up first). */
   restoreBackup: (budget: Budget, expectedToken: string) =>
     reset<Snapshot & HistoryStatus>("restore_budget", { budget, expectedToken, light: true }, (s) => s.budget),
+  /** The open budget's backups folder, newest first: the database copies and the phones' .json ones. */
+  listBackups: () => engineCall<Backup[]>("list_backups"),
+  /** `restoreBackup` with one of those files. */
+  restoreBackupFile: (path: string, expectedToken: string) =>
+    reset<Snapshot & HistoryStatus>("restore_backup_file", { path, expectedToken, light: true }, (s) => s.budget),
   // Exports open a save panel in Downloads and return where the file went, or null when cancelled.
   // While amounts are hidden each asks first (privacy.ts): the file has the real figures. No is a cancel.
   export: (budget: Budget) => asked(() => read<string | null>(budget, "export_budget")),
@@ -510,6 +528,7 @@ export const api = {
 };
 
 export type OpenSnapshot = Omit<Snapshot, "budget"> & { budget: Budget | null };
+export type Backup = { name: string; path: string; bytes: number };
 export type LibrarySnapshot = { hasSavedWork?: boolean; firstRun?: boolean; version: string; activeId: string | null; entries: BudgetListing[] };
 export type LibraryMutation = { library: LibrarySnapshot; active: OpenSnapshot | null; recoveredId?: string };
 export type BudgetListing = {
@@ -574,6 +593,8 @@ export type Report = {
 };
 
 export type BankRow = {
+  filing?: { group?: string | null; suggestion: import("./BankCategories").FilingSuggestion | null };
+  reviewedFiling?: import("./BankCategories").FilingPick;
   id: string;
   date: string;
   payee: string;

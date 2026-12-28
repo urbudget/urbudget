@@ -8,7 +8,7 @@ enum AccountTypes {
     static let all: [(id: String, label: String)] = [
         ("checking", String(localized: "Checking")), ("savings", String(localized: "Savings")), ("cash", String(localized: "Cash")),
         ("creditCard", String(localized: "Credit card")), ("lineOfCredit", String(localized: "Line of credit")),
-        ("investment", String(localized: "Investment")), ("termDeposit", String(localized: "Term deposits")), ("retirement", String(localized: "Retirement")),
+        ("investment", String(localized: "Investment")), ("termDeposit", String(localized: "Term deposit")), ("retirement", String(localized: "Retirement")),
         ("mortgage", String(localized: "Mortgage")), ("autoLoan", String(localized: "Auto loan")),
         ("studentLoan", String(localized: "Student loan")), ("personalLoan", String(localized: "Personal loan")),
         ("medicalDebt", String(localized: "Medical debt")), ("property", String(localized: "Property")),

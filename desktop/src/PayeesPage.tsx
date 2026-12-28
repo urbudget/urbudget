@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useEditorCheckpoint } from "./editorCheckpoint";
+import { LeaveGuard } from "./forms";
+import { CancelButton, Unsaved } from "./Unsaved";
 import { api } from "./bridge";
 import { workflow } from "./steps";
 import type { Transform } from "./useBudget";
@@ -26,6 +28,8 @@ type Props = {
   edit: (fn: (b: Budget) => void) => void;
   transform: Transform;
   undo?: () => void;
+  /** Opens a transaction in its account's register. */
+  onOpen?: (transaction: { transactionId: string; accountId: string }) => void;
 };
 type Rule = NonNullable<Budget["payeeRules"]>[number];
 
@@ -99,7 +103,7 @@ export function Payees(props: Props) {
   );
 }
 
-function PayeeManager({ budgetId = "", budget, transform, undo, payees }: Props & { payees: PayeeRow[] }) {
+function PayeeManager({ budgetId = "", budget, transform, undo, onOpen, payees }: Props & { payees: PayeeRow[] }) {
   const toast = useToast();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -362,8 +366,16 @@ function PayeeManager({ budgetId = "", budget, transform, undo, payees }: Props 
               <table className="data-table">
                 <tbody>
                   {recent.map((tx) => (
-                    <tr key={tx.transactionId}>
-                      <td>{formatDate(tx.date)}</td>
+                    <tr key={tx.transactionId} className={onOpen && "opens"} onClick={() => onOpen?.(tx)}>
+                      <td>
+                        {onOpen ? (
+                          <button type="button" className="link-button" aria-label={t("Open the transaction on {date}", { date: formatDate(tx.date) })}>
+                            {formatDate(tx.date)}
+                          </button>
+                        ) : (
+                          formatDate(tx.date)
+                        )}
+                      </td>
                       <td className="muted payee-account">{accountName.get(tx.accountId)}</td>
                       <td>{lineName(tx)}</td>
                       <td className={`num ${tone(tx.amount)}`}>{money(tx.amount)}</td>
@@ -552,6 +564,8 @@ function RuleEditor({
     setError("");
   };
   return (
+    <LeaveGuard close={() => { draft.discard(); onCancel?.(); }}>
+    <Unsaved draft={[match, payee, category, child]} />
     <form className="rule-editor" onSubmit={(e) => void submit(e)} aria-label={initial ? t("Edit rule") : t("New rule")}>
       <label>
         {t("When the bank payee contains")}
@@ -583,11 +597,7 @@ function RuleEditor({
       </div>
       <ChildSelect budget={budget} parent={category} value={child} onChange={setChild} label={t("Subcategory")} name={t("Rule subcategory")} />
       <div className="rule-editor-actions">
-        {onCancel && (
-          <button type="button" className="secondary" onClick={() => { draft.discard(); onCancel?.(); }}>
-            {t("Cancel")}
-          </button>
-        )}
+        {onCancel && <CancelButton />}
         <button className="primary" disabled={busy}>
           {initial ? t("Save rule") : (
             <>
@@ -602,6 +612,7 @@ function RuleEditor({
         </p>
       )}
     </form>
+    </LeaveGuard>
   );
 }
 

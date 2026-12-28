@@ -103,7 +103,7 @@ struct ArrangeCategoriesView: View {
     @State private var picking = false
     @State private var addingGroup = false
     @State private var newGroup = ""
-    @State private var discarding = false
+    @State private var edits = FormEdits()
     @State private var saving = false
     @State private var error: String?
 
@@ -162,18 +162,10 @@ struct ArrangeCategoriesView: View {
             .navigationTitle("Arrange categories")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { if changed { discarding = true } else { dismiss() } }
-                }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     SaveButton(title: String(localized: "Done"), saving: saving) { save() }
                 }
-            }
-            .confirmationDialog("Discard your changes?", isPresented: $discarding, titleVisibility: .visible) {
-                Button("Discard", role: .destructive) { dismiss() }
-                Button("Keep editing", role: .cancel) {}
-            } message: {
-                Text("Your new arrangement isn’t saved.")
             }
             .sheet(isPresented: $picking) {
                 let ids = selectedIds
@@ -197,7 +189,8 @@ struct ArrangeCategoriesView: View {
                 Button("Cancel", role: .cancel) {}
             }
         }
-        .interactiveDismissDisabled(changed)
+        .onChange(of: changed, initial: true) { _, changed in edits.mark(changed) }
+        .asksBeforeDiscarding(edits, saving: saving)
     }
 
     private func edit(_ next: [ArrangeGroup]) {

@@ -39,6 +39,7 @@ import { LessonDialog } from "./GuideLearn";
 import { CheckinDialog } from "./GuideHabit";
 import { usePref } from "./prefs";
 import { SlowSpinner, usePageData, useToast } from "./ui";
+import { useAmountsHidden } from "./ui/privacy";
 import { msg, t, useLanguage } from "./i18n";
 import { today, type Budget } from "./types";
 import "./guide.css";
@@ -327,8 +328,8 @@ export type BudgetAction =
   | { kind: "view"; view: "overspent" | "underfunded"; categoryIds?: string[]; month?: string; categoryId?: undefined }
   // Search's Back (Request 57): the page as it was when search was opened over it.
   | { kind: "restore"; state: BudgetPageState; categoryId?: undefined }
-  // The table itself, from the Budget calendar or a category's plan.
-  | { kind: "table"; categoryId?: undefined };
+  // The table itself, from the Budget calendar or a category's plan; or the calendar.
+  | { kind: "table" | "calendar"; categoryId?: undefined };
 const BUDGET_ACTION = "lb:guide:budget-action";
 let pending: BudgetAction | null = null;
 /** Asks Budget to cover, assign or fund; kept until Budget is there to take it. */
@@ -419,6 +420,7 @@ export function GuideTipCard({
   budget,
   month,
   hidden,
+  covered = [],
   onCover,
   onAssign,
   onFund,
@@ -428,9 +430,11 @@ export function GuideTipCard({
   month: string;
   /** No tips here (the practice budget, whose bar has the place). */
   hidden?: boolean;
+  /** Tips the page says already (Needs you): none of these shows, and none counts as seen for it. */
+  covered?: string[];
   /**
    * Which tip shows now, null for none, undefined until that's known: the page shows its other
-   * guide cards only when there's no tip, and leaves out what the tip already says.
+   * guide cards only when there's no tip.
    */
   onShown?: (id: string | null | undefined) => void;
   /** Opens moving money into an overspent category. */
@@ -443,7 +447,8 @@ export function GuideTipCard({
   const [tips] = usePref("tips");
   const toast = useToast();
   const actions = useGuideActions();
-  const tip = useTip(budget, month, !!tips && !hidden && month === today().slice(0, 7));
+  const due = useTip(budget, month, !!tips && !hidden && month === today().slice(0, 7));
+  const tip = due && covered.includes(due.id) ? null : due;
   const shown = tip === undefined ? undefined : (tip?.id ?? null);
   useEffect(() => onShown?.(shown), [shown]);
   if (!tip) return null;
@@ -460,9 +465,8 @@ export function GuideTipCard({
     <section className="guide-tip" aria-label={tip.title}>
       <Lightbulb className="guide-tip-icon" size={18} aria-hidden />
       <div className="guide-tip-body">
-        <strong>{tip.title}</strong>
         <p>
-          <PhraseText phrase={phrase} />
+          <strong>{tip.title}</strong> <span><PhraseText phrase={phrase} /></span>
         </p>
         <div className="guide-tip-actions">
           <button className="primary small" onClick={() => run(tip.action)}>
@@ -484,6 +488,7 @@ export function GuideTipCard({
 
 /** How a number adds up: the lines, the total, what it means, and what to do. */
 export function ExplainView({ explanation, act, learn, lines = true }: { explanation: Explanation; act?: () => void; learn: () => void; lines?: boolean }) {
+  const hidden = useAmountsHidden();
   const show = (cents: number) => money(cents, { symbol: true });
   return (
     <div className="guide-explain">
@@ -497,7 +502,7 @@ export function ExplainView({ explanation, act, learn, lines = true }: { explana
           ))}
           <div role="row" className="guide-row guide-total">
             <span role="cell">{explanation.total.label}</span>
-            <span role="cell" className={`guide-amount${explanation.total.amount < 0 ? " negative" : ""}`}>{show(explanation.total.amount)}</span>
+            <span role="cell" className={`guide-amount${explanation.total.amount < 0 && !hidden ? " negative" : ""}`}>{show(explanation.total.amount)}</span>
           </div>
         </div>
       )}

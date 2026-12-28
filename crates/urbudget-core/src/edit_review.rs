@@ -57,12 +57,14 @@ pub struct Upgrade {
 /// Bound into the preview key independently of the language used to show it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum SyncImpact { Held, OlderDevices }
+pub enum SyncImpact { OlderDevices }
+
+/// A valid review key alone cannot authorize a remote format change.
+pub const RESERVE_UPGRADE: &str = "UPGRADE_RESERVATION_REQUIRED";
 
 impl SyncImpact {
     fn message(self) -> String {
         match self {
-            Self::Held => t!("Saving this change will pause sync for this budget. This and later edits will stay on this device until the new sync format is available. Cancel to keep syncing."),
             Self::OlderDevices => t!("After this change, older apps will need an update to sync this budget. Your other budgets will keep syncing."),
         }
     }

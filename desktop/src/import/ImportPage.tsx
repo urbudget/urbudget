@@ -47,6 +47,7 @@ const NO_CHOICES: ReviewChoices = { picked: {} };
  */
 export function ImportPage({
   budget,
+  available,
   budgetId,
   state,
   onState,
@@ -57,6 +58,8 @@ export function ImportPage({
   onFixWithAssistant,
 }: {
   budget: Budget;
+  /** This month's available amounts, beside categories in the review. */
+  available?: Map<string, number>;
   budgetId: string;
   state: ImportState;
   onState: (next: ImportState | ((was: ImportState) => ImportState)) => void;
@@ -423,6 +426,7 @@ export function ImportPage({
         <div className="import-stage" key="review">
           <ImportReview
             budget={budget}
+            available={available}
             rows={reviewed.rows}
             busy={busy}
             icon={<FileText size={18} aria-hidden />}

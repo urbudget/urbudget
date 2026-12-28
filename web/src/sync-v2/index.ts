@@ -8,7 +8,7 @@ import { refreshGooglePurchases } from "../billing/google";
 import { syncActive } from "../sync";
 import { ApiError, now, rateLimit, writeQuotaExceeded } from "../util";
 import { counter, hasBlob, manifestDigest, parseCancellationManifest, parseManifest, sealedKey, validId, validRecovery, type Head, type Manifest } from "./protocol";
-import { account, bootstrapAccount, cancelUnprepared, effects, receiptFor, finish, headJson, installation, mutationState, prepare, register, requireProtocolAccess, requirePublication, staged, statement } from "./repository";
+import { reserveUpgrade, upgradeReservations, account, bootstrapAccount, cancelUnprepared, effects, receiptFor, finish, headJson, installation, mutationState, prepare, register, requireProtocolAccess, requirePublication, staged, statement } from "./repository";
 import { uploadCiphertext } from "./upload";
 
 export const syncV2 = new Hono<AppEnv>();
@@ -65,6 +65,18 @@ syncV2.get("/live", async c => {
     generation: a.key_generation, session: c.get("session").id });
 });
 
+// Explicit user consent precedes this call. No encrypted object, cursor,
+// installation sequence or readable format changes until the normal commit.
+syncV2.post("/upgrade/reserve", async c => {
+  const id = installationId(c), a = await scope(c);
+  const { budgetId, incarnation } = await jsonBody(c.req.raw, 1024);
+  if (!capable(c) || !a.key_generation || !validId(budgetId) || !validId(incarnation))
+    throw new ApiError(400, "invalid_scope", "A current private budget is required.");
+  await rateLimit(c.env.DB, `sync-upgrade:${user(c)}`, 120, 3600);
+  await reserveUpgrade(c.env, user(c), id, budgetId, incarnation, a.key_generation, a.catalog_epoch);
+  return c.json({accountId:user(c),budgetId,incarnation,keyGeneration:a.key_generation,catalogEpoch:a.catalog_epoch});
+});
+
 syncV2.get("/bootstrap", async c => {
   // Clients gate new publication on bootstrap, so renewal verification must run
   // here too. The shared refresh is leased, cached and bounded to three seconds.
@@ -99,8 +111,10 @@ syncV2.get("/bootstrap", async c => {
     // Old builds must continue sending compatible snapshots. Only a client
     // which understands budgetUpgrades can select a checkpoint on demand.
     budgetUpgrades: capable(c) && c.env.SYNC_EFFECTS_ENABLED === "budget" && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1" ? 1 : 0,
+    upgradeReservations: capable(c) && a?.protocol === 2
+      ? await upgradeReservations(c.env.DB, user(c), a.catalog_epoch) : [],
     olderReaders: moving.olderReaders,
-    snapshotEdits: 1, effects: moving.enabled, waitsForUpdates: moving.waits, convertLegacy: moving.enabled && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
+    deviceReports: 1, snapshotEdits: 1, effects: moving.enabled, waitsForUpdates: moving.waits, convertLegacy: moving.enabled && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
     salt: a?.protocol === 2 ? a.salt : legacy?.salt ?? null, check: a?.protocol === 2 ? a.key_check : legacy?.key_check ?? null,
     // What the key is made from, so a device knows what to ask for: a recovery code the app made
     // ("code") or a passphrase someone chose. `recovery` is a replacement recovery code's copy of the key.
@@ -194,6 +208,16 @@ syncV2.delete("/pairings/:id", async c => {
   return c.json({ ok: true });
 });
 
+// Descriptive only. Capability, identity and key possession have their own
+// protocol checks. In particular, never parse a version to admit a writer.
+function deviceProfile(c: Context<AppEnv>) {
+  const platform = c.req.header("X-Sync-Platform") ?? "";
+  const version = c.req.header("X-Sync-Version") ?? "";
+  if (["android", "ios", "macos", "windows", "linux"].includes(platform)
+      && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version)) return {platform, version};
+  return {platform:null, version:null};
+}
+
 syncV2.post("/installations", async c => {
   const body = await jsonBody(c.req.raw);
   if (!validId(body.installationId)) throw new ApiError(400, "invalid_installation", "Provide a random installation ID.");
@@ -201,15 +225,33 @@ syncV2.post("/installations", async c => {
   const row = await register(c.env, user(c), body.installationId);
   // What the device calls itself, for the account's list of devices. Registering again renames it.
   const device = typeof body.device === "string" ? body.device.trim().slice(0, 64) : "";
-  await statement(c.env.DB, `UPDATE sync_installations_v2 SET device=CASE WHEN $device='' THEN device ELSE $device END,last_seen_at=$at,updated=$capable
-    WHERE user_id=$user AND installation_id=$id AND status='active'`, { user: user(c), id: body.installationId, device, at: now(), capable: capable(c) }).run();
+  await statement(c.env.DB, `UPDATE sync_installations_v2 SET device=CASE WHEN $device='' THEN device ELSE $device END,last_seen_at=$at,updated=$capable,platform=$platform,app_version=$version
+    WHERE user_id=$user AND installation_id=$id AND status='active'`, { user: user(c), id: body.installationId, device, at: now(), capable: capable(c), ...deviceProfile(c) }).run();
   return c.json({ installationId: body.installationId, lastSequence: row.last_sequence, receipt: row.receipt ? JSON.parse(row.receipt) : null });
 });
 syncV2.get("/installations", async c => {
   const rows = await statement(c.env.DB, `SELECT installation_id AS installationId,status,created_at AS createdAt,last_sequence AS lastSequence,device,last_seen_at AS lastSeenAt,updated,
+    platform,app_version AS appVersion,last_synced_at AS lastSyncedAt,
     EXISTS(SELECT 1 FROM sync_staging_v2 s WHERE s.user_id=i.user_id AND s.installation_id=i.installation_id) AS pending
     FROM sync_installations_v2 i WHERE user_id=$user AND status='active' AND cut_off=0 ORDER BY created_at,installation_id`, { user: user(c) }).all();
   return c.json({ installations: rows.results });
+});
+// Optional completion signal. No mutation sequence, device registration or
+// catalog event. A delayed report cannot undo retirement or a key reset.
+syncV2.post("/installations/synced", async c => {
+  const id = installationId(c), a = await scope(c);
+  const profile = deviceProfile(c);
+  if (!capable(c) || !profile.platform || !a.key_generation)
+    throw new ApiError(400, "invalid_device_report", "Missing sync device information.");
+  await statement(c.env.DB, `UPDATE sync_installations_v2 SET last_synced_at=$at
+    WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated=1
+      AND platform=$platform AND app_version=$version
+      AND (last_synced_at IS NULL OR last_synced_at<$at)
+      AND EXISTS (SELECT 1 FROM sync_accounts_v2 WHERE user_id=$user AND protocol=2
+        AND key_generation=$generation AND catalog_epoch=$epoch)
+      AND NOT EXISTS (SELECT 1 FROM sync_staging_v2 WHERE user_id=$user AND installation_id=$id)`,
+    {user:user(c), id, ...profile, generation:a.key_generation, epoch:a.catalog_epoch, at:now()}).run();
+  return c.body(null, 204);
 });
 syncV2.delete("/installations/:id", async c => {
   const id = c.req.param("id");
@@ -242,17 +284,19 @@ syncV2.get("/installations/:id/receipt", async c => {
 async function seen(c: Context<AppEnv>) {
   const id = c.req.header("X-Sync-Installation"), held = c.req.header("X-Sync-Unlocked");
   if (!validId(id) || held === "0") return;
-  const identity = { user: user(c), id, capable: capable(c) };
+  const identity = { user: user(c), id, capable: capable(c), ...deviceProfile(c) };
   try {
-    await statement(c.env.DB, `UPDATE sync_installations_v2 SET last_seen_at=$at,cut_off=0,updated=$capable WHERE user_id=$user AND installation_id=$id AND status='active'
-      AND CASE WHEN cut_off=1 THEN $held=1 ELSE last_seen_at IS NULL OR last_seen_at<$before OR updated<>$capable END`,
+    await statement(c.env.DB, `UPDATE sync_installations_v2 SET last_seen_at=$at,cut_off=0,updated=$capable,
+      platform=$platform,app_version=$version WHERE user_id=$user AND installation_id=$id AND status='active'
+      AND CASE WHEN cut_off=1 THEN $held=1 ELSE last_seen_at IS NULL OR last_seen_at<$before OR updated<>$capable
+        OR platform IS NOT $platform OR app_version IS NOT $version END`,
       { ...identity, at: now(), held: held === "1" ? 1 : 0, before: new Date(Date.now() - 120_000).toISOString() }).run();
   } catch (error) {
     // Presence is optional. A change in capability or return after a key
     // reset is not. Read the durable registration before skipping a touch.
     if (!writeQuotaExceeded(error)) throw error;
     const unchanged = await statement(c.env.DB, `SELECT 1 FROM sync_installations_v2
-      WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated=$capable`, identity).first();
+      WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated=$capable`, {user:identity.user, id, capable:identity.capable}).first();
     if (!unchanged) throw error;
   }
 }

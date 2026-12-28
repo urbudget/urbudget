@@ -82,6 +82,19 @@
       "kapitalerträge",
       "anlageerträge"
     ],
+    "report.savings.balances": [
+      "ersparnisse",
+      "sparbericht",
+      "sparkonten",
+      "verdiente zinsen",
+      "festgeld",
+      "termingeld"
+    ],
+    "report.savings.liquidity": [
+      "liquidität",
+      "jetzt verfügbares geld",
+      "gebundenes geld"
+    ],
     "report.forecast.forecast": [
       "prognose",
       "was steht an",

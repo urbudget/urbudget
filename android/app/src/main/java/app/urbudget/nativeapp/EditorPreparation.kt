@@ -277,7 +277,7 @@ private fun smallBankRow(source: JSONObject): JSONObject = JSONObject().also { r
     }
 }
 
-internal suspend fun bankReviewChoices(rows: List<BankReviewRow>, overrides: Map<Int, String>, allowIdlessDuplicate: Boolean): JSONArray {
+internal suspend fun bankReviewChoices(rows: List<BankReviewRow>, overrides: Map<Int, String>, allowIdlessDuplicate: Boolean, mode: String = "rules", categories: Map<Int, JSONObject> = emptyMap()): JSONArray {
     val context = currentCoroutineContext()
     context.ensureActive()
     val choices = JSONArray()
@@ -296,6 +296,13 @@ internal suspend fun bankReviewChoices(rows: List<BankReviewRow>, overrides: Map
         if (other != null) row.put("transferAccountId", other)
         // The engine's suggestion goes back only with a choice left to it, to be checked again.
         if (overrides[index] != null && row.has("suggestedAction")) row.put("suggestedAction", "")
+        if (decision == "new" && row.has("filing")) {
+            val suggested = row.optJSONObject("filing")?.optJSONObject("suggestion")
+            val picked = categories[index] ?: suggested?.takeIf { mode != "rules" && it.optBoolean("automatic") }?.let {
+                JSONObject().put("source", "history").put("categoryId", it.getString("categoryId")).put("subcategoryId", it.opt("subcategoryId"))
+            }
+            if (picked != null) row.put("reviewedFiling", picked)
+        }
         choices.put(JSONObject().put("row", row).put("action", if (matchId != null) "match" else if (other != null) "new" else decision)
             .put("matchId", matchId ?: JSONObject.NULL))
     }

@@ -337,8 +337,10 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
         }.onFailure { error = it.message }
         Unit
     }
-    UrSheet(close) {
-        SheetHeader(stringResource(R.string.loan_pay_title, loan.text("name")), close, stringResource(R.string.loan_pay_amount, money(pad.cents ?: 0L, currency)), save, enabled = sources.isNotEmpty() && (pad.cents ?: 0L) > 0)
+    // The account it starts on is put in by itself, a moment after it opens.
+    val leave = rememberLeave(changed(from.takeIf { it != startsOn }.orEmpty(), pad.text, date, category, match, costText, component), close)
+    UrSheet(leave) {
+        SheetHeader(stringResource(R.string.loan_pay_title, loan.text("name")), leave, stringResource(R.string.loan_pay_amount, money(pad.cents ?: 0L, currency)), save, enabled = sources.isNotEmpty() && (pad.cents ?: 0L) > 0)
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row { Figure(stringResource(R.string.loan_owed_on_loan), money(owed, currency), Modifier.weight(1f)); Figure(stringResource(R.string.loan_monthly_payment), money(LoanQuote.payment(quote, terms, plan), currency), Modifier.weight(1f)) }

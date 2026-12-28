@@ -2,10 +2,12 @@
 // period, category by category. Months up to this one are what happened; later ones are rolled
 // forward by the engine (plan.rs) from the targets, with scheduled transactions, bills and everyday
 // spending as the Forecast expects them. The plan is the targets: what's changed here is a draft
-// until Apply saves every draft as target changes (targetChanges.ts) in one step, with Undo.
+// until Apply saves every draft (targetChanges.ts) in one step, with Undo: a later month's target,
+// this month's, a category's first one, its kind and dates, all without leaving the page.
 import { ArrowLeft, ChevronLeft, ChevronRight, Undo2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { orderedGroups } from "./categories";
+import { api } from "./bridge";
 import { errorText, shiftMonth } from "./format";
 import { Modal } from "./forms";
 import { list, t, tn } from "./i18n";
@@ -14,7 +16,7 @@ import { Tick } from "./plan/Tick";
 import { CategoryPlan } from "./plan/CategoryPlan";
 import { workflow } from "./steps";
 import type { Transform } from "./useBudget";
-import { MAX_MONTHS, canPlan, drafted, firstMonth, monthsBetween, presetPeriod, presetWords, snoozedMonths, spanMonths, usePlans, draftSteps, type Draft, type PlanFocus, type Preset, type SnoozeSpan, type Spending } from "./plan/model";
+import { MAX_MONTHS, canPlan, coverAll, drafted, firstMonth, monthsBetween, presetPeriod, presetWords, snoozedMonths, spanMonths, usePlans, draftSteps, type Draft, type PlanFocus, type Preset, type SnoozeSpan, type Spending } from "./plan/model";
 import { today, type Budget } from "./types";
 import type { CategorySummary } from "./CategoryRow";
 import { editorCategory } from "./targetChanges";
@@ -37,7 +39,6 @@ export function Planner({
   focus,
   onFocus,
   onClose,
-  onEditTarget,
 }: {
   retained?: PlannerDrafts;
   summaries?: Map<string, CategorySummary>;
@@ -47,8 +48,6 @@ export function Planner({
   focus: PlanFocus;
   onFocus: (focus: PlanFocus) => void;
   onClose: () => void;
-  /** Leaves for the Budget page's target editor for a category, at a month (this month's target). */
-  onEditTarget?: (categoryId: string, month: string) => void;
 }) {
   const day = today();
   const current = day.slice(0, 7);
@@ -73,8 +72,7 @@ export function Planner({
   const saveIncome = async (actions: Record<string, unknown>[]) => void (await transform(actions.map(workflow)));
   const tried = useRef(trial);
   tried.current = trial;
-  const keepTrial = () => {
-    const now = tried.current;
+  const keepTrial = (now = tried.current) => {
     if (now?.length) setSteps((steps) => [...steps, now]);
     setTrial(null);
   };
@@ -185,21 +183,45 @@ export function Planner({
       }
       return [...now, [{ categoryId, snooze }]];
     });
+  // Every category that runs short, covered as one step. What's changed while it's worked out wins.
+  const latest = useRef(steps);
+  latest.current = steps;
+  const cover = async () => {
+    if (!shown) return;
+    setTrial(null);
+    setError(null);
+    const began = steps;
+    try {
+      const batch = await coverAll(editorBudget.categories, shown, committed, async (drafts) =>
+        api.budgetPlan(budget, day, from, to, undefined, spending, await draftSteps(budget, [...committed, ...drafts])),
+      );
+      if (batch.length && latest.current === began) setSteps([...began, batch]);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
   const trying = { trial, working: !!trial && !fresh, onTrial: setTrial, onKeep: keepTrial, onCancel: () => setTrial(null), onRemove: removeChange, onSnooze: snoozeMonths };
   return (
     <div className="planner">
       <div className="planner-scroll" ref={scroller} onScroll={(e) => { if (!onPlan && e.target === e.currentTarget) calendarAt.current = e.currentTarget.scrollTop; }}>
         <div className="planner-head">
-          <div className="planner-top">
-            <button className="link-button planner-back" onClick={back}>
-              <ArrowLeft size={15} aria-hidden /> {toCalendar ? t("Budget calendar") : t("Budget")}
-            </button>
-            {toCalendar && (
-              <button className="icon-button" aria-label={t("Back to the budget")} title={t("Back to the budget")} onClick={close}>
-                <X size={16} />
+          {category ? (
+            <div className="planner-top">
+              <button className="link-button planner-back" onClick={back}>
+                <ArrowLeft size={15} aria-hidden /> {toCalendar ? t("Budget calendar") : t("Budget")}
               </button>
-            )}
-          </div>
+              {toCalendar && (
+                <button className="icon-button" aria-label={t("Back to the budget")} title={t("Back to the budget")} onClick={close}>
+                  <X size={16} />
+                </button>
+              )}
+            </div>
+          ) : (
+            // Beside the title: the calendar's own controls need the room.
+            <button className="icon-button bordered calendar-back" aria-label={t("Back to the budget")} title={t("Back to the budget")} onClick={back}>
+              <ArrowLeft size={16} />
+            </button>
+          )}
           <div className="planner-title">
             <h2>{category ? t("Plan for {name}", { name: category.name }) : t("Budget calendar")}</h2>
             <p>{category ? category.group : t("Every category's targets and money, month by month")}</p>
@@ -271,6 +293,11 @@ export function Planner({
             </button>
           </p>
         )}
+        {error && !steps.length && (
+          <p className="planner-error" role="alert">
+            {error}
+          </p>
+        )}
         {!shown || !saved.data ? (
           <Placeholder height={240} />
         ) : (
@@ -292,7 +319,6 @@ export function Planner({
                 trying={trying}
                 spending={spending}
                 onSpending={setSpending}
-                onEditTarget={onEditTarget && ((month) => onEditTarget(category.id, month))}
                 onDraft={(batch) => {
                   setTrial(null);
                   setSteps((now) => [...now, batch]);
@@ -309,7 +335,7 @@ export function Planner({
                 spending={spending}
                 onSpending={setSpending}
                 onIncome={saveIncome}
-                onEditTarget={onEditTarget}
+                onCover={cover}
                 onMonth={(month) => onFocus({ month })}
                 onCategory={(categoryId, month) => onFocus({ categoryId, month, origin: "calendar" })}
               />

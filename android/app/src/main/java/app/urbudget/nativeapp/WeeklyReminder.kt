@@ -64,7 +64,7 @@ class WeeklyReminder(context: Context, params: WorkerParameters) : CoroutineWork
     companion object {
         private const val WORK = "weekly-checkin"
         private const val CHANNEL = "weekly-checkin"
-        private const val NOTIFICATION = 7101
+        private const val NOTIFICATION = 7103
         /** The reminder a job is for: its time, in epoch milliseconds. */
         private const val OCCURRENCE = "occurrence"
         /** The page a reminder opens (SmsWorker.PAGE): the check-in sheet over Budget, not a page of More. */

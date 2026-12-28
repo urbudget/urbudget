@@ -85,6 +85,7 @@ fn payee_key(raw: &str) -> String {
 pub struct Names<'a> {
     b: &'a Budget,
     history: BankNames,
+    spending: crate::filing::History<'a>,
     learned: HashMap<(String, String), Payee>,
     loose: HashMap<(String, String), Payee>,
     known: KnownPayees,
@@ -103,7 +104,7 @@ pub struct Named {
 impl<'a> Names<'a> {
     pub fn new(b: &'a Budget, learned: &[Payee]) -> Self {
         let loose = learned.iter().map(|p| ((p.sender.clone(), bank_key(&p.raw)), p.clone())).collect();
-        Self { b, history: BankNames::new(b), learned: payee_map(learned), loose, known: KnownPayees::new(b) }
+        Self { b, spending: crate::filing::History::new(b), history: BankNames::new(b), learned: payee_map(learned), loose, known: KnownPayees::new(b) }
     }
     /// The user's payee and category for [raw], the name a text from [sender] (its key) gives, in
     /// a transaction of [amount] (cents, either sign) when it's known.
@@ -140,6 +141,13 @@ impl<'a> Names<'a> {
                 None => (None, false),
             },
         };
+        // Share strong spending evidence with statement reviews without
+        // overriding a rule, a sender-specific correction or an income reading.
+        if rule_category.is_none() && !learned.is_some_and(|p| p.mine) {
+            if let Some(s) = amount.filter(|a| *a < 0).and_then(|a| self.spending.lookup(None, raw, &payee, a.unsigned_abs())).filter(|s| s.automatic) {
+                return Some(Named { payee, category_id: Some(s.category_id), said, check_category: false });
+            }
+        }
         Some(Named { payee, category_id: category, said, check_category: check })
     }
     /// The category if it's one an item can have: an existing spending category, never for a transfer.
@@ -297,7 +305,7 @@ pub fn compile(t: &Template) -> Result<Compiled, String> {
 }
 
 /// A text as templates read it: direction marks gone, spaces collapsed, blank lines dropped.
-fn normalised(body: &str) -> Vec<Vec<char>> {
+pub(crate) fn normalised(body: &str) -> Vec<Vec<char>> {
     body.replace("\r\n", "\n").replace('\r', "\n").lines().map(|line| {
         // Direction marks, and the zero-width space, joiner and byte-order mark some gateways leave in.
         let kept: String = line.chars().filter(|c| !matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}')).collect();
@@ -894,12 +902,15 @@ fn own_money(names: &Names, c: &Compiled, m: &Message, item: &Item) -> bool {
 /// money template's readings the user's own names complete ([own_money]). Every other reading is
 /// reviewed.
 pub fn lanes(b: &Budget, messages: &[Message], templates: &[Template], payees: &[Payee], trusted: &std::collections::HashSet<String>) -> Lanes {
+    with_names(b, messages, templates, trusted, &Names::new(b, payees))
+}
+
+pub(crate) fn with_names(b: &Budget, messages: &[Message], templates: &[Template], trusted: &std::collections::HashSet<String>, names: &Names) -> Lanes {
     let mut by_sender: HashMap<String, Vec<Compiled>> = HashMap::new();
     for t in templates {
         if let Ok(c) = compile(t) { by_sender.entry(t.sender.clone()).or_default().push(c) }
     }
     for list in by_sender.values_mut() { list.sort_by(|a, b| b.specific.cmp(&a.specific)) }
-    let names = Names::new(b, payees);
     let mut lanes = Lanes::default();
     for (i, m) in messages.iter().enumerate() {
         let candidates = by_sender.get(&sender_key(&m.sender)).map(Vec::as_slice).unwrap_or_default();
@@ -908,10 +919,10 @@ pub fn lanes(b: &Budget, messages: &[Message], templates: &[Template], payees: &
         let tie = first.as_ref().is_some_and(|(c, _)| matched.any(|(other, _)| other.specific == c.specific));
         match first {
             Some(_) if tie => { lanes.conflicts += 1; lanes.read.push(i) }
-            Some((c, reading)) => match fill(b, c, m, &reading, Some(&names)) {
+            Some((c, reading)) => match fill(b, c, m, &reading, Some(names)) {
                 Some(item) if trusted.contains(&c.template.id) && match item.skip.as_deref() {
                     Some(skip) => !audited(m, skip),
-                    None => own_money(&names, c, m, &item),
+                    None => own_money(names, c, m, &item),
                 } => lanes.junk.push((i, Item { kept: true, ..item })),
                 Some(item) => lanes.review.push((i, item)),
                 None => lanes.read.push(i),

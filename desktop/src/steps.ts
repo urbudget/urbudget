@@ -29,6 +29,8 @@ export function transactionStep(transaction: Transaction, original?: Transaction
  * next occurrence, dated `through`, entered or, with `skip`, skipped. */
 export const schedulesStep = (through: string, selected: string | null, skip: boolean): Step =>
   step("applySchedules", { through, selected, skip });
+/** Everything due of one schedule entered, each on its own date; the others wait for their own entering. */
+export const enterDueStep = (only: string): Step => step("applySchedules", { through: today(), only });
 /** A bank file's reviewed rows into `account` (`bankApply`). `remember` is how the file read, for the
  * account to keep for its next one. */
 export function bankImportStep(account: string, choices: { row: BankRow; action: string; matchId: string | null }[], remember: BankFileSettings | null = null): Step {

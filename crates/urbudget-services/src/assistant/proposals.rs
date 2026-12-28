@@ -1738,14 +1738,14 @@ fn card_as(change: &Change, before: &Budget, after: &Budget, single: Option<bool
                 kicker: t!("Proposal · Budget"),
                 rows,
                 total: Some(Row {
-                    label: t!("Ready to assign"),
+                    label: t!("Unassigned"),
                     amount: Some(sa.ready_to_assign - sb.ready_to_assign),
                     before: Some(sb.ready_to_assign),
                     after: Some(sa.ready_to_assign),
                     ..Row::default()
                 }),
                 warning: (sa.ready_to_assign < 0 && sb.ready_to_assign >= 0)
-                    .then(|| t!("This would assign more than you have ready to assign.")),
+                    .then(|| t!("This would assign more than Unassigned holds.")),
                 highlight,
                 ..Card::default()
             })

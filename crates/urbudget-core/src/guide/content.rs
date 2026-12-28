@@ -57,13 +57,13 @@ const PAGE_HELP: [(&str, &[HelpEntry], &[HelpEntry]); 4] = [
     ),
     (
         "accounts",
-        &[shared("accounts"), shared("tracking"), shared("starting"), shared("reconcile"), shared("cardDebt"), shared("loans")],
-        &[shared("budgetAccount"), shared("trackingAccount"), shared("transfer"), shared("cleared"), shared("reconciled"), shared("adjustment")],
+        &[shared("accounts"), shared("tracking"), shared("starting"), shared("reconcile"), shared("savingsGoals"), shared("cardDebt"), shared("loans")],
+        &[shared("budgetAccount"), shared("trackingAccount"), shared("transfer"), shared("cleared"), shared("reconciled"), shared("adjustment"), shared("savingsGoal"), shared("certificate")],
     ),
     (
         "reports",
-        &[shared("reports"), shared("ahead")],
-        &[shared("cashAge"), shared("income"), shared("activity"), shared("budgetAccount"), shared("trackingAccount")],
+        &[shared("reports"), shared("ahead"), shared("savingsGoals")],
+        &[shared("cashAge"), shared("income"), shared("activity"), shared("budgetAccount"), shared("trackingAccount"), shared("yield"), shared("lockedMoney"), shared("liquidity")],
     ),
 ];
 
@@ -376,7 +376,7 @@ fn method() -> Vec<Lesson> {
                 card(
                 "target",
                 tr("A target does the sum"),
-                tr("Give the category a target, an amount by a date or every year, and it works out this month's share. Quick assign fills every category that's short."),
+                tr("Give the category a target, an amount by a date or every year, and it works out this month's share. Fund targets fills every category that's short."),
                 vec![row(tr("Target, by June"), 60_000), row(tr("Set aside so far"), 25_000), toned(tr("Needed this month, with 4 months to go"), 8_750, "attention")],
                 None,
             ),
@@ -542,14 +542,14 @@ fn cards() -> Vec<Lesson> {
                 card(
                     "enter",
                     tr("Enter what you owe"),
-                    tr("Add the card with what you owe today, as a negative balance. The debt is real, but it isn't money you have, so Unassigned doesn't change."),
+                    tr("Add the card with what you owe today. The debt is real, but it isn't money you have, so Unassigned doesn't change."),
                     vec![row(tr("Credit card"), -150_000), row(tr("Credit card payment"), 0)],
                     None,
                 ),
                 card(
                 "needed",
                 tr("Its category shows what's needed"),
-                tr("The payment category starts at 0 and asks for the whole debt. Put something toward it each month; Quick assign fills it after your other needs."),
+                tr("The payment category starts at 0 and asks for the whole debt. Put something toward it each month; Fund targets fills it after your other needs."),
                 vec![moved(tr("Credit card payment"), 0, 30_000, None), toned(tr("Still needed"), 120_000, "attention")],
                 None,
             ),
@@ -788,6 +788,29 @@ fn money() -> Vec<Lesson> {
         )
         .task("savings"),
         lesson_of(
+            "savingsGoals",
+            tr("Savings goals and certificates"),
+            tr("What your savings are for, and money that's locked."),
+            vec![
+                card(
+                    "goal",
+                    tr("Follow a goal"),
+                    tr("On a savings account's page, Link goal shows how far a category has come. It moves nothing: you still save by assigning money to the category."),
+                    vec![row(tr("Target"), 300_000), toned(tr("Set aside so far"), 150_000, "positive")],
+                    None,
+                ),
+                words("interest", tr("Interest is income"), tr("Give the account its rate to see what's coming. When the bank pays, use Record interest: the money lands in Unassigned, ready for a job.")),
+                words("certificates", tr("Certificates lock money"), tr("A certificate usually pays more because the money stays put until it matures. Add yours to a term deposit account to see each one's rate, the days left and what it should pay.")),
+                words("locked", tr("Planned, but not spendable yet"), tr("A certificate can count in your budget and back a category while it's locked. Liquidity shows what you can spend today, and warns you when cash could run short before it matures.")),
+            ],
+            ask(
+                tr("You move money from savings into a certificate that counts in your budget. What changes in your plan?"),
+                [tr("Your categories go down"), tr("Nothing, but that money is locked until it matures"), tr("Unassigned goes down")],
+                1,
+                tr("The certificate still backs your categories. It just can't pay a bill until it matures, and that's what Liquidity watches."),
+            ),
+        ),
+        lesson_of(
             "tracking",
             tr("Budget and tracking accounts"),
             tr("Which accounts you plan with."),
@@ -1023,7 +1046,7 @@ fn app(platform: Platform) -> Vec<Lesson> {
             vec![
                 words("kinds", tr("Four kinds"), tr("Set aside an amount each time, refill up to an amount, keep a balance, or reach a balance by a date.")),
                 words("needed", tr("Needed is this month's share"), tr("A category shows what its target still needs this month. Funded means it's done for now.")),
-                words("quick", tr("Quick assign fills the gaps"), tr("Quick assign's Underfunded gives every category what its target needs, as far as Unassigned goes, with card debt last.")),
+                words("quick", tr("Fund targets fills the gaps"), tr("Fund targets gives every category what its target needs, as far as Unassigned goes, with card debt last.")),
             ],
             None,
         ),
@@ -1103,8 +1126,8 @@ fn app(platform: Platform) -> Vec<Lesson> {
 fn search_lesson(platform: Platform) -> Lesson {
     let open = match platform {
         Platform::Desktop => tr("Click Search UrBudget at the top of the sidebar, or press Ctrl+K (⌘K on a Mac), on any page. The field is ready to type in."),
-        Platform::Iphone => tr("Tap the magnifier at the top of any page, and type. On iPad with a keyboard, ⌘K opens it too."),
-        Platform::Android => tr("Tap the magnifier at the top of any page, and type. With a keyboard, Ctrl+K opens it too."),
+        Platform::Iphone => tr("Tap More, then the search field at the top, and type. On iPad with a keyboard, ⌘K opens it too."),
+        Platform::Android => tr("Tap More, then the search field at the top, and type. With a keyboard, Ctrl+K opens it too."),
     };
     let (stays, stays_text) = if platform.desktop() {
         (
@@ -1161,14 +1184,19 @@ fn glossary() -> Vec<Term> {
         term("adjustment", tr("Reconciliation adjustment"), tr("What Reconcile adds when your balance and the bank's don't match. It changes Unassigned."), Some("reconcile")),
         term("target", tr("Target"), tr("What a category should have: an amount each month, by a date, or a balance to keep."), Some("bills")),
         term("needed", tr("Needed"), tr("What a category's target, or a payment scheduled from it, still asks for this month."), Some("bills")),
-        term("underfunded", tr("Underfunded"), tr("Categories that need more this month. Quick assign can fill them."), Some("targets")),
+        term("underfunded", tr("Underfunded"), tr("Categories that need more this month. Fund targets can fill them."), Some("targets")),
         term("scheduled", tr("Scheduled transaction"), tr("One that repeats, or one dated in the future. It's entered on its day."), Some("future")),
         term("cashAge", tr("Cash age"), tr("How many days, on average, your money waited between coming in and being spent."), Some("ahead")),
         term("needsCategory", tr("Needs a category"), tr("Spending that hasn't been given a category yet. Until it has one, it counts as overspending."), Some("importing")),
         term("subcategory", tr("Subcategory"), tr("Detail inside a category, such as Food › Coffee. Its spending comes out of the category's money."), Some("subcategories")),
         term("payoffPlan", tr("Payoff plan"), tr("A loan's plan: when each payment is due and how much. Its payment category's target comes from it."), Some("payoff")),
         term("hidden", tr("Hidden category"), tr("A category kept out of sight. It keeps its money and its history."), None),
-        term("quickAssign", tr("Quick assign"), tr("Fills several categories in one step, for example with what their targets need."), Some("targets")),
+        term("quickAssign", tr("Fund targets"), tr("Gives categories what their targets still need this month, from Unassigned, in one step."), Some("targets")),
+        term("savingsGoal", tr("Savings goal"), tr("A category followed on the savings account you keep it in. Linking one moves no money."), Some("savingsGoals")),
+        term("yield", tr("Yield"), tr("The interest an account paid, as a share of its average balance over the months shown."), Some("savingsGoals")),
+        term("certificate", tr("Certificate"), tr("Money a bank keeps until a set date, usually for a set rate. Taking it out early often costs some of the interest."), Some("savingsGoals")),
+        term("lockedMoney", tr("Locked money"), tr("Money in a certificate that hasn't matured. It can back a category, but it can't pay a bill yet."), Some("savingsGoals")),
+        term("liquidity", tr("Liquidity"), tr("What you can spend today, and whether it lasts until your certificates mature."), Some("savingsGoals")),
     ]
 }
 
@@ -1253,7 +1281,7 @@ fn forms(platform: Platform) -> Vec<Tour> {
                 ),
                 stop("amount", tr("How much each period, or the total to reach.")),
                 stop("repeat", tr("How often it comes round. For a yearly bill, each month asks for its share, so it's all there when the bill comes.")),
-                stop("due", tr("When it's due. What it still needs this month shows on the category, and Quick assign can fill it.")),
+                stop("due", tr("When it's due. What it still needs this month shows on the category, and Fund targets can fill it.")),
                 // Request 59: "Change from a later month…" and the changes ahead.
                 stop("changes", tr("A change from a later month gives the target a new amount from that month on; earlier months keep the target they had. An older UrBudget shows the earlier target in those months.")),
             ],

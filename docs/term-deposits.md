@@ -26,15 +26,15 @@ For an existing account, open its certificates and choose **Include in budget** 
 | Reinvest profit inside the CD | Deposit earnings only | Gross budget income once, still locked |
 | Pay a fee inside the CD | Reduces deposit earnings | Reduces deposit earnings and counts once as budget spending |
 
-Both options keep locked principal out of accessible cash. Principal transfers change cash flow without creating income or spending. A fee charged to checking or savings needs a spending category in either case.
+Both options keep locked principal out of the cash you can spend now. Principal transfers change cash flow without creating income or spending. A fee charged to checking or savings needs a spending category in either case.
 
 ## Linking categories and monitoring cash
 
 Choose **Link category** on an active on-budget certificate and enter the amount backing that category. Repeat for other categories up to the outstanding principal. A link describes an existing assignment. It never assigns money or creates a transaction. Edit or remove links independently. When you delete a category, its links move to the replacement category and combine with any existing links on the same certificate. Moving its history to Unassigned removes those links. A partial withdrawal releases unlinked principal first, then reduces links proportionally. A renewal carries links forward and leaves newly retained profit unlinked. Cashing out releases the links.
 
-While a term deposit is on budget, the top of the budget shows what's **Locked in certificates**. Select it to open **Liquidity**, which is also a view of the **Savings & Deposits** report. A warning appears under it only when cash could run short. Liquidity covers the whole budget. It shows accessible cash in open cash accounts, locked on-budget deposit balances, the lowest balance ahead and the next certificate to mature. Its chart draws cash day by day, as Forecast does: one line with usual spending and income, one with known transactions only. Each linked category shows its available amount less the amount locked across certificates, floored at zero. A funding gap flags a category whose links exceed its funding. Unlinked locked balances can still limit what the budget can pay.
+While a term deposit is on budget, the top of the budget shows what's **Locked in certificates**. Select it to open **Liquidity**, which is also a view of the **Savings & Deposits** report. A warning appears under it only when cash could run short. Liquidity covers the whole budget. It shows the cash you can spend now in open cash accounts, locked on-budget deposit balances, the lowest balance ahead and the next certificate to mature. Its chart draws cash day by day, as Forecast does: one line with usual spending and income, one with only what's scheduled. Each linked category shows its available amount less the amount locked across certificates, floored at zero. A funding gap flags a category whose links exceed its funding. Unlinked locked balances can still limit what the budget can pay.
 
-The default forecast covers the next 90 days. The scheduled shortfall uses dated cash movements, including expected receipts and card payments. The projected shortfall also includes the forecast's income and spending assumptions. One warning covers both, with the first day either goes below zero and the largest gap. For example, with 10,000 accessible and a 15,000 bill due before a planned redemption, the scheduled gap is 5,000 even if the certificate fully backs the bill's category.
+The default forecast covers the next 90 days. The scheduled shortfall uses dated cash movements, including expected receipts and card payments. The projected shortfall also includes the forecast's income and spending assumptions. One warning covers both, with the first day either goes below zero and the largest gap. For example, with 10,000 to spend now and a 15,000 bill due before a planned redemption, the scheduled gap is 5,000 even if the certificate fully backs the bill's category.
 
 ## Funding and receiving accounts
 
@@ -48,11 +48,13 @@ For example, a 2,500 deposit funded from Checking A matures with 83.25 in profit
 
 ## Existing balances and imports
 
-If the principal already appears in a term deposit account's opening balance, use **Use existing balance** to allocate it. When the bank debit is already in the register, match it while opening the certificate. Moving money from budgeted savings requires a dated transfer. Retyping an eligible tracking account can change how older transfers appear in reports. Review the impact before saving.
+If the principal already appears in a term deposit account's opening balance, use **Add one already in this balance** to allocate it. When the bank debit is already in the register, match it while opening the certificate. Moving money from budgeted savings requires a dated transfer. Retyping an eligible tracking account can change how older transfers appear in reports. Review the impact before saving.
 
-Review bank entries in the deposit account. A matching reference or a unique expected amount and maturity date helps identify a receipt. Verify the receiving account, particularly when it differs from the plan. A maturity date or SMS alone never settles a certificate. For a credit covering several certificates in one deposit account, use **Combined credit**. Enter each included certificate's actual profit, including zero. Leave the others blank. The principal and profit allocations must add up to the credit.
+Review bank entries in the deposit account. A matching reference or a unique expected amount and maturity date helps identify a receipt. Verify the receiving account, particularly when it differs from the plan. An account an active certificate pays into can't be closed until the certificate pays into another; if it was closed on an older version, the forecast says which money it leaves out. A maturity date or SMS alone never settles a certificate. For a credit covering several certificates in one deposit account, use **One payment for several**. Enter each included certificate's actual profit, including zero. Leave the others blank. The principal and profit allocations must add up to the credit.
 
 ## Settlement
+
+Cashing out before the certificate matures leaves the profit blank and asks for it: the estimate covers the whole term, and a bank pays less for an early exit. Enter 0 if the bank paid none. Each payment recorded settles its own date and never one still to come, and a payment smaller or larger than expected moves the difference to the ones still to come. After a partial withdrawal, profit is worked out on the principal held in each stretch.
 
 | Bank action | What to record |
 | --- | --- |

@@ -22,7 +22,7 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
         }
         val snapshot = loadLight()
         update(snapshot)
-        snapshot.optJSONObject("budget")?.takeUnless { isNew }?.let(StoredBudget::Parsed) ?: StoredBudget.Empty
+        snapshot.optJSONObject("budget")?.takeUnless { isNew }?.withPolicy(snapshot)?.let(StoredBudget::Parsed) ?: StoredBudget.Empty
     }
 
     override fun openAfterSync(base: JSONObject, from: String, to: String): StoredBudget {
@@ -31,14 +31,14 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
         // An older host ignores sinceToken. A newer one also sends a snapshot across gaps.
         if (!reply.has("editResult") && reply.has("budget")) {
             update(reply)
-            return reply.optJSONObject("budget")?.takeUnless { isNew }?.let(StoredBudget::Parsed) ?: StoredBudget.Empty
+            return reply.optJSONObject("budget")?.takeUnless { isNew }?.withPolicy(reply)?.let(StoredBudget::Parsed) ?: StoredBudget.Empty
         }
         val change = BudgetEdit.receive(reply, from, to)
         if (change == null || reply.optString("databasePath") != identity) {
             invalidate()
             return open()
         }
-        val next = change.applyTo(base)
+        val next = change.applyTo(base).withPolicy(reply, base)
         update(reply)
         return StoredBudget.Parsed(next)
     }
@@ -57,7 +57,7 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
         val params = "{\"budget\":$json,\"expectedToken\":${JSONObject.quote(expectedToken)},\"light\":true}"
         val reply = NativeServices.callText("restore_budget", params) as JSONObject
         update(reply)
-        StoredBudget.Parsed(reply.getJSONObject("budget"))
+        StoredBudget.Parsed(reply.getJSONObject("budget").withPolicy(reply))
     }
 
     override fun edit(steps: JSONArray, month: String, asOfMonth: String): BudgetEdit = edit(steps, month, asOfMonth, null)

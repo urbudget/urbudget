@@ -340,7 +340,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         }
     } }
     if (dialog == "settings" && budget != null) BudgetSettingsDialog(budget, vm) { dialog = "" }
-    if (dialog == "new") FormDialog(stringResource(R.string.create_budget_action), { dialog = "" }, enabled = !state.busy && name.isNotBlank() && currency.isNotBlank(), onConfirm = {
+    if (dialog == "new") FormDialog(stringResource(R.string.create_budget_action), rememberLeave(changed(name, currency, localOnly, template)) { dialog = "" }, enabled = !state.busy && name.isNotBlank() && currency.isNotBlank(), onConfirm = {
         vm.createBudget(name, currency, localOnly = localOnly, template = template); dialog = ""
     }) {
         CheckRow(stringResource(R.string.library_keep_local), localOnly, { localOnly = it })
@@ -348,7 +348,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         Choice(stringResource(R.string.budget_currency), currency, currencies, { currency = it })
         TemplateChoice(template) { template = it }
     }
-    if (dialog == "fresh") FormDialog(stringResource(R.string.library_fresh_start), { dialog = "" }, stringResource(R.string.library_fresh_create), enabled = !state.busy && name.isNotBlank(), onConfirm = {
+    if (dialog == "fresh") FormDialog(stringResource(R.string.library_fresh_start), rememberLeave(changed(name, asOf)) { dialog = "" }, stringResource(R.string.library_fresh_create), enabled = !state.busy && name.isNotBlank(), onConfirm = {
         vm.service("fresh_start", JSONObject().put("name", name).put("asOf", asOf)) { id ->
             dialog = ""; revision++
             // Begun from a budget that was set up already, so it isn't asked to finish setting up.

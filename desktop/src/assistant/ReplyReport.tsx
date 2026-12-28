@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Modal } from "../forms";
+import { CancelButton, Unsaved } from "../Unsaved";
 import { BusyLabel, BusySpinner } from "../ui";
 import { errorText } from "../format";
 import { assistant, type Provider } from "./api";
@@ -85,6 +86,7 @@ export function ReplyReport({ text, details: about = "", close }: { text: string
             setBusy(false);
           }
         }}>
+          <Unsaved draft={[excerpt, reason, details]} />
           <p className="help">
             {t("Send the text below to UrBudget for review. Remove names, balances or anything private first. Reports are deleted after 90 days.")}{" "}
             {t("Only what you leave in these fields is sent: the reply's text, your explanation and the details.")}
@@ -108,7 +110,7 @@ export function ReplyReport({ text, details: about = "", close }: { text: string
           <p className="help">{t("Sent with your report. Remove anything you'd rather not send.")}</p>
           {error && <p className="notice notice-error" role="alert">{error}</p>}
           <div className="form-actions">
-            <button type="button" className="secondary" disabled={busy} onClick={close}>{t("Cancel")}</button>
+            <CancelButton disabled={busy} />
             <button className="primary" disabled={busy || !excerpt.trim() || excerpt.trim().length > 4000 || reason.trim().length > REASON}>
               <BusySpinner busy={busy} /> <BusyLabel busy={busy} idle={t("Send report")} working={t("Sending…")} />
             </button>

@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorNode
@@ -111,6 +112,7 @@ internal fun fieldFill(): Color = LocalFieldFill.current ?: if (LocalSheet.curre
  * On a large screen (an unfolded Fold) they float at the window's end instead, a phone wide, where
  * the thumb holding that side reaches them and the page stays in view beside them (FloatingSheet).
  * Half open on a table, a sheet keeps to the flat half below the fold.
+ * A form's [onDismiss] is its Leave (rememberLeave), so none of these ways out loses what was typed.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,27 +129,52 @@ internal fun UrSheet(onDismiss: () -> Unit, holdsTour: Boolean = false, content:
     val table = tableTop()
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val below = table?.let { windowHeight() - it - navigation - 28.dp }
-    // A drag down or a tap beside it closes a form's tour inside it first (SheetBack), and the sheet stays.
+    // A drag down or a tap beside it closes a form's tour inside it first (SheetBack), or asks before what's
+    // typed is lost (Leave), and the sheet stays.
     val back = remember { SheetBack() }
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || back.first?.invoke() != true })
+    val leave = onDismiss as? Leave
+    val latestLeave by rememberUpdatedState(leave)
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || (back.first?.invoke() != true && latestLeave?.asks() != true) })
     // A bottom sheet's own Back closes it whatever is inside, ahead of any handler there. One that holds a
-    // form's tour takes Back itself instead, so the tour's own Back (TourOverlay) can come first, and
-    // otherwise goes as the sheet's own would: sliding away, then closing.
+    // form's tour, or typing, takes Back itself instead, so the tour's own Back (TourOverlay) or the question
+    // can come first, and otherwise goes as the sheet's own would: shrinking under the finger, then sliding away.
+    val ownBack = holdsTour || leave != null
+    val pull = remember { androidx.compose.animation.core.Animatable(0f) }
     val scope = rememberCoroutineScope()
     // The sheet stops below the status bar however tall its content grows.
-    ModalBottomSheet(onDismiss, Modifier.windowInsetsPadding(WindowInsets.statusBars), sheetState = state,
+    ModalBottomSheet(onDismiss, Modifier.windowInsetsPadding(WindowInsets.statusBars).graphicsLayer {
+            if (pull.value > 0f && size.width > 0f && size.height > 0f) {
+                val scale = 1f - pull.value * minOf(BackPull.toPx(), size.width) / size.width
+                scaleX = scale
+                scaleY = scale
+                // About the sheet's foot: the sheet is drawn its offset below where it's laid out.
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, (state.requireOffset() + size.height) / size.height)
+            }
+        }, sheetState = state,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), containerColor = ur.surface, contentColor = ur.text,
         scrimColor = ur.scrim, tonalElevation = 0.dp,
         dragHandle = { Box(Modifier.padding(top = 8.dp, bottom = 4.dp).size(36.dp, 5.dp).clip(CircleShape).background(ur.borderStrong)) },
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !holdsTour)) {
-        if (holdsTour) androidx.activity.compose.BackHandler {
-            scope.launch { state.hide() }.invokeOnCompletion { if (!state.isVisible) onDismiss() }
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !ownBack)) {
+        if (ownBack) androidx.activity.compose.PredictiveBackHandler { progress ->
+            try {
+                // A form that will ask doesn't move: Back isn't taking it anywhere yet.
+                progress.collect { if (leave?.dirty != true) pull.snapTo(BackEasing.transform(it.progress)) }
+                if (leave?.asks() != true) scope.launch { state.hide() }.invokeOnCompletion { if (!state.isVisible) onDismiss() }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                scope.launch { pull.animateTo(0f) }
+                throw cancelled
+            }
         }
         FollowLanguage { CompositionLocalProvider(LocalSheet provides true, LocalSheetBack provides back) {
             Column(Modifier.fillMaxWidth().imePadding().then(if (below != null) Modifier.heightIn(max = below) else Modifier), content = content)
         } }
     }
 }
+
+/** How far a sheet draws in under a Back swipe, and how that follows the finger: the bottom sheet's own. */
+private val BackPull = 48.dp
+private val BackEasing = androidx.compose.animation.core.CubicBezierEasing(.1f, .1f, 0f, 1f)
 
 /**
  * What closing a bottom sheet by a drag or a tap beside it does first while something inside it is
@@ -173,7 +200,8 @@ private fun FloatingSheet(onDismiss: () -> Unit, content: @Composable ColumnScop
     val table = tableTop()
     val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
     val latestDismiss by rememberUpdatedState(onDismiss)
-    val dismiss = { shown.targetState = false }
+    // What's typed is asked about before the card slides away, not after.
+    val dismiss = { if ((onDismiss as? Leave)?.asks() != true) shown.targetState = false }
     LaunchedEffect(shown.isIdle, shown.currentState) {
         if (shown.isIdle && !shown.currentState && !shown.targetState) {
             // Slid away: its owner closes it. One that's still here a couple of frames on was kept open
@@ -517,6 +545,9 @@ internal fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier
     }
 }
 
+/** What a [SecondaryButton]'s symbol takes, with the gap after it. */
+internal val ButtonSymbolRoom = 27.dp
+
 @Composable
 internal fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
                              icon: ImageVector? = null, color: Color = ur.text, sides: Dp = 18.dp) {
@@ -635,6 +666,10 @@ internal fun ListCard(modifier: Modifier = Modifier, fill: Color = if (LocalShee
 internal fun Hairline(modifier: Modifier = Modifier, start: Dp = 0.dp) {
     HorizontalDivider(modifier.padding(start = start), thickness = 0.5.dp, color = ur.border)
 }
+
+/** Between rows that fill their card from side to side (a bar under a name and its figure): in from both edges alike, as they are. */
+@Composable
+internal fun CardLine() = Hairline(Modifier.padding(end = 16.dp), start = 16.dp)
 
 /**
  * A row of a card: an optional round icon, the title over a detail line, a value, and a chevron.

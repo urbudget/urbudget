@@ -39,9 +39,22 @@ struct ScheduleOpening {
     /// The date it repeats from, as the form works it out (`ScheduleForm.anchorDate`).
     var anchorDate: String
 
-    init(schedule: JSON?, budget: JSON, today: String = Dates.today) {
+    /// `found`: a new schedule for a payment that repeats, on what the register says of it.
+    init(schedule: JSON?, found: RepeatingPayment? = nil, budget: JSON, today: String = Dates.today) {
         nextDate = Dates.addDays(today, 1)
         anchorDate = nextDate
+        if schedule == nil, let found {
+            account = found.account
+            payee = found.payee
+            amount = found.amount
+            if ScheduleFrequency.all.contains(where: { $0.id == found.frequency }) { frequency = found.frequency }
+            if Dates.day(found.next) != nil { nextDate = found.next }
+            anchorDate = nextDate == found.next ? found.anchor : nextDate
+            category = found.category
+            // Its own category, so the payee's usual one doesn't take its place.
+            if !category.isEmpty { choice = PayeeChoices.picked(category, subcategory: found.subcategory) }
+            return
+        }
         guard let schedule else {
             // A new schedule starts on the first account in the budget, else the first there is.
             let accounts = budget.rows("accounts").filter { !$0.flag("archived") }
@@ -82,18 +95,23 @@ struct ScheduleOpening {
 /// A schedule: the transaction it enters (direction and amount on the keypad, payee or transfer,
 /// category or split, account, memo, flag), its next date, how often it repeats, and pausing it.
 /// One that's due when saved (dated today or earlier) is entered right away, as the desktop's
-/// Register.tsx saveSchedule does; `nil` makes a new schedule.
+/// Register.tsx saveSchedule does; `nil` makes a new schedule, filled in when it's for a payment
+/// that repeats already (`found`).
 struct ScheduleEditor: View {
     @Environment(BudgetStore.self) private var store
     private let original: JSON?
+    private let found: RepeatingPayment?
 
-    init(schedule: JSON?) { original = schedule }
+    init(schedule: JSON?, found: RepeatingPayment? = nil) {
+        original = schedule
+        self.found = found
+    }
 
     var body: some View {
         // The form is made with what it opens on, so its first frame is already filled in. Filled
         // in as it appeared, the sheet rose empty and then changed, and a new schedule's keypad
         // slid in over the form on its way up.
-        ScheduleForm(schedule: original, budget: store.budget ?? [:])
+        ScheduleForm(schedule: original, found: found, budget: store.budget ?? [:])
     }
 }
 
@@ -103,10 +121,13 @@ private struct ScheduleForm: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     private let original: JSON?
+    /// The next date it opened on, and the date that one repeats from.
+    private let opened: (next: String, anchor: String)
 
-    init(schedule: JSON?, budget: JSON) {
+    init(schedule: JSON?, found: RepeatingPayment?, budget: JSON) {
         original = schedule
-        let opening = ScheduleOpening(schedule: schedule, budget: budget)
+        let opening = ScheduleOpening(schedule: schedule, found: found, budget: budget)
+        opened = (opening.nextDate, opening.anchorDate)
         _id = State(initialValue: opening.id)
         _account = State(initialValue: opening.account)
         _payee = State(initialValue: opening.payee)
@@ -117,8 +138,8 @@ private struct ScheduleForm: View {
         _memo = State(initialValue: opening.memo)
         _flag = State(initialValue: opening.flag)
         _pad = State(initialValue: PadState(opening.amount))
-        // A new schedule opens on its keypad, which rises with the form.
-        _keypad = State(initialValue: schedule == nil)
+        // A new schedule opens on its keypad, which rises with the form; one with its amount doesn't need it.
+        _keypad = State(initialValue: schedule == nil && found == nil)
         _direction = State(initialValue: opening.direction)
         _choice = State(initialValue: opening.choice)
         _committedPayee = State(initialValue: opening.payee)
@@ -154,6 +175,7 @@ private struct ScheduleForm: View {
     @State private var confirmDelete = false
     @State private var route: [ScheduleRoute] = []
     @State private var payees: [PayeeInfo] = []
+    @State private var edits = FormEdits()
 
     private var budget: JSON { store.budget ?? [:] }
     private var today: String { Dates.today }
@@ -272,7 +294,7 @@ private struct ScheduleForm: View {
             .navigationTitle(original == nil ? "New schedule" : "Edit schedule")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     SlowSpinner(busy: saving) {
                         Button(due ? "Save & enter" : "Save", action: save).fontWeight(.semibold).disabled(accounts.isEmpty)
@@ -294,13 +316,9 @@ private struct ScheduleForm: View {
                 Text("It won't be entered again. Transactions it already entered stay. You can undo this.")
             }
         }
-        .interactiveDismissDisabled(saving)
-        .retainingEditorDraft("schedule", values: ["account": .string(account), "payee": .string(payee), "transfer": .string(transfer), "nextDate": .string(nextDate), "frequency": .string(frequency), "paused": .bool(paused), "memo": .string(memo), "flag": .string(flag), "amountExpression": .string(pad.text), "direction": .string(direction), "category": .string(category), "categoryChoice": choiceDraft, "splitMode": .bool(splitMode), "splits": .array(splits.map { part in
-            var line: JSON = ["category": .string(part.category), "amount": .string(part.amount), "memo": .string(part.memo), "transfer": .string(part.transfer), "payee": .string(part.payee)]
-            if !part.original.text("id").isEmpty { line["line"] = .string(part.original.text("id")) }
-            if let child = part.subcategory { line["subcategory"] = .string(child) }
-            return line
-        })])
+        .asksBeforeDiscarding(edits, saving: saving)
+        .retainingEditorDraft("schedule", values: draft)
+        .notingEdits(edits, typed)
         .task(id: store.version) {
             if let found = try? await PayeeList.load(store), !Task.isCancelled { payees = found }
         }
@@ -321,6 +339,26 @@ private struct ScheduleForm: View {
             let dates = await Task.detached(priority: .userInitiated) { ScheduleMath.following(next, anchor: anchor, frequency: often) }.value
             if !Task.isCancelled { following = dates }
         }
+    }
+
+    private var draft: JSON {
+        ["account": .string(account), "payee": .string(payee), "transfer": .string(transfer), "nextDate": .string(nextDate),
+         "frequency": .string(frequency), "paused": .bool(paused), "memo": .string(memo), "flag": .string(flag),
+         "amountExpression": .string(pad.text), "direction": .string(direction), "category": .string(category),
+         "categoryChoice": choiceDraft, "splitMode": .bool(splitMode), "splits": .array(splits.map { part in
+            var line: JSON = ["category": .string(part.category), "amount": .string(part.amount), "memo": .string(part.memo), "transfer": .string(part.transfer), "payee": .string(part.payee)]
+            if !part.original.text("id").isEmpty { line["line"] = .string(part.original.text("id")) }
+            if let child = part.subcategory { line["subcategory"] = .string(child) }
+            return line
+        })]
+    }
+
+    /// What the person has put in it: where its category came from follows by itself.
+    private var typed: JSON {
+        var typed = draft
+        typed.remove("categoryChoice")
+        typed["subcategory"] = .string(choice.subcategory ?? "")
+        return typed
     }
 
     /// Where the category came from, with the payee it was looked up for.
@@ -359,8 +397,7 @@ private struct ScheduleForm: View {
 
     /// The date the schedule repeats from: kept while the next date stays, else the new date (as Android saves it).
     private var anchorDate: String {
-        guard let original, nextDate == original.text("nextDate") else { return nextDate }
-        return original.text("anchorDate", nextDate)
+        nextDate == opened.next ? opened.anchor : nextDate
     }
 
     @ViewBuilder private func destination(_ route: ScheduleRoute) -> some View {

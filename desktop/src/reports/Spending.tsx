@@ -19,6 +19,7 @@ import {
   ReportTable,
   SERIES,
   Tiles,
+  averagedOver,
   fmt,
   groupLabel,
   lastDay,
@@ -202,7 +203,7 @@ export function ByCategory({ scope, opened, onOpen }: { scope: Scope; opened?: O
           },
           single
             ? { label: t("Daily Average"), value: perDay === null ? "—" : fmt(perDay) }
-            : { label: t("Monthly Average"), value: fmt(group ? (data.averages.groups[group] ?? 0) : data.spendingPerMonth) },
+            : { label: t("Monthly Average"), value: fmt(group ? (data.averages.groups[group] ?? 0) : data.spendingPerMonth), note: averagedOver(data) },
           {
             label: categories ? t("Top Category") : t("Top Group"),
             value: top?.label ?? "—",
@@ -507,7 +508,7 @@ export function OverTime({ scope }: { scope: Scope }) {
     <>
       <Tiles
         items={[
-          { label: t("Monthly Average"), value: fmt(average) },
+          { label: t("Monthly Average"), value: fmt(average), note: averagedOver(data) },
           {
             label: t("Highest Month"),
             value: highest ? fmt(highest.spending) : "—",

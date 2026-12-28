@@ -490,6 +490,15 @@ fn update_account(mut b: Budget, change: AccountUpdate) -> Result<Budget, String
     if change.account_type.as_deref()==Some("termDeposit") && (has_terms(&b,&change.id) || crate::investments::find(&b,&change.id).is_some()){
         return Err("Create a separate term deposit account. This account already has holdings or a loan.".into());
     }
+    // Closed, the account would take what's still to be paid into it out of every forecast.
+    if change.archived == Some(true) && !b.accounts[index].archived {
+        if let Some(name) = crate::deposits::paying_into(&b, &change.id)? {
+            return Err(t!("{name} pays into this account. Choose another account for it first.", name));
+        }
+        if let Some(name) = crate::savings::paying_into(&b, &change.id)? {
+            return Err(t!("The interest on {name} is paid into this account. Choose another account for it first.", name));
+        }
+    }
     let account = &mut b.accounts[index];
     let old_name = account.name.clone();
     let was_closed = account.archived;
@@ -510,8 +519,10 @@ fn update_account(mut b: Budget, change: AccountUpdate) -> Result<Budget, String
                 account.extra.insert("onBudget".into(), json!(false));
             }
             account.extra.insert("accountType".into(), json!(type_));
+            crate::savings::drop_gone_goals(&mut b, &change.id)?;
         }
     }
+    let account = &mut b.accounts[index];
     if let Some(note) = change.note {
         account.extra.insert("note".into(), json!(note));
     }
@@ -521,7 +532,7 @@ fn update_account(mut b: Budget, change: AccountUpdate) -> Result<Budget, String
     }
     if let Some(archived) = change.archived {
         if archived && crate::deposits::has_open(&b.extra, &account.id) {
-            return Err("Settle the active certificates before closing this account.".into());
+            return Err(t!("Settle the active certificates before closing this account."));
         }
         account.archived = archived;
     }

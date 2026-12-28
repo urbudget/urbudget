@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 mod forecast;
 mod report;
 mod views;
-pub(crate) use forecast::project;
+pub(crate) use forecast::{closed_payouts, project, unmatched_interest};
 pub use forecast::Estimate;
 pub use report::{csv, report};
 pub use views::form;
@@ -115,6 +115,13 @@ pub(crate) fn interest_and_deposit_ids(b: &Budget) -> HashSet<String> {
     }
     ids
 }
+/// The income that isn't part of what the budget usually earns: certificates' profit and savings
+/// interest, matched or not, which are forecast from their own rates.
+pub(crate) fn income_apart(b: &Budget) -> HashSet<String> {
+    let mut ids = interest_and_deposit_ids(b);
+    ids.extend(unmatched_interest(b).unwrap_or_default());
+    ids
+}
 fn eligible(x: &Transaction) -> bool {
     x.amount > 0
         && x.transfer_account_id.is_none()
@@ -192,7 +199,8 @@ pub(crate) fn validate(b: &Budget) -> Result<(), String> {
     }
     Ok(())
 }
-fn rate(s: &str) -> Result<i64, String> {
+/// A yearly percentage as typed, in millionths: up to four decimals, in any of the digits the apps show.
+pub(crate) fn rate(s: &str) -> Result<i64, String> {
     let raw: String = s
         .chars()
         .map(|c| match c {
@@ -219,7 +227,7 @@ fn rate(s: &str) -> Result<i64, String> {
         .filter(|n| *n <= 1000000)
         .ok_or_else(err)
 }
-fn percent(ppm: i64) -> String {
+pub(crate) fn percent(ppm: i64) -> String {
     format!("{}.{:04}", ppm / 10000, ppm % 10000)
         .trim_end_matches('0')
         .trim_end_matches('.')
@@ -291,6 +299,40 @@ fn credit(b: &mut Budget, plan: &mut Plan, p: &Value) -> Result<(), String> {
         transaction_id: tx,
     });
     plan.credits.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(())
+}
+/// The savings goals set on a category.
+pub(crate) fn category_usage(b: &Budget, id: &str) -> usize {
+    b.extra.get(KEY).and_then(Value::as_array).into_iter().flatten()
+        .flat_map(|p| p["goals"].as_array().into_iter().flatten()).filter(|g| g["id"] == id).count()
+}
+/// Its goals go to `replacement` with its money, amount included, unless that one has a goal of its
+/// own, which stays as it is. Money that goes to Unassigned has no goal.
+pub(crate) fn replace_category(b: &mut Budget, id: &str, replacement: Option<&str>) -> Result<(), String> {
+    let mut plans = read(b)?;
+    let to = replacement.filter(|to| !plans.iter().any(|p| p.goals.iter().any(|g| g.id == *to)));
+    for p in &mut plans {
+        match to {
+            Some(to) => p.goals.iter_mut().filter(|g| g.id == id).for_each(|g| g.id = to.to_owned()),
+            None => p.goals.retain(|g| g.id != id),
+        }
+    }
+    save(b, plans);
+    Ok(())
+}
+/// The savings account whose interest is paid into another account, `account`, by its name.
+pub(crate) fn paying_into(b: &Budget, account: &str) -> Result<Option<String>, String> {
+    Ok(read(b)?.iter().filter(|p| p.id != account && p.terms.last().is_some_and(|t| t.destination == account && t.rate_ppm > 0))
+        .find_map(|p| b.accounts.iter().find(|a| a.id == p.id && !a.archived)).map(|a| a.name.clone()))
+}
+/// Drops an account's goals whose category is gone, which a version before this one left behind
+/// when it was deleted: nothing shows them, and they'd keep the account from changing its type.
+pub(crate) fn drop_gone_goals(b: &mut Budget, account: &str) -> Result<(), String> {
+    let mut plans = read(b)?;
+    let Some(p) = plans.iter_mut().find(|p| p.id == account) else { return Ok(()) };
+    let all = p.goals.len();
+    p.goals.retain(|g| b.categories.iter().any(|c| c.id == g.id));
+    if p.goals.len() < all { save(b, plans); }
     Ok(())
 }
 fn interest_name(a: &Account) -> String {

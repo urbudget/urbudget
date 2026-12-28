@@ -235,12 +235,13 @@ internal fun beforeAndAfter(before: Long, after: Long, currency: String): String
 private fun grouped(n: Int) = "%,d".format(Locale.ROOT, n)
 
 /** "3 transactions, 1 schedule, its assigned money", from the engine's usage. */
-private fun usageText(usage: JSONObject): String = listOfNotNull(
+internal fun usageText(usage: JSONObject): String = listOfNotNull(
     usage.optInt("transactions").takeIf { it > 0 }?.let { Words.countAs(R.plurals.payee_transactions, it.toLong(), grouped(it)) },
     usage.optInt("schedules").takeIf { it > 0 }?.let { Words.countAs(R.plurals.category_usage_schedules, it.toLong(), grouped(it)) },
     usage.optInt("payees").takeIf { it > 0 }?.let { Words.countAs(R.plurals.category_usage_payees, it.toLong(), grouped(it)) },
     usage.optInt("rules").takeIf { it > 0 }?.let { Words.countAs(R.plurals.category_usage_rules, it.toLong(), grouped(it)) },
     usage.optInt("loans").takeIf { it > 0 }?.let { Words.countAs(R.plurals.category_usage_loans, it.toLong(), grouped(it)) },
     if (usage.optInt("termDeposits") > 0) Words[R.string.account_type_term_deposit] else null,
+    if (usage.optInt("savingsGoals") > 0) Words[R.string.category_usage_savings_goals] else null,
     if (usage.optInt("assignments") > 0) Words[R.string.category_usage_assigned] else null,
 ).joinToString(Words[R.string.list_separator])

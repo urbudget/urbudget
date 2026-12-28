@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.Snooze
+import app.urbudget.nativeapp.isPlaceholder
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.Uncategorized
@@ -37,6 +38,8 @@ internal data class CategoryRowModel(
     /** What its long press does for the month: true to end its snooze, false to snooze it, null for neither; and whether that's a linked loan's extra payment. */
     val snooze: Boolean? = null,
     val loan: Boolean = false,
+    /** A bank import's place for spending with no category yet ([isPlaceholder]): Needs a category counts what it holds. */
+    val placeholder: Boolean = false,
 )
 
 /**
@@ -160,6 +163,7 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
             needs = state.status != "credit" && state.status != "negative" && words != null,
             spare = spare, hasTarget = total?.optBoolean("hasTarget") == true,
             snooze = Snooze.isOn(total), loan = Snooze.isLoan(total),
+            placeholder = isPlaceholder(id, category.text("name")),
         )
     }
     val byGroup = rows.filterNot { it.hidden }.groupBy { it.group }

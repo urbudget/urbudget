@@ -35,7 +35,7 @@ internal fun LazyListScope.savingsBody(v: SavingsView, a: ReportActions, folds: 
     if (v.goals.isNotEmpty()) card("savings:goals", v.goals, { "${it.account}:${it.category}" }, "goal", fold = folds.of("savings:goals"),
         head = { PanelTitle(stringResource(R.string.deposit_savings_goals)) }) { goal, divider ->
         GoalRow(goal, goal.account)
-        if (divider) Hairline(start = 16.dp)
+        if (divider) CardLine()
     }
     if (v.estimates.isNotEmpty()) card("savings:expected", v.estimates, { it.key }, "figure",
         head = { PanelTitle(stringResource(R.string.deposit_expected_interest), "${stringResource(R.string.next_12_months)} ${v.projected}") },

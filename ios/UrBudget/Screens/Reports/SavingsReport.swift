@@ -110,7 +110,7 @@ struct SavingsReportModel: Equatable, Sendable {
             let profit = amount(c.long("estimatedProfit"))
             return Certificate(
                 id: c.text("id"), account: c.text("accountId"), name: c.text("name"), figure: amount(c.long("outstanding")),
-                detail: [c.text("bank"), c.long("rate") > 0 ? Deposits.certificateRate(c.long("rate")) : "",
+                detail: [c.text("bank"), Deposits.certificateRate(c) ?? "",
                          c["estimatedProfit"].isNull ? "" : String(localized: "Expected profit \(profit)")].filter { !$0.isEmpty }.joined(separator: " · "),
                 maturity: Deposits.ends(c), standing: Deposits.standing(c),
                 due: c["next"].flag("due"), soon: c["next"].flag("soon") && c["next"].flag("maturity"), share: Double(c.long("progress")) / 100)

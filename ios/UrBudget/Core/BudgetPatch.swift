@@ -26,6 +26,10 @@ enum BudgetPatch {
         if let extras = change["extras"], extras.isObject {
             for key in extras["delete"].array { next.removeValue(forKey: key.string) }
             for (key, value) in extras["set"].object { next.updateValue(value, forKey: key) }
+            // A list that only grows comes as its new rows, after the first `from` (edit_history.rs).
+            for (key, tail) in extras["append"].object {
+                next.updateValue(.array(Array((next[key]?.array ?? []).prefix(Int(clamping: tail["from"].int))) + tail["rows"].array), forKey: key)
+            }
         }
         return .object(next)
     }

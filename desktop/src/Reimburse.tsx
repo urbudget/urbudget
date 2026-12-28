@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleCheck, HandCoins } from "lucide-react";
 import { Modal } from "./forms";
+import { CancelButton, Unsaved } from "./Unsaved";
 import { DateInput, PayeeInput } from "./ui";
 import { Placeholder } from "./ui/page";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
@@ -193,6 +194,7 @@ export function ReimburseForm({
   const share = spent > 0 ? Math.min(100, (reimbursed / spent) * 100) : 0;
   return (
     <Modal title={t("Reimburse")} close={close} className="reimburse-dialog">
+      {!!details && !done && <Unsaved draft={[mode, partial, source, chosen, account, date, from, memo]} />}
       <form
         ref={form}
         className="reimburse"
@@ -438,9 +440,7 @@ export function ReimburseForm({
             </button>
           ) : (
             <>
-              <button type="button" className="secondary" onClick={close}>
-                {t("Cancel")}
-              </button>
+              <CancelButton />
               <button className="primary" disabled={busy || !valid}>
                 <HandCoins size={15} aria-hidden />{" "}
                 {reduced

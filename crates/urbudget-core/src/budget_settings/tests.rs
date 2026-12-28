@@ -186,3 +186,21 @@ fn unknown_and_wrong_ids_are_refused() {
     assert!(run(&b, json!({"type": "deleteGroup"})).is_err());
     assert!(run(&b, json!({"type": "addGroup"})).is_err());
 }
+
+#[test]
+fn backfill_is_explicit_persists_through_reopen_and_never_steals_an_existing_link() {
+    let mut b = banked();
+    let metadata = json!({"id":"sf-1","from":"2026-08-01","lastSync":"2026-10-10","org":"Bank","flipSigns":true,"future":7});
+    b.accounts[0].extra.insert("simplefin".into(), metadata.clone());
+    let mut action = json!({"type":"setBankLink","accountId":"cash","bankId":"sf-1","from":"2026-08-01"});
+    let updated = run(&b, action.clone()).unwrap();
+    assert_eq!(link(&updated, "cash"), Some(metadata));
+    action["backfill"] = json!(true);
+    let backfill = run(&b, action.clone()).unwrap();
+    let restored: Budget = serde_json::from_slice(&serde_json::to_vec(&backfill).unwrap()).unwrap();
+    assert_eq!(link(&restored, "cash"), Some(json!({"id":"sf-1","from":"2026-08-01","org":"Bank","flipSigns":true,"future":7})));
+    action["accountId"] = json!("card");
+    action["requireUnlinked"] = json!(true);
+    assert!(run(&restored, action).is_err());
+    assert!(link(&restored, "card").is_none());
+}

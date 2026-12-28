@@ -2,6 +2,7 @@
 // ahead.rs `setExpectedIncome`). The current month's is the budget's own figure, which every month
 // without a change expects; a later month's changes it for that month only, or from then on, as a
 // month's target does. Saved at once, with Undo, as the Budget page's expected income is.
+import { Undo2 } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { editableAmount, errorText, evaluateAmount, monthName, shiftMonth } from "../format";
 import { t } from "../i18n";
@@ -141,19 +142,19 @@ export function IncomeEditor({
             {problem}
           </p>
         )}
+        {starts && (
+          <div className="editor-tools">
+            <button
+              type="button"
+              className="secondary small"
+              disabled={busy}
+              onClick={() => void run(incomeChangesWith(budget, month).map((from) => ({ type: "setExpectedIncome", from, amount: null })))}
+            >
+              <Undo2 size={14} aria-hidden /> {t("Remove this month's change")}
+            </button>
+          </div>
+        )}
         <div className="plan-popover-actions">
-          {starts && (
-            <span className="editor-links">
-              <button
-                type="button"
-                className="link-button"
-                disabled={busy}
-                onClick={() => void run(incomeChangesWith(budget, month).map((from) => ({ type: "setExpectedIncome", from, amount: null })))}
-              >
-                {t("Remove this month's change")}
-              </button>
-            </span>
-          )}
           <button type="button" className="secondary" onClick={close}>
             {t("Cancel")}
           </button>

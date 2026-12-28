@@ -1,8 +1,9 @@
 // The Budget calendar (Request 73): every category's months as squares, each showing a figure (its
 // target, to begin with) on its state's colour, with each month's targets against expected income,
-// and any month day by day. A square opens the month in place: its figures, and for a later month
-// its target to change, tried in the plan as it's typed (TargetEditor). Dragging across a row's
-// later months, Shift-clicking, or Shift with the arrows, changes several at once.
+// and any month day by day. A square opens the month in place: its figures, and from this month on
+// its target to change, tried in the plan as it's typed (TargetEditor); typing a number on a square
+// opens it with that number. Dragging across a row, Shift-clicking, or Shift with the arrows,
+// changes several months at once, and every category that would run short is covered in one step.
 import {
   ArrowRight,
   ChevronDown,
@@ -10,7 +11,9 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  CircleCheck,
   MoonStar,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import {
@@ -33,6 +36,7 @@ import {
   type ForecastData,
 } from "../reports/Forecast";
 import { lastDay } from "../reports/shared";
+import { ordinaryTarget } from "../targetChanges";
 import { today, type Budget, type Category } from "../types";
 import {
   Placeholder,
@@ -51,6 +55,7 @@ import {
   changesWith,
   drafted,
   rowOf,
+  targetStart,
   draftSteps,
   type Cell,
   type Draft,
@@ -110,7 +115,8 @@ export type Trying = {
   trial: Draft[] | null;
   working: boolean;
   onTrial: (drafts: Draft[] | null) => void;
-  onKeep: () => void;
+  /** Keeps what's being tried, or `instead` in its place. */
+  onKeep: (instead?: Draft[]) => void;
   onCancel: () => void;
   /** Takes away the changes that start in these months, as one step. */
   onRemove: (categoryId: string, froms: string[]) => void;
@@ -134,9 +140,9 @@ export function BudgetCalendar({
   spending,
   onSpending,
   onIncome,
+  onCover,
   onMonth,
   onCategory,
-  onEditTarget,
 }: {
   budget: Budget;
   /** The plan shown: with the drafts (and what's being tried) in it when there are any. */
@@ -151,12 +157,12 @@ export function BudgetCalendar({
   onSpending?: (spending: Spending) => void;
   /** Saves expected income actions as one step with one Undo (IncomeEditor). */
   onIncome?: (actions: Record<string, unknown>[]) => Promise<void>;
+  /** Raises the targets of every category that runs short, as one change to take back. */
+  onCover: () => Promise<void>;
   /** A month picked at the top, or let go: the month a category's plan then opens at. */
   onMonth: (month: string | undefined) => void;
   /** A category's plan, at a month if one is picked here. */
   onCategory: (categoryId: string, month: string | undefined) => void;
-  /** The Budget page's target editor for a category: this month's target, which the plan doesn't change. */
-  onEditTarget?: (categoryId: string, month: string) => void;
 }) {
   const money = useMoney();
   const [scroller, tall] = useMonthsBox();
@@ -175,13 +181,20 @@ export function BudgetCalendar({
   );
   const cells = useMemo(() => {
     const map = new Map<string, Cell[]>();
-    for (const c of budget.categories)
+    const all = trying.trial ? [...drafts, ...trying.trial] : drafts;
+    for (const c of budget.categories) {
+      // A month before its target starts has none, whatever it asks for later.
+      const start = targetStart(drafted(c, all)) ?? "";
       map.set(
         c.id,
-        plan.months.map((_, i) => cellState(c, rowsOf[i].get(c.id))),
+        plan.months.map((m, i) => {
+          const state = cellState(c, rowsOf[i].get(c.id));
+          return state === "funded" && m.month < start && !rowsOf[i].get(c.id)?.monthTarget ? "none" : state;
+        }),
       );
+    }
     return map;
-  }, [budget.categories, plan, rowsOf]);
+  }, [budget.categories, plan, rowsOf, drafts, trying.trial]);
   const shown = useMemo(
     () => new Set(plan.months.flatMap((m) => m.categories.map((c) => c.id))),
     [plan],
@@ -212,6 +225,8 @@ export function BudgetCalendar({
     span: Span;
     anchor: HTMLElement;
     before: Plan;
+    /** What was typed on the square to open it. */
+    typed?: string;
   } | null>(null);
   // In the budget's own order, as on the Budget page; hidden categories stay out.
   const groups = useMemo(
@@ -321,8 +336,10 @@ export function BudgetCalendar({
   // The plan with nothing being tried in it: what the month editor weighs a change against.
   const steady = useRef(plan);
   if (!trying.trial && !trying.working) steady.current = plan;
-  // Marked squares: a span of one category's later months (spans.ts).
+  // Marked squares: a span of one category's months from this one on (spans.ts).
   const table = useRef<HTMLTableElement>(null);
+  // A number typed on a square opens it with that number, as in a spreadsheet.
+  const typed = useRef<string | undefined>(undefined);
   const spans = useSpans({
     months,
     current,
@@ -332,11 +349,11 @@ export function BudgetCalendar({
         anchor.focus({ preventScroll: true });
         return close(true);
       }
-      setEditing({ span, anchor, before: steady.current });
+      setEditing({ span, anchor, before: steady.current, typed: typed.current });
     },
   });
-  const close = (keep: boolean) => {
-    if (keep) trying.onKeep();
+  const close = (keep: boolean, instead?: Draft[]) => {
+    if (keep) trying.onKeep(instead);
     else trying.onCancel();
     setEditing(null);
     spans.clear();
@@ -363,6 +380,13 @@ export function BudgetCalendar({
     if (e.key === "Escape" && spans.mark) {
       e.preventDefault();
       spans.clear();
+      return;
+    }
+    if (/^[0-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      typed.current = e.key;
+      e.currentTarget.click();
+      typed.current = undefined;
       return;
     }
     const across = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -487,7 +511,9 @@ export function BudgetCalendar({
             )}
           {groups.length > 0 && (
             <button
-              className="secondary"
+              className="icon-button bordered"
+              aria-label={allFolded ? t("Expand all") : t("Collapse all")}
+              title={allFolded ? t("Expand all") : t("Collapse all")}
               onClick={() =>
                 setFolded(
                   allFolded ? new Set() : new Set(groups.map((g) => g.name)),
@@ -495,11 +521,10 @@ export function BudgetCalendar({
               }
             >
               {allFolded ? (
-                <ChevronsUpDown size={15} aria-hidden />
+                <ChevronsUpDown size={16} />
               ) : (
-                <ChevronsDownUp size={15} aria-hidden />
-              )}{" "}
-              {allFolded ? t("Expand all") : t("Collapse all")}
+                <ChevronsDownUp size={16} />
+              )}
             </button>
           )}
         </div>
@@ -512,18 +537,13 @@ export function BudgetCalendar({
         </p>
       ) : (
         <>
-          {/* What the squares show, then how to use them: a line each, so switching what they show
-              never moves the grid (the first is short in every view). */}
-          <div className="plan-hint calendar-how">
-            <p className="calendar-shows" aria-live="polite">
-              <span key={show}>{shows(show)}</span>
-            </p>
-            <p>
-              {t(
-                "Click a square to see its month, change its target or snooze it. Drag across later months, or Shift-click, to do several at once.",
-              )}
-            </p>
-          </div>
+          <p className="sr-only" aria-live="polite">
+            {shows(show)}
+          </p>
+          <Outlook budget={budget} plan={steady.current} drafts={drafts} onCover={onCover} onCategory={onCategory} />
+          <p className="plan-hint calendar-how">
+            {t("Click a square to change its month, or type a new target on it. Drag across months to do several at once.")}
+          </p>
           <div
             ref={scroller}
             className={`calendar-scroll limited${tall ? " tall" : ""}`}
@@ -585,12 +605,12 @@ export function BudgetCalendar({
                             aria-expanded={!closed}
                             onClick={() => fold(g.name)}
                           >
+                            <span>{g.name}</span>
                             <ChevronDown
                               size={14}
                               aria-hidden
                               className={closed ? "closed" : undefined}
                             />
-                            {g.name}
                           </button>
                         </th>
                         {plan.months.map((m, i) => {
@@ -770,6 +790,9 @@ export function BudgetCalendar({
                                       {/* A snoozed month asks for nothing: the moon stands for its target. */}
                                       {row?.snoozedUntil && (show === "status" || (show === "target" && !row.monthTarget)) ? (
                                         <MoonStar size={13} aria-hidden className="cell-moon" />
+                                      ) : show === "target" && row && cell === "none" && !row.monthTarget && !moved ? (
+                                        // Nothing asked: a dash, and a plus under the pointer where one can be added.
+                                        <span className={`cell-nothing${m.month >= current && canPlan(c) ? " adds" : ""}`} aria-hidden />
                                       ) : show !== "status" && row ? (
                                         <Tick
                                           text={
@@ -953,7 +976,10 @@ export function BudgetCalendar({
       {editing && editingCategory && (
         <TargetEditor
           key={`${editing.span.categoryId}:${editing.span.from}:${editing.span.through}`}
+          budget={budget}
           category={drafted(editingCategory, drafts)}
+          drafts={drafts}
+          typed={editing.typed}
           span={editing.span}
           anchor={editing.anchor}
           current={current}
@@ -961,7 +987,7 @@ export function BudgetCalendar({
           plan={plan}
           working={trying.working}
           onTrial={trying.onTrial}
-          onKeep={() => close(true)}
+          onKeep={(instead) => close(true, instead)}
           onCancel={() => close(false)}
           onRemove={(from) => {
             trying.onRemove(
@@ -985,16 +1011,75 @@ export function BudgetCalendar({
                 }
               : undefined
           }
-          onEditTarget={
-            onEditTarget &&
-            (() => {
-              close(false);
-              onEditTarget(editing.span.categoryId, current);
-            })
-          }
         />
       )}
     </>
+  );
+}
+
+/**
+ * How the months ahead stand, in one line over the squares: the categories that would run short,
+ * each opening its plan, and a raise that covers them all as one change to take back; or that
+ * every one is covered.
+ */
+function Outlook({
+  budget,
+  plan,
+  drafts,
+  onCover,
+  onCategory,
+}: {
+  budget: Budget;
+  plan: Plan;
+  drafts: Draft[];
+  onCover: () => Promise<void>;
+  onCategory: (categoryId: string, month: string | undefined) => void;
+}) {
+  const [covering, setCovering] = useState(false);
+  const later = plan.months.filter((m) => m.month > plan.currentMonth);
+  if (!later.length) return null;
+  const seen = new Set<string>();
+  const short = plan.shortfalls.flatMap((s) => {
+    const category = budget.categories.find((c) => c.id === s.categoryId && !c.hidden);
+    if (!category || seen.has(s.categoryId)) return [];
+    seen.add(s.categoryId);
+    return [{ ...s, category: drafted(category, drafts) }];
+  });
+  // The engine offers a raise only where the target adds up month to month.
+  const covers = short.filter((s) => s.perMonth > 0 && ordinaryTarget(s.category));
+  if (!short.length)
+    return (
+      <div className="calendar-outlook fine" role="status">
+        <CircleCheck size={17} aria-hidden />
+        <strong>{t("Every category is covered through {month}.", { month: monthName(later[later.length - 1].month) })}</strong>
+      </div>
+    );
+  return (
+    <div className="calendar-outlook short" role="status">
+      <TriangleAlert size={17} aria-hidden />
+      <strong>{tn(short.length, "{count} category runs short", "{count} categories run short")}</strong>
+      <span className="calendar-outlook-names">
+        {short.map((s) => (
+          <button key={s.categoryId} type="button" title={t("Open its plan")} onClick={() => onCategory(s.categoryId, s.month)}>
+            {s.category.name} <small>{monthName(s.month, "short")}</small>
+          </button>
+        ))}
+      </span>
+      {covers.length > 0 && (
+        <button
+          type="button"
+          className="primary small"
+          disabled={covering}
+          title={t("Raises what each asks for in the months it needs more")}
+          onClick={() => {
+            setCovering(true);
+            void onCover().finally(() => setCovering(false));
+          }}
+        >
+          {covers.length === 1 ? t("Cover it") : t("Cover them all")}
+        </button>
+      )}
+    </div>
   );
 }
 

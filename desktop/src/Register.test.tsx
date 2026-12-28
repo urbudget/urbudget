@@ -11,7 +11,7 @@ import { money } from "./format";
 import { Register, registerEntries, saveSchedule, saveTransaction, scheduledMessage } from "./Register";
 import { ToastProvider } from "./ui";
 import { today } from "./types";
-import { transactionStep } from "./steps";
+import { transactionStep, type Step } from "./steps";
 import { byMethod, runSteps, stepsOf, savedTransaction } from "./engineSteps.fixture";
 import type { Work } from "./useBudget";
 import { settled } from "./testEngine";
@@ -908,8 +908,11 @@ it("saves a transaction dated ahead for the engine to schedule, and says so", as
 it("enters a schedule saved with a date that's due, and keeps one dated ahead", async () => {
   const b = demoBudget();
   const s = { id: "s", nextDate: today(), anchorDate: today(), frequency: "never", paused: false, transaction: b.transactions[0] };
+  // Only this one: others that are due wait for their own entering.
+  const [, entering] = saveSchedule(s);
+  expect(entering).toEqual({ method: "applySchedules", params: { through: today(), only: "s" } });
   await runSteps(b, saveSchedule(s), standIn);
-  expect(engine.applySchedules).toHaveBeenCalledWith(expect.objectContaining({ schedules: [s] }), today(), null, false);
+  expect(engine.applySchedules).toHaveBeenCalledOnce();
   vi.mocked(engine.applySchedules).mockClear();
   const ahead = await runSteps(b, saveSchedule({ ...s, nextDate: "2999-01-01" }), standIn);
   expect(engine.applySchedules).not.toHaveBeenCalled();
@@ -1186,4 +1189,40 @@ it("updates the live register controls on role changes with no ledger change", (
   expect(document.querySelector('[data-search-anchor="export"]')).toBeNull();
   result.rerender(page(true));
   expect(add()).toBeNull();
+});
+
+it("approves everything Needs approval lists at once, and only offers it there", async () => {
+  const b = demoBudget();
+  b.transactions = b.transactions.map((x, i) => ({ ...x, approved: i > 1 }));
+  const waiting = b.transactions.slice(0, 2).map((x) => x.id);
+  const work: Step[] = [];
+  const { undo } = setup("all", b, { transform: async (w) => { work.push(...((typeof w === "function" ? await w(b) : w) as Step[])); return b; } });
+  expect(screen.queryByRole("button", { name: "Approve all" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Flag & review" }), { target: { value: "approval" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Approve all" }));
+  expect(await screen.findByText("Approved 2 transactions.")).toBeTruthy();
+  const { params } = work[0] as unknown as { params: { action: { type: string; operation: string; ids: string[] } } };
+  expect(params.action).toMatchObject({ type: "bulk", operation: "approve" });
+  expect([...params.action.ids].sort()).toEqual([...waiting].sort());
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(undo).toHaveBeenCalled();
+});
+
+it("won't rename the chosen transactions' payee to nothing, though a memo can be cleared", async () => {
+  setup("all");
+  fireEvent.click(screen.getByLabelText("Select all filtered transactions"));
+  const open = async (item: string) => {
+    fireEvent.click(within(screen.getByRole("toolbar", { name: "Selected transactions" })).getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: item }));
+    return (await screen.findByRole("button", { name: "Apply" })) as HTMLButtonElement;
+  };
+  const apply = await open("Rename payee…");
+  expect(apply.disabled).toBe(true);
+  fireEvent.change(screen.getByRole("textbox", { name: "Payee" }), { target: { value: "  " } });
+  expect(apply.disabled).toBe(true);
+  fireEvent.change(screen.getByRole("textbox", { name: "Payee" }), { target: { value: "Shop" } });
+  expect(apply.disabled).toBe(false);
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Payee" }), { key: "Escape" });
+  expect((await open("Set memo…")).disabled).toBe(false);
 });

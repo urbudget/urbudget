@@ -71,6 +71,31 @@ it("opens Spending by category on the answer's category: its group, and its tran
   expect(within(dialog).queryByText("Electricity")).toBeNull();
 });
 
+it("opens Savings & Deposits on its balances or its liquidity, and Reports in a budget without them", async () => {
+  // The other figures these pages read aren't looked at here.
+  read.mockImplementation((_b: unknown, method: string) => (method === "reports" ? Promise.resolve(figures) : new Promise(() => {})));
+  const to = (key: string) => {
+    const report = vi.fn();
+    route({ key, args: {} }, { report, hasBudget: true } as unknown as SearchNav);
+    return report.mock.calls[0][0];
+  };
+  expect(to("report.savings.balances")).toMatchObject({ place: "savingsDeposits", view: "savingsDeposits" });
+  expect(to("report.savings.liquidity")).toMatchObject({ place: "savingsDeposits", view: "liquidity" });
+  const reports = (of: Budget, key: string) =>
+    render(<ToastProvider><Reports budget={of} budgetId="test" month="2026-12" onInspect={vi.fn()} open={{ key: 1, ...to(key) }} /></ToastProvider>);
+  const certificates: Budget = { ...budget(), schemaVersion: 5,
+    accounts: [...budget().accounts, { id: "cd", name: "Certificates", kind: "tracking", accountType: "termDeposit", onBudget: true, archived: false, openingBalance: 0 }] };
+  reports(certificates, "report.savings.liquidity");
+  expect((await screen.findByRole("tab", { name: "Liquidity" })).getAttribute("aria-selected")).toBe("true");
+  cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
+  reports(budget(), "report.savings.liquidity");
+  await screen.findByRole("tab", { name: "Overview" });
+  expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
+  expect(screen.queryByRole("tab", { name: "Liquidity" })).toBeNull();
+});
+
 it("opens the report as before without a category", async () => {
   read.mockResolvedValue(figures);
   render(<ToastProvider><Reports budget={budget()} budgetId="test" month="2026-12" onInspect={vi.fn()} open={{ key: 1, ...opened({ from: "2026-12-01", to: "2026-12-31" }) }} /></ToastProvider>);

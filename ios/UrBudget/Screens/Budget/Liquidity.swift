@@ -32,8 +32,8 @@ struct LiquidityModel: Equatable, Sendable {
         }
         let loose = amount(r.long("unlinked"))
         tiles = [
-            ReportTile(label: String(localized: "Accessible Cash"), value: amount(r.long("liquid")), note: String(localized: "Checking, savings and cash accounts")),
-            ReportTile(label: String(localized: "Locked in Certificates"), value: locked, note: r.long("unlinked") != 0 ? String(localized: "\(loose) not linked") : nil),
+            ReportTile(label: String(localized: "Cash you can spend now"), value: amount(r.long("liquid")), note: String(localized: "Checking, savings and cash accounts")),
+            ReportTile(label: String(localized: "Locked in Certificates"), value: locked, note: r.long("unlinked") != 0 ? String(localized: "\(loose) not in a category") : nil),
         ]
         let lowest = r["lowest"]
         if lowest.isObject {
@@ -53,7 +53,7 @@ struct LiquidityModel: Equatable, Sendable {
         func line(_ key: String) -> [Double?] { r[key].array.prefix(days.count).map { Double($0.int) } }
         let lines = [
             ReportLineSeries(key: "forecast", label: String(localized: "Forecast"), color: 0, values: line("line")),
-            ReportLineSeries(key: "known", label: String(localized: "Known Transactions Only"), color: 1, values: line("known"), dashed: true),
+            ReportLineSeries(key: "known", label: String(localized: "Only what's scheduled"), color: 1, values: line("known"), dashed: true),
         ]
         let today = String(localized: "Today")
         chart = days.isEmpty ? nil : ReportMath.linesModel(
@@ -85,54 +85,45 @@ extension JSON {
     var backsBudget: Bool { rows("accounts").contains { $0.text("accountType") == "termDeposit" && AccountTypes.onBudget($0) } }
 }
 
-/// Under Unassigned while certificates back the budget: how much of its money is locked, and, as
-/// the page's other warnings, that cash runs short before a certificate matures. Opens the rest.
+/// Under Unassigned while certificates back the budget: how much of its money is locked. Opens the
+/// rest. That cash runs short before a certificate matures is a row of what needs the person.
 struct LiquidityRow: View {
-    @Environment(BudgetStore.self) private var store
-    @State private var page = Loaded<LiquidityModel>()
-    @State private var open = false
+    var locked: String?
+    var open: () -> Void
 
     var body: some View {
-        Group {
-            Button { open = true } label: {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        label
-                        Spacer(minLength: 8)
-                        figure
-                        chevron
-                    }
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            label
-                            figure
-                        }
-                        Spacer(minLength: 8)
-                        chevron
-                    }
+        Button(action: open) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    label
+                    Spacer(minLength: 8)
+                    figure
+                    chevron
                 }
-                .foregroundStyle(Color.primary)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .contentShape(Rectangle())
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        label
+                        figure
+                    }
+                    Spacer(minLength: 8)
+                    chevron
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint(Text("Liquidity"))
-            // On the row alone: on the group they would be the warning's too.
-            .loadPage("budget.liquidity", version: DayVersion(store.version), into: $page) { try await LiquidityModel.load(store) }
-            .sheet(isPresented: $open) { LiquidityPage() }
-            if let warning = page.value?.warning {
-                Notice(text: warning, icon: "exclamationmark.triangle.fill", action: String(localized: "Show")) { open = true }
-            }
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(Text("Liquidity"))
     }
 
     private var label: some View { Text("Locked in Certificates").font(.subheadline) }
     private var chevron: some View { Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary).accessibilityHidden(true) }
     private var figure: some View {
-        Text(amounts: page.value?.locked ?? "—").font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).contentTransition(.numericText())
+        Text(amounts: locked ?? "—").font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).contentTransition(.numericText())
     }
 }
 

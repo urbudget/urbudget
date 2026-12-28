@@ -384,7 +384,7 @@ struct AccountSyncView: View {
                     }
                 }.font(.subheadline).foregroundStyle(Color.secondary)
                 Button(action: turnOn) {
-                    Label("Turn on sync", systemImage: "key").labelStyle(.titleAndIcon).foregroundStyle(Color.white).fontWeight(.semibold).frame(maxWidth: .infinity)
+                    Label("Turn on sync", systemImage: "key").foregroundStyle(Color.white).fontWeight(.semibold).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                 .listRowSeparator(.hidden)
@@ -580,7 +580,7 @@ struct AccountSyncView: View {
         Text("To unlock sync here, open Account & sync on a device that already syncs and choose Add a device. Then scan the code it shows.")
             .font(.subheadline).foregroundStyle(Color.secondary)
         Button { scanning = true } label: {
-            Label("Scan a code", systemImage: "qrcode.viewfinder").labelStyle(.titleAndIcon).foregroundStyle(Color.white).fontWeight(.semibold).frame(maxWidth: .infinity)
+            Label("Scan a code", systemImage: "qrcode.viewfinder").foregroundStyle(Color.white).fontWeight(.semibold).frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
         .listRowSeparator(.hidden)

@@ -482,6 +482,13 @@ final class ReportsTests: XCTestCase {
                                     highestMonth: "2026-08", lowestMonth: "2026-09", spendingPerMonth: 467, folds: ReportFolds(groups: fold))
         let trends = ReportMath.overTimeView(data(months, figures: figures), ctx, byGroup: true)
         XCTAssertEqual(trends.tiles[0].value, "4.67")
+        XCTAssertNil(trends.tiles[0].note, "Over the period's own months, there's nothing to add")
+        // A budget younger than the period: its averages are over the months it was in use.
+        var young = figures
+        young.averageMonths = 2
+        XCTAssertEqual(ReportMath.overTimeView(data(months, figures: young), ctx, byGroup: true).tiles[0].note, "over 2 months")
+        young.averageMonths = 3
+        XCTAssertNil(ReportMath.overTimeView(data(months, figures: young), ctx, byGroup: true).tiles[0].note)
         XCTAssertEqual(trends.tiles[1].value, "9.00")
         XCTAssertEqual(trends.tiles[1].note, ReportMath.monthName("2026-08"))
         XCTAssertEqual(trends.tiles[2].value, "4.00")
@@ -679,6 +686,41 @@ final class ReportsTests: XCTestCase {
         XCTAssertTrue(view.wholeBudget)
     }
 
+    /// What the balances leave out is said: a loan with no projection, and money for a closed account.
+    func testTheForecastSaysWhatItLeavesOut() {
+        let asked = """
+            {"balances":{},"events":[],"ahead":{},"known":[0],"line":[0],"lowest":{"date":"2026-10-21","balance":0},"incomplete":true,
+             "closedPayouts":[{"accountId":"cd","name":"One-year certificate","destination":"Old checking"}]}
+            """
+        let forecast = ReportMath.parseForecast(try! JSON.parse(asked))
+        XCTAssertEqual(forecast.closedPayouts, [ReportClosedPayout(accountId: "cd", name: "One-year certificate", destination: "Old checking")])
+        XCTAssertEqual(ReportMath.forecastMissing(forecast), ["A planned loan couldn't be projected, so its payments are missing here.",
+                                                              "One-year certificate pays into Old checking, which is closed, so its money is missing here."])
+        // An engine that says nothing of it, or has nothing to say.
+        XCTAssertEqual(ReportMath.forecastMissing(ReportMath.parseForecast(["balances": [:], "events": []])), [])
+    }
+
+    /// Search opens a view of Savings & Deposits only for a budget that has it.
+    func testSavingsViewsAreForBudgetsThatHaveThem() {
+        let plain: JSON = ["accounts": [["id": "a", "accountType": "checking"]]]
+        let saving: JSON = ["accounts": [["id": "s", "accountType": "savings"]]]
+        let certificates: JSON = ["accounts": [["id": "t", "accountType": "termDeposit", "onBudget": true]]]
+        XCTAssertEqual([plain, saving, certificates].map { ReportTopic.has(ReportTopic.savings, $0) }, [false, SavingsReportModel.has(saving), true])
+        XCTAssertEqual([plain, saving, certificates].map { ReportTopic.has(ReportTopic.liquidity, $0) }, [false, false, true])
+        XCTAssertTrue(ReportTopic.has("networth", plain))
+        XCTAssertEqual(SearchRoutes.handler("report.savings.liquidity")?.target, .report(ReportTopic.liquidity))
+        XCTAssertEqual(SearchRoutes.handler("report.savings.balances")?.target, .report(ReportTopic.savings))
+    }
+
+    /// The overview's cards go two across on a wide page, never at the accessibility text sizes.
+    func testTheOverviewsCardsPairOnAWidePage() {
+        XCTAssertFalse(ReportOverviewCards.pairs(402, accessibility: false), "A phone")
+        XCTAssertFalse(ReportOverviewCards.pairs(390, accessibility: false), "A side of an open Duo")
+        XCTAssertFalse(ReportOverviewCards.pairs(525, accessibility: false), "Beside the list on an upright iPad")
+        XCTAssertTrue(ReportOverviewCards.pairs(840, accessibility: false))
+        XCTAssertFalse(ReportOverviewCards.pairs(840, accessibility: true))
+    }
+
     func testScheduledSpendingWithNoCategoryNeedsOneAndMoneyInAndOutOfUnassignedIsItsOwn() {
         // The gym has no category: it needs one. The salary and a payment taken from Unassigned are Unassigned's.
         let forecast = ReportMath.parseForecast(try! JSON.parse("""
@@ -692,6 +734,20 @@ final class ReportsTests: XCTestCase {
         let rows = ReportMath.forecastView(forecast, ReportMath.parseBudget(budget(), today: today), accounts: [], months: 3, start: today).rows
         XCTAssertEqual(rows.map { $0.detail.hasSuffix("Needs a category") }, [true, false, false])
         XCTAssertEqual(rows.map { $0.detail.hasSuffix("Unassigned") }, [false, true, true])
+    }
+
+    /// A certificate's payment that hasn't arrived isn't a transaction yet: it's expected, not entered.
+    func testMoneyACertificateOwesIsExpectedNotEntered() {
+        let forecast = ReportMath.parseForecast(try! JSON.parse("""
+            {"balances":{"b1":100000},"events":[
+            {"date":"2026-10-22","amount":4500,"payee":"One-year certificate","accountId":"b1","spending":0,"expected":true},
+            {"date":"2026-10-23","amount":-2000,"payee":"Plumber","accountId":"b1","categoryId":"c1","spending":2000},
+            {"date":"2026-10-24","amount":-3000,"payee":"Gym","accountId":"b1","categoryId":"c1","scheduleId":"s1","spending":3000}],
+             "comingUp":[{"date":"2026-10-22","amount":4500,"event":0,"balance":104500},{"date":"2026-10-23","amount":-2000,"event":1,"balance":102500},
+                         {"date":"2026-10-24","amount":-3000,"event":2,"balance":99500}]}
+            """))
+        let rows = ReportMath.forecastView(forecast, ReportMath.parseBudget(budget(), today: today), accounts: [], months: 3, start: today).rows
+        XCTAssertEqual(rows.map(\.title), ["One-year certificate · expected", "Plumber · entered", "Gym"])
     }
 
     func testForecastTilesSayWhatTheAccountsHoldAndWhereEverydaySpendingComesFrom() {
@@ -729,11 +785,14 @@ final class ReportsTests: XCTestCase {
         september.runningNetIncome = 20000
         var october = month("2026-10", spending: 30000, categories: ["c1": 30000], groups: ["Food": 30000])
         october.runningNetIncome = -10000
-        let view = ReportMath.incomeExpenseView(data([september, october], figures: ReportFigures(
+        var figures = ReportFigures(
             groups: ReportAmounts(["Food": 110_000]), netIncome: -10000, surplusRate: -10_000, surplusMonths: 1, bestMonth: "2026-09",
-            spendingPerMonth: 55000, incomePerMonth: 50000, surplusPerMonth: -5000,
-            folds: ReportFolds(groups: ReportPartFold(parts: [part("Food", 0, [80000, 30000]), part(ReportMath.uncategorized, 1, [0, 0])])))),
-            ctx, someCategories: false)
+            averageMonths: 2, spendingPerMonth: 55000, incomePerMonth: 50000, surplusPerMonth: -5000,
+            folds: ReportFolds(groups: ReportPartFold(parts: [part("Food", 0, [80000, 30000]), part(ReportMath.uncategorized, 1, [0, 0])])))
+        let view = ReportMath.incomeExpenseView(data([september, october], figures: figures), ctx, someCategories: false)
+        figures.averageMonths = 1
+        XCTAssertEqual(ReportMath.incomeExpenseView(data([september, october], figures: figures), ctx, someCategories: false).tiles[0].note,
+                       "500.00 a month · over 1 month", "Only the one month was in use")
         XCTAssertEqual(view.tiles.map(\.value), ["1,000.00", "1,100.00", "-100.00", "-10.0%", "1 of 2"])
         XCTAssertEqual(view.tiles[0].note, "500.00 a month")
         XCTAssertEqual(view.tiles[1].note, "550.00 a month")
@@ -1059,6 +1118,9 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(ahead.line?.series.map(\.label), ["Forecast"])
         XCTAssertEqual(ahead.line?.keys.first, today)
         XCTAssertEqual(ahead.line?.keys.last, "2027-04-21")
+        XCTAssertEqual(ReportLinesChart.stops(181), [0, 31, 62, 93, 124, 155, 180])
+        XCTAssertEqual(ReportLinesChart.stops(1), [0])
+        XCTAssertEqual(ReportLinesChart.stops(0), [])
 
         // Only a single series labels its highest and latest columns.
         let bars = try XCTUnwrap(worth.bars)
@@ -1068,6 +1130,10 @@ final class ReportsTests: XCTestCase {
         uneven.series[0].values = [900, 100, 500]
         uneven.short = [["9", "1", "5"]]
         XCTAssertEqual(ReportMiniBars.labelled(uneven), [0, 2])
+        // VoiceOver reads a month's figures together, written out.
+        XCTAssertEqual(ReportMiniBars.spoken(bars, 1), "Net Worth 3,200.00")
+        let pair = try XCTUnwrap(income.bars)
+        XCTAssertEqual(ReportMiniBars.spoken(pair, 1), "Income \(pair.series[0].texts[1]), Spending \(pair.series[1].texts[1])")
     }
 
     /// Android's chartsOpenOnTheLastCompleteMonthAndSayWhichIsUnderWay.

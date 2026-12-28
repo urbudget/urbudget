@@ -7,11 +7,15 @@ struct FormSheet<Content: View>: View {
     var confirm = String(localized: "Save")
     var enabled = true
     var destructive = false
+    /// What's typed in it, asked about before it closes (`FormEdits`); a form with nothing to
+    /// type (a choice to confirm) has none.
+    var edits: FormEdits?
     /// Runs the change and waits for it to save; the sheet closes only when it has.
     var onConfirm: () async throws -> Void
     @ViewBuilder var content: Content
     /// The form's tour, from a ? in its bar (`GuideFormHelpButton`); no ? without one.
     var help: (() -> Void)?
+    @State private var none = FormEdits()
     @State private var error: String?
     @State private var saving = false
 
@@ -28,7 +32,7 @@ struct FormSheet<Content: View>: View {
             .navigationTitle(title)
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.lockedWhileSaving(saving) }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits ?? none, saving: saving) { dismiss() } }
                 if let help {
                     ToolbarItem(placement: .trailingBar) { GuideFormHelpButton(action: help).lockedWhileSaving(saving) }
                 }
@@ -53,8 +57,8 @@ struct FormSheet<Content: View>: View {
                     }
                 }
             }
-            .interactiveDismissDisabled(saving)
         }
+        .asksBeforeDiscarding(edits ?? none, saving: saving)
     }
 }
 
@@ -68,6 +72,7 @@ struct NewCategoryForm: View {
     @State private var group: String
     @State private var newGroup = false
     @State private var started: Bool
+    @State private var edits = FormEdits()
 
     /// A budget's first group is named in the app's language, as the engine names its own.
     private static var firstGroup: String { String(localized: "Everyday", comment: "The group of a budget's first category.") }
@@ -90,7 +95,7 @@ struct NewCategoryForm: View {
     var body: some View {
         let existing = store.budget.map { spendingGroupNames($0, keeping: presetGroup) } ?? []
         FormSheet(title: String(localized: "New category"), confirm: String(localized: "Add"),
-                  enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty && !group.trimmingCharacters(in: .whitespaces).isEmpty) {
+                  enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty && !group.trimmingCharacters(in: .whitespaces).isEmpty, edits: edits) {
             let id = try await store.saveCategory(name: name, group: group)
             onCreated?(id)
         } content: {
@@ -112,7 +117,7 @@ struct NewCategoryForm: View {
             started = true
             group = existing.first ?? Self.firstGroup
         }
-        .retainingEditorDraft("NewCategoryForm", values: ["name": .string(name), "group": .string(group)])
+        .retainingEditorDraft("NewCategoryForm", values: ["name": .string(name), "group": .string(group)], edits: edits, ready: started)
     }
 }
 
@@ -120,31 +125,38 @@ struct NewCategoryForm: View {
 struct NewGroupForm: View {
     @Environment(BudgetStore.self) private var store
     @State private var name = ""
+    @State private var edits = FormEdits()
 
     var body: some View {
         let existing = store.budget.map(groupNames) ?? []
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let taken = existing.contains(trimmed)
-        FormSheet(title: String(localized: "New category group"), confirm: String(localized: "Add"), enabled: !trimmed.isEmpty && !taken) {
+        FormSheet(title: String(localized: "New category group"), confirm: String(localized: "Add"), enabled: !trimmed.isEmpty && !taken, edits: edits) {
             try await store.committingWorkflow(["type": "addGroup", "name": .string(trimmed)])
         } content: {
             TextField("Group name", text: $name).wordsCapitalized()
             if taken { FormErrorView(message: String(localized: "There is already a group called \(trimmed).")) }
         }
         .sheetDetents([.medium])
-        .retainingEditorDraft("NewGroupForm", values: ["name": .string(name)])
+        .retainingEditorDraft("NewGroupForm", values: ["name": .string(name)], edits: edits)
     }
 }
 
 struct RenameGroupForm: View {
     @Environment(BudgetStore.self) private var store
     var group: String
-    @State private var name = ""
+    @State private var name: String
+    @State private var edits = FormEdits()
+
+    init(group: String) {
+        self.group = group
+        _name = State(initialValue: group)
+    }
 
     var body: some View {
         let existing = store.budget.map(groupNames) ?? []
         let trimmed = name.trimmingCharacters(in: .whitespaces)
-        FormSheet(title: String(localized: "Rename group"), enabled: !trimmed.isEmpty && trimmed != group) {
+        FormSheet(title: String(localized: "Rename group"), enabled: !trimmed.isEmpty && trimmed != group, edits: edits) {
             try await store.committingWorkflow(["type": "renameGroup", "from": .string(group), "to": .string(trimmed)])
             if existing.contains(trimmed) { store.showToast(String(localized: "Merged \(group) into \(trimmed)."), undo: true) }
         } content: {
@@ -155,8 +167,7 @@ struct RenameGroupForm: View {
             }
         }
         .sheetDetents([.medium])
-        .onAppear { if name.isEmpty { name = group } }
-        .retainingEditorDraft("RenameGroupForm", values: ["group": .string(group), "name": .string(name)])
+        .retainingEditorDraft("RenameGroupForm", values: ["group": .string(group), "name": .string(name)], edits: edits)
     }
 }
 
@@ -208,9 +219,10 @@ struct BudgetPlanningForm: View {
     @State private var note = ""
     @State private var income = ""
     @State private var started = false
+    @State private var edits = FormEdits()
 
     var body: some View {
-        FormSheet(title: Dates.monthLabel(month)) {
+        FormSheet(title: Dates.monthLabel(month), edits: edits) {
             let expected: Int64? = income.trimmingCharacters(in: .whitespaces).isEmpty ? nil : try Money.parse(income)
             if let expected, expected < 0 { throw AppError(String(localized: "Expected income must be zero or positive.")) }
             try await store.committingWorkflow(["type": "setBudgetPlanning", "month": .string(month), "note": .string(note),
@@ -231,7 +243,7 @@ struct BudgetPlanningForm: View {
             note = budget.rows("ynabMonths").first { $0.text("month").hasPrefix(month) }?.text("note") ?? ""
             income = budget["expectedIncome"].isNull ? "" : Money.editable(budget.long("expectedIncome"))
         }
-        .retainingEditorDraft("BudgetPlanningForm", values: ["month": .string(month), "note": .string(note), "income": .string(income)])
+        .retainingEditorDraft("BudgetPlanningForm", values: ["month": .string(month), "note": .string(note), "income": .string(income)], edits: edits, ready: started)
     }
 }
 
@@ -357,15 +369,18 @@ private struct RetainedEditorDraft: ViewModifier {
     }
 }
 extension View {
-    func retainingEditorDraft(_ target: String, values: JSON, enabled: Bool = true) -> some View {
-        modifier(RetainedEditorDraft(target: target, values: values, enabled: enabled))
+    /// `edits`: the form's, when what it asks about before it closes is what its draft holds; `ready`
+    /// once the form is filled in with what's saved.
+    func retainingEditorDraft(_ target: String, values: JSON, enabled: Bool = true, edits: FormEdits? = nil, ready: Bool = true) -> some View {
+        modifier(RetainedEditorDraft(target: target, values: values, enabled: enabled)).notingEdits(edits, values, ready: enabled && ready)
     }
 
     /// The same for a form whose amount is on the keypad: its text is kept under `amount`, with
     /// the form's other `values`. The keypad's text changes with every key, and a form that read
     /// it for its draft was worked out again, whole, at each one. Here only the draft reads it.
-    func retainingEditorDraft(_ target: String, values: JSON, amount: String, on pad: PadState, enabled: Bool = true) -> some View {
-        background { KeypadDraft(target: target, values: values, amount: amount, pad: pad, enabled: enabled) }
+    func retainingEditorDraft(_ target: String, values: JSON, amount: String, on pad: PadState, enabled: Bool = true,
+                              edits: FormEdits? = nil, ready: Bool = true) -> some View {
+        background { KeypadDraft(target: target, values: values, amount: amount, pad: pad, enabled: enabled, edits: edits, ready: ready) }
     }
 }
 
@@ -385,9 +400,11 @@ private struct KeypadDraft: View {
     var amount: String
     var pad: PadState
     var enabled: Bool
+    var edits: FormEdits?
+    var ready: Bool
 
     var body: some View {
-        Color.clear.retainingEditorDraft(target, values: draftValues(values, amount: amount, pad.text), enabled: enabled)
+        Color.clear.retainingEditorDraft(target, values: draftValues(values, amount: amount, pad.text), enabled: enabled, edits: edits, ready: ready)
     }
 }
 

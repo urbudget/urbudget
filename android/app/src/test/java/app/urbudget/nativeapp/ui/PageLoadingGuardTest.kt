@@ -26,13 +26,13 @@ class PageLoadingGuardTest {
     private val emptyStarts = mapOf(
         "AccountsReports.kt: LaunchedEffect(Unit) {" to
             "The account form offers a loan's imported terms once they're found; nothing waits on them and nothing shows until they are.",
-        "BudgetScreen.kt: LaunchedEffect(budget, month, askTip, tipLanguage, tipsSeen, minuteDone) {" to
+        "BudgetScreen.kt: LaunchedEffect(budget, month, askTip, tipLanguage, tipsSeen, minuteDone, model != null, said) {" to
             "The tip a new budget is at (GuideViews.kt): an optional card that shows once the engine names one. Nothing waits on it, the list keeps its place as it comes (KeepAtTop), and the last one stays while the next is asked for.",
         "BankImportDialog.kt: LaunchedEffect(content, session == null) {" to
             "Opens a reading session for a bank file just chosen, in its own sheet; its line under the header says when that's slow.",
-        "BankImportDialog.kt: LaunchedEffect(session, content, budget) {" to
+        "BankImportDialog.kt: LaunchedEffect(session, content, budget, languageKey(), AmountPrivacy.hidden) {" to
             "A bank file being read and fixed line by line in its own sheet: each reading answers the last change, scoped to its session.",
-        "BankImportDialog.kt: LaunchedEffect(draft.view, session, content, budget) {" to
+        "BankImportDialog.kt: LaunchedEffect(draft.view, session, content, budget, languageKey(), AmountPrivacy.hidden) {" to
             "The same sheet's review of what the file will add, worked out again after each change to it.",
         "CloudScreen.kt: LaunchedEffect(signedIn, unlocked) {" to
             "What sync's key is made from, asked only while sync is locked here, to word the unlock row; offline the row asks again when tapped.",

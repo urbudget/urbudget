@@ -233,6 +233,9 @@ export const HANDLERS: Record<string, Handler> = {
   "report.investments.performance": { title: msg("Investment Performance"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "performance") },
   "report.investments.allocation": { title: msg("Investment Allocation"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "allocation") },
   "report.investments.earnings": { title: msg("Investment Income & Fees"), breadcrumb: [REPORTS, INVESTMENTS], open: report("investments", "earnings") },
+  // Without savings or term deposits there's no such report, and Reports opens on its overview.
+  "report.savings.balances": { title: msg("Savings & Deposits"), breadcrumb: [REPORTS], open: report("savingsDeposits", "savingsDeposits") },
+  "report.savings.liquidity": { title: msg("Liquidity"), breadcrumb: [REPORTS, msg("Savings & Deposits")], open: report("savingsDeposits", "liquidity") },
   "report.forecast.forecast": { title: msg("Projected Balances"), breadcrumb: [REPORTS, FORECAST], open: report("forecast", "forecast") },
   "report.forecast.age": { title: msg("Cash Age"), breadcrumb: [REPORTS, FORECAST], open: report("forecast", "age") },
 

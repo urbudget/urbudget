@@ -1180,6 +1180,7 @@ struct LoanReshapeSheet: View {
     @State private var lines = [LoanCostLine()]
     @State private var replaces: Set<String>?
     @State private var chargeId = "loan-statement-\(UUID().uuidString.lowercased())"
+    @State private var edits = FormEdits()
     @State private var picking: UUID?
     @State private var error: String?
     @State private var previewError: String?
@@ -1312,7 +1313,7 @@ struct LoanReshapeSheet: View {
             .navigationTitle("Review payment lines")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     SlowSpinner(busy: saving) {
                         Button("Save", action: save).fontWeight(.semibold).disabled(preview == nil || previewFor != previewKey)
@@ -1328,7 +1329,9 @@ struct LoanReshapeSheet: View {
             }
         }
         .sheetDetents([.large])
-        .interactiveDismissDisabled(saving)
+        .notingEdits(edits, ["lines": .array(lines.map { ["component": .string($0.component), "amount": .string($0.amount), "category": .string($0.category)] }),
+                             "replaces": replaces.map { JSON($0.sorted()) } ?? .null])
+        .asksBeforeDiscarding(edits, saving: saving)
         .task(id: store.version) { await loadSetup() }
         .task(id: previewKey) { await loadPreview(previewKey) }
     }
@@ -1397,6 +1400,7 @@ struct LoanStatementSheet: View {
     @State private var preview: JSON?
     @State private var previewError: String?
     @State private var parts: [String: String] = ["interest": "", "fees": "", "escrow": "", "unclassified": ""]
+    @State private var edits = FormEdits()
     @State private var replaces: Set<String>?
     @State private var error: String?
     @State private var saving = false
@@ -1499,7 +1503,7 @@ struct LoanStatementSheet: View {
             .navigationTitle("Split the lender's charge")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     SlowSpinner(busy: saving) {
                         // Only on a preview of these answers and this budget: never an earlier one's.
@@ -1509,7 +1513,8 @@ struct LoanStatementSheet: View {
             }
         }
         .sheetDetents([.large])
-        .interactiveDismissDisabled(saving)
+        .notingEdits(edits, ["parts": .object(parts.mapValues(JSON.string)), "due": .string(due), "replaces": replaces.map { JSON($0.sorted()) } ?? .null])
+        .asksBeforeDiscarding(edits, saving: saving)
         .task(id: "\(store.version):\(due)") {
             do {
                 let read = try await store.query("loanStatementSetup", .object(base))

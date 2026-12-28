@@ -27,6 +27,8 @@ export type SimpleFinStatus = {
 };
 /** One linked account's part of a sync. */
 export type AccountReview = {
+  draftKey?: string | null;
+  from?: string;
   accountId: string;
   /** The SimpleFIN account's name. */
   name: string;
@@ -51,7 +53,9 @@ export type Synced<Review = AccountReview> = {
 type CompactAccountReview = Omit<AccountReview, "rows"> & { rows: CompactReview["items"]; candidateSets?: CompactReview["candidateSets"] };
 
 /** Bank sync through SimpleFIN Bridge (see ../crates/urbudget-services/src/simplefin.rs). */
+export type BankPreview = { openingBalance:number|null; amount:number|null; example:string|null; from:string; count:number; requests:number };
 export const simplefin = {
+  preview: (id:string, from:string, flipSigns:boolean) => bank<BankPreview>("simplefin_preview", {id,from,flipSigns}),
   status: () => bank<SimpleFinStatus>("simplefin_status"),
   /** Claims a setup token (it works once) and lists the accounts. */
   connect: (token: string) => bank<SimpleFinStatus>("simplefin_connect", { token }),

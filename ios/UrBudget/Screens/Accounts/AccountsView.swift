@@ -498,6 +498,8 @@ struct AccountForm: View {
     @State private var archived: Bool
     @State private var includeCD = false
     @State private var netWorth: Bool
+    /// A new loan's rate, payment and fees; one that's there has them on its own page.
+    @State private var loan = LoanDraft()
     /// F05 (brief 01): changes to its reconciled entries are reviewed first.
     @State private var protect: Bool
     /// A close, reopen or type change that touches more than the account, said before it's saved.
@@ -514,6 +516,7 @@ struct AccountForm: View {
     @State private var loaded = false
     /// What each field is for, from the ? or by itself the first time the guide opens the form.
     @State private var tour = GuideFormTour("account")
+    @State private var edits = FormEdits()
 
     /// The form starts on the account as it is, so the sheet is laid out once as it rises: filled
     /// in once it was up, it was laid out empty first and then again.
@@ -551,7 +554,7 @@ struct AccountForm: View {
         let choices = AccountTypes.all.filter { store.supportsDeposits || $0.id != "termDeposit" }.filter { existingKind == nil || existingKind == "" || (rules.isEmpty ? $0.id == type : rules[$0.id]?.kind == existingKind) }
         FormSheet(title: original == nil ? String(localized: "Add account") : String(localized: "Edit account"),
                   confirm: original == nil ? String(localized: "Add") : String(localized: "Save"),
-                  enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty) {
+                  enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty, edits: edits) {
             let typed = balance.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : try Money.parse(balance)
             let sized = original == nil && liability
             // Only tracking accounts can stay out of net worth.
@@ -594,7 +597,12 @@ struct AccountForm: View {
                                      "note": .string(note), "netWorth": .bool(counted)]
                 if type == "termDeposit" { account["onBudget"] = .bool(includeCD) }
                 if let limit { account["creditLimit"] = .int(limit) }
-                try await store.committing("accountCreate", account)
+                // The loan's details in the same change, after the account they're of.
+                var steps: [(String, JSON)] = [("accountCreate", account)]
+                if rules[type]?.loan == true, let terms = try loan.newTerms(accountId: account.text("id")) {
+                    steps.append(("loanSavePlan", ["accountId": account["id"], "terms": terms]))
+                }
+                try await store.committing(steps)
                 store.showToast(String(localized: "Added \(trimmed)."))
             }
         } content: {
@@ -644,6 +652,17 @@ struct AccountForm: View {
                     Text("Optional. Shows how much credit you have left.")
                 }
             }
+            if original == nil, rules[type]?.loan == true {
+                Section {
+                    LoanTermsFields(draft: $loan, mortgage: type == "mortgage")
+                    NavigationLink { LoanCategoryPage(category: $loan.category) } label: { LoanCategoryRow(category: loan.category) }
+                } header: {
+                    Text("Loan details")
+                } footer: {
+                    Text(type == "mortgage" ? "The payment includes the escrow. The month's interest and escrow are added to the loan with its first payment each month. Leave the payment blank for no loan details."
+                         : "The payment includes the fees. The month's interest and fees are added to the loan with its first payment each month. Leave the payment blank for no loan details.")
+                }
+            }
             Section {
                 TextField("Note", text: $note, axis: .vertical).lineLimit(2...6)
             }
@@ -683,8 +702,8 @@ struct AccountForm: View {
         .environment(tour)
         .overlay { GuideFormTourLayer(tour: tour) }
         .onDisappear { tour.end() }
-        .retainingEditorDraft("account", values: ["name": .string(name), "type": .string(type), "balance": .string(balance), "creditLimit": .string(creditLimit),
-                                                  "note": .string(note), "archived": .bool(archived), "netWorth": .bool(netWorth)])
+        .retainingEditorDraft("account", values: draft)
+        .notingEdits(edits, typed)
         .onAppear {
             guard !loaded else { return }
             loaded = true
@@ -701,6 +720,22 @@ struct AccountForm: View {
             startType = editing
             type = editing
         }
+    }
+
+    private var draft: JSON {
+        ["name": .string(name), "type": .string(type), "balance": .string(balance), "creditLimit": .string(creditLimit),
+         "note": .string(note), "archived": .bool(archived), "netWorth": .bool(netWorth),
+         "loan": ["rate": .string(loan.rate), "payment": .string(loan.payment), "fees": .string(loan.fees), "category": .string(loan.category)]]
+    }
+
+    /// What the person has put in it: the type an untyped account turns out to have isn't theirs.
+    private var typed: JSON {
+        var typed = draft
+        if type == startType { typed["type"] = .null }
+        typed["mode"] = .string(mode)
+        typed["includeCD"] = .bool(includeCD)
+        typed["protect"] = .bool(protect)
+        return typed
     }
 
     /// A new debt's balance as the engine will start it: owed below zero, a positive balance above.
@@ -741,6 +776,7 @@ struct ReconcileSheet: View {
     @State private var slow = false
     @State private var error: String?
     @State private var adjustmentId = UUID().uuidString.lowercased()
+    @State private var edits = FormEdits()
 
     var body: some View {
         let currency = store.currency
@@ -799,7 +835,7 @@ struct ReconcileSheet: View {
             .navigationTitle("Reconcile")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(preview == nil ? "Review" : preview == 0 ? "Reconcile" : "Adjust & finish") {
                         if preview == nil { review() } else { finish() }
@@ -811,6 +847,9 @@ struct ReconcileSheet: View {
         }
         .whenSlow(loading, $slow)
         .retainingEditorDraft("reconcile", values: ["account": account, "balance": .string(balance), "date": .string(date), "differs": .bool(differs)])
+        // Yes and No are answers, not something typed: the bank's own figure is.
+        .notingEdits(edits, differs ? ["balance": .string(balance), "date": .string(date)] : ["balance": "", "date": .string(date)])
+        .asksBeforeDiscarding(edits)
         .sheetDetents([.medium, .large])
     }
 

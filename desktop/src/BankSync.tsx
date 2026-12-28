@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Landmark, MessageSquareText, RefreshCw } from "lucide-react";
+import { Check, Landmark, MessageSquareText, RefreshCw } from "lucide-react";
+import { clearDrafts } from "./bankDrafts";
 import { CategorizeOffer, ImportReview, uncategorizedImports, type ImportChoice, type Uncategorized } from "./BankImport";
-import { simplefin, type AccountReview, type SimpleFinAccount, type SimpleFinStatus, type Synced } from "./simplefin";
+import { simplefin, type BankPreview, type AccountReview, type SimpleFinAccount, type SimpleFinStatus, type Synced } from "./simplefin";
 import { errorText, formatDate, money } from "./format";
-import { today, type Account, type Budget, type Summary } from "./types";
-import { workflow, type Step } from "./steps";
+import { id, today, type Account, type Budget, type Summary } from "./types";
+import { step, workflow, type Step } from "./steps";
 import type { Edit, Saved, Transform } from "./useBudget";
 import { BusyLabel, BusySpinner, DateInput, Reveal, SlowSpinner, usePageData, useToast } from "./ui";
-import { t, tn } from "./i18n";
+import { useAmountsHidden } from "./ui/privacy";
+import { Modal } from "./forms";
+import { getLanguage, t, tn } from "./i18n";
 import "./import.css";
 
 /** A first sync brings in this many days unless the user picks another start. */
@@ -86,6 +89,8 @@ export function BankSyncSettings({
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [removing, setRemoving] = useState(false);
+  const [setup, setSetup] = useState<{ sf: SimpleFinAccount; into?: Account }>();
+  const [unlink, setUnlink] = useState<string>();
   const run = async (what: string, work: () => Promise<SimpleFinStatus>) => {
     setBusy(what);
     setMessage("");
@@ -155,7 +160,9 @@ export function BankSyncSettings({
                 className="primary"
                 disabled={!token.trim() || !!busy}
                 onClick={async () => {
-                  if (await run("connect", () => simplefin.connect(token))) setToken("");
+                  const pasted = token;
+                  setToken("");
+                  if (!(await run("connect", () => simplefin.connect(pasted)))) connection.reload();
                 }}
               >
                 <BusyLabel busy={busy === "connect"} idle={t("Connect")} working={t("Connecting…")} />
@@ -172,6 +179,9 @@ export function BankSyncSettings({
                 {m}
               </p>
             ))}
+            {setup && (
+              <BankSetup key={setup.sf.id} sf={setup.sf} into={setup.into} budget={budget} transform={transform} close={() => setSetup(undefined)} />
+            )}
             {accounts.length ? (
               <div className="table-scroll">
                 <table className="bank-sync-accounts">
@@ -187,6 +197,9 @@ export function BankSyncSettings({
                     {accounts.map((sf) => {
                       const into = budget.accounts.find((a) => !a.archived && a.simplefin?.id === sf.id);
                       const foreign = sf.currency !== budget.currency;
+                      // The one account of the bank account's own name, offered while it isn't linked.
+                      const alike = into || foreign ? [] : open.filter((a) => !a.simplefin && a.name.trim().toLocaleLowerCase(getLanguage()) === sf.name.trim().toLocaleLowerCase(getLanguage()));
+                      const suggested = alike.length === 1 ? alike[0] : undefined;
                       return (
                         <tr key={sf.id}>
                           <td>
@@ -202,27 +215,67 @@ export function BankSyncSettings({
                                   : t("In a currency of its own; this budget uses {budget}", { budget: budget.currency })}
                               </span>
                             ) : (
-                              <select
-                                aria-label={t("Account for {name}", { name: sf.name })}
-                                value={into?.id ?? ""}
-                                onChange={(e) => save([linkStep(sf, e.target.value || null)])}
-                              >
-                                <option value="">{t("Don't sync")}</option>
-                                {open.map((a) => (
-                                  <option key={a.id} value={a.id}>
-                                    {a.simplefin && a.simplefin.id !== sf.id
-                                      ? t("{name} (linked to another)", { name: a.name })
-                                      : a.name}
-                                  </option>
-                                ))}
-                              </select>
+                              <>
+                                <select
+                                  aria-label={t("Account for {name}", { name: sf.name })}
+                                  value={into?.id ?? ""}
+                                  onChange={(e) => {
+                                    const target = e.target.value;
+                                    setUnlink(undefined);
+                                    if (target === "#new") setSetup({ sf });
+                                    else if (!target && into) setUnlink(sf.id);
+                                    else if (target) save([linkStep(sf, target)]);
+                                  }}
+                                >
+                                  <option value="">{t("Don't sync")}</option>
+                                  {!into && <option value="#new">{t("New account…")}</option>}
+                                  {open.map((a) => (
+                                    <option key={a.id} value={a.id}>
+                                      {a.simplefin && a.simplefin.id !== sf.id ? t("{name} (linked to another)", { name: a.name }) : a.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                {suggested && (
+                                  <span className="filing-why">
+                                    <button type="button" className="filing-take" onClick={() => save([linkStep(sf, suggested.id)])}>
+                                      <Check size={12} aria-hidden />
+                                      <span>{suggested.name}</span>
+                                    </button>
+                                    <small>{t("Suggested account")}</small>
+                                  </span>
+                                )}
+                              </>
                             )}
                           </td>
                           <td>
-                            {into?.simplefin && (
+                            {unlink === sf.id ? (
+                              <div className="bank-sync-since">
+                                <span>{t("Unlink {name}?", { name: sf.name })}</span>
+                                <button type="button" className="secondary small" onClick={() => setUnlink(undefined)}>
+                                  {t("Keep it")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="primary small"
+                                  onClick={() => {
+                                    save([unlinkStep(sf.id)]);
+                                    setUnlink(undefined);
+                                  }}
+                                >
+                                  {t("Unlink")}
+                                </button>
+                              </div>
+                            ) : into?.simplefin && (
                               <div className="bank-sync-since">
                                 {into.simplefin.lastSync ? (
-                                  <span>{t("Synced {date}", { date: formatDate(into.simplefin.lastSync) })}</span>
+                                  <>
+                                    <span>{t("Synced {date}", { date: formatDate(into.simplefin.lastSync) })}</span>
+                                    {!foreign && (
+                                      <button type="button" className="link-button" onClick={() => setSetup({ sf, into })}>
+                                        {t("Check older activity")}
+                                      </button>
+                                    )}
+                                  </>
                                 ) : (
                                   <DateInput
                                     label={t("First day to bring in for {name}", { name: sf.name })}
@@ -274,7 +327,7 @@ export function BankSyncSettings({
             {removing ? (
               <div className="notice bank-sync-remove">
                 <span>
-                  {t("Remove the connection? UrBudget forgets the SimpleFIN access and unlinks this budget's accounts. Transactions already imported stay. To stop SimpleFIN reading your bank, remove the bank at SimpleFIN Bridge too.")}
+                  {t("Account links and imported transactions stay in your budget. Remove the bank at SimpleFIN Bridge to stop its access.")}
                 </span>
                 <button className="secondary small" onClick={() => setRemoving(false)}>
                   {t("Keep it")}
@@ -285,18 +338,19 @@ export function BankSyncSettings({
                   onClick={async () => {
                     if (await run("remove", simplefin.disconnect)) {
                       setRemoving(false);
-                      const banks = new Set(budget.accounts.flatMap((a) => (a.simplefin ? [a.simplefin.id] : [])));
-                      if (banks.size) save([...banks].map(unlinkStep));
+                      setSetup(undefined);
+                      setUnlink(undefined);
+                      clearDrafts();
                     }
                   }}
                 >
-                  {t("Remove connection")}
+                  {t("Disconnect this device")}
                 </button>
               </div>
             ) : (
               <div className="form-actions">
                 <button className="text-button" onClick={() => setRemoving(true)}>
-                  {t("Remove connection")}
+                  {t("Disconnect this device")}
                 </button>
                 <button className="secondary" disabled={!!busy} onClick={() => void run("refresh", simplefin.refresh)}>
                   <BusySpinner busy={busy === "refresh"} icon={RefreshCw} />{" "}
@@ -327,6 +381,7 @@ export function BankSyncSettings({
 export function BankSync({
   budget,
   balances,
+  available,
   first,
   transform,
   saved,
@@ -336,6 +391,8 @@ export function BankSync({
 }: {
   budget: Budget;
   balances: Map<string, Summary["accounts"][number]>;
+  /** This month's available amounts, beside categories in the review. */
+  available?: Map<string, number>;
   /** The account whose Sync was pressed, reviewed first. */
   first?: string;
   transform: Transform;
@@ -430,6 +487,7 @@ export function BankSync({
         if (b !== base) throw Error(t("Your budget changed. Sync again before importing."));
         return [simplefin.importStep(r.accountId, choices, synced!.through)];
       }, count);
+      if (r.draftKey) clearDrafts(r.draftKey);
     } catch (e) {
       setMessage(errorText(e));
     } finally {
@@ -486,8 +544,10 @@ export function BankSync({
       ) : current && account ? (
         <>
           <ImportReview
-            key={current.accountId}
+            key={current.draftKey ?? current.accountId}
+            draftKey={current.draftKey ?? undefined}
             budget={budget}
+            available={available}
             rows={current.rows}
             busy={busy}
             icon={<Landmark size={18} aria-hidden />}
@@ -704,5 +764,155 @@ export function BankSyncDetails({
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * Links a bank account to a new account, which starts at the balance the bank's own balance and
+ * activity give it: seen first, and added together with its link, or neither is saved. With `into`,
+ * the account it fills already: how much further back the next sync goes.
+ */
+function BankSetup({ sf, budget, transform, close, into }: {
+  sf: SimpleFinAccount;
+  budget: Budget;
+  transform: Transform;
+  close: () => void;
+  into?: Account;
+}) {
+  const [from, setFrom] = useState(() => {
+    const first = into?.simplefin?.from;
+    if (!first) return daysAgo(FIRST_DAYS);
+    const before = daysAgo(FIRST_DAYS, first);
+    return before < daysAgo(365) ? daysAgo(365) : before;
+  });
+  const [type, setType] = useState("checking");
+  const [flipSigns, setFlip] = useState(!!into?.simplefin?.flipSigns);
+  // What was seen no longer holds once what it was asked with changes.
+  const [preview, setPreview] = useState<BankPreview>();
+  const [busy, setBusy] = useState<"" | "preview" | "save">("");
+  const [error, setError] = useState("");
+  const hidden = useAmountsHidden();
+  // Each 45 days of history is a request of its own.
+  const requests = 1 + Array.from({ length: 8 }, (_, i) => daysAgo((i + 1) * 45)).filter((d) => d >= from).length;
+  const opening = preview?.openingBalance ?? null;
+  const run = async (what: "preview" | "save", work: () => Promise<void>) => {
+    setBusy(what);
+    setError("");
+    try {
+      await work();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
+    }
+  };
+  const look = () => run("preview", async () => setPreview(await simplefin.preview(sf.id, from, flipSigns)));
+  const save = () =>
+    run("save", async () => {
+      const accountId = into?.id ?? id();
+      const link = workflow({
+        type: "setBankLink", accountId, bankId: sf.id, name: sf.name, org: sf.org, from, flipSigns, backfill: !!into, requireUnlinked: !into,
+      });
+      const steps = into ? [link] : [step("accountCreate", { id: accountId, name: sf.name, accountType: type, balance: opening }), link];
+      await transform((current) => {
+        if (current !== budget) throw Error(t("Your budget changed. Sync again before importing."));
+        return steps;
+      });
+      close();
+    });
+  return (
+    <Modal title={into ? t("Check older activity") : t("New account")} close={close} className="bank-setup">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy && (into || opening !== null)) void save();
+        }}
+      >
+        <p className="bank-setup-source">
+          <strong>{sf.name}</strong>
+          {sf.org && <small>{sf.org}</small>}
+        </p>
+        <div className={into ? undefined : "form-grid"}>
+          {!into && (
+            <label>
+              {t("Account type")}
+              <select value={type} disabled={!!busy} onChange={(e) => setType(e.target.value)}>
+                <option value="checking">{t("Checking")}</option>
+                <option value="savings">{t("Savings")}</option>
+                <option value="creditCard">{t("Credit card")}</option>
+              </select>
+            </label>
+          )}
+          <label>
+            {t("First import from")}
+            <DateInput
+              label={t("First day to bring in for {name}", { name: sf.name })}
+              value={from}
+              onChange={(day) => {
+                setFrom(day > today() ? today() : day < daysAgo(365) ? daysAgo(365) : day);
+                setPreview(undefined);
+              }}
+            />
+          </label>
+        </div>
+        {into ? (
+          <p className="help">{t("The next sync goes back to this day. Transactions already in your budget are skipped.")}</p>
+        ) : (
+          <>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={flipSigns}
+                disabled={!!busy}
+                onChange={(e) => {
+                  setFlip(e.target.checked);
+                  setPreview(undefined);
+                }}
+              />
+              {t("Purchases arrive as money in")}
+            </label>
+            <div className="bank-setup-preview" role="status">
+              <div>
+                {!preview ? (
+                  <span>{t("See the opening balance before anything is added.")}</span>
+                ) : opening === null ? (
+                  <span>{t("Balance unavailable. Create the account manually or try again.")}</span>
+                ) : (
+                  <>
+                    <small>{t("Estimated opening balance")}</small>
+                    <strong className={`num ${opening < 0 && !hidden ? "negative" : ""}`}>{money(opening, { symbol: true })}</strong>
+                  </>
+                )}
+                {preview && preview.amount !== null ? (
+                  <small>
+                    {t("Latest: {payee}", { payee: preview.example ?? "" })} · <span className="num">{money(preview.amount, { symbol: true })}</span>
+                  </small>
+                ) : !preview ? (
+                  <small>{tn(requests, "Uses {count} request to SimpleFIN.", "Uses {count} requests to SimpleFIN.")}</small>
+                ) : null}
+              </div>
+              {opening === null && (
+                <button type="button" className="secondary" disabled={!!busy} onClick={() => void look()}>
+                  <BusyLabel busy={busy === "preview"} idle={preview ? t("Try again") : t("Preview")} working={t("Checking…")} />
+                </button>
+              )}
+            </div>
+          </>
+        )}
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="form-actions">
+          <button type="button" className="secondary" onClick={close}>
+            {t("Cancel")}
+          </button>
+          <button className="primary" disabled={!!busy || (!into && opening === null)}>
+            <BusyLabel busy={busy === "save"} idle={into ? t("Save") : t("Add account")} working={t("Saving…")} />
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }

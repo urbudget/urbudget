@@ -25,6 +25,8 @@ pub async fn dispatch(
     cloud: &crate::cloud::Cloud,
 ) -> Result<Value, String> {
     match method {
+        "assistant_sms_device" => sms::device(db, argument(&params, "request")?),
+        "assistant_sms_teach" => sms::teach(db, argument(&params, "budgetId")?, argument(&params, "message")?, argument(&params, "transaction")?),
         "assistant_sms_start" => sms::start(db, assistant, argument(&params, "request")?),
         "assistant_sms_lanes" => sms::lanes(db, argument(&params, "request")?),
         "assistant_sms_poll" => sms::poll(db, assistant, &argument::<String>(&params, "id")?).await,

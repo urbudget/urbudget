@@ -1,3 +1,4 @@
+import { setAuthoringLimit } from "./budgetFeatures";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
@@ -58,7 +59,11 @@ it.each([false, true])("creates a CD with explicit budget membership %s and inde
   const form = (schemaVersion: number) => <AccountForm budget={loanBudget({ schemaVersion })} close={() => {}} save={save} />;
   const { rerender } = render(form(2));
   expect(document.querySelector('option[value="termDeposit"]')).toBeNull();
-  rerender(form(5));
+  const ordinary = loanBudget({ schemaVersion: 2 });
+  setAuthoringLimit(ordinary, { authoringLimit: 5 });
+  rerender(<AccountForm budget={ordinary} close={() => {}} save={save} />);
+  expect((screen.getByRole("option", { name: /term deposit/i }) as HTMLOptionElement).disabled).toBe(false);
+  expect(ordinary.schemaVersion).toBe(2);
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Fixed term" } });
   fireEvent.change(screen.getByLabelText("Account type"), { target: { value: "termDeposit" } });
   const toggle = screen.getByLabelText("Include term deposit in budget") as HTMLInputElement;

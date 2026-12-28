@@ -3,10 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ManageBudgetsDialog, NewBudgetDialog } from "./BudgetDialogs";
 import { api, libraryCall } from "./bridge";
 import { demoBudget } from "./demo.fixture";
+import { ToastProvider } from "./ui";
 
 vi.mock("./bridge", async () => {
   const { templatesFixture } = await import("./budgetTemplates.fixture");
-  return { libraryCall: vi.fn(), api: { createBudget: vi.fn(), listBudgets: vi.fn(), libraryAction: vi.fn(), budgetTemplates: vi.fn(async () => templatesFixture()) } };
+  return { libraryCall: vi.fn(), api: { createBudget: vi.fn(), listBudgets: vi.fn(), libraryAction: vi.fn(), emptyTrash: vi.fn(), budgetTemplates: vi.fn(async () => templatesFixture()) } };
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -175,4 +176,32 @@ it("reviews only the chosen copy and allows cancelling a draft discard", async (
   fireEvent.click(screen.getByRole("button", {name:"Save purchase in private copy"}));
   await waitFor(() => expect(libraryCall).toHaveBeenCalledWith("editor_resume",
     {budgetId:"kept", id:"e", epoch:"3", revision:"rev"}));
+});
+
+it("deletes a budget in Trash for good once asked, and empties what Trash holds on this device", async () => {
+  const row = (id: string, more: object) => ({ id, name: id, currency: "USD", path: `/${id}.sqlite3`, current: false, missing: false, lastOpened: null, group: "trash" as const, groupTitle: "Trash", lifecycle: "trashed" as const, scope: "local" as const, ...more });
+  const rows = [
+    { ...row("Everyday", {}), group: "mine" as const, groupTitle: "Mine", lifecycle: "active" as const },
+    row("Old", {}), row("Older", {}), row("Shared away", { scope: "account" }),
+  ];
+  vi.mocked(api.listBudgets).mockResolvedValue(rows);
+  vi.mocked(api.libraryAction).mockResolvedValue({ library: { entries: rows.filter((r) => r.id !== "Old") } as never, active: null });
+  vi.mocked(api.emptyTrash).mockResolvedValue({ library: { entries: rows.slice(0, 1) } as never, active: null, deleted: 1, failed: [] });
+  render(<ToastProvider><ManageBudgetsDialog open={vi.fn()} close={vi.fn()} /></ToastProvider>);
+  // One in the account stays until its deletion has synced: it isn't offered there, nor on a live one.
+  expect(await screen.findAllByRole("button", { name: "Delete permanently" })).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole("button", { name: "Delete permanently" })[0]);
+  expect(screen.getByText("Delete Old permanently?")).toBeTruthy();
+  expect(screen.getByText("It's deleted from this device with its backups and assistant chats. This can't be undone.")).toBeTruthy();
+  expect(api.libraryAction).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+  await waitFor(() => expect(api.libraryAction).toHaveBeenCalledWith("purge", "Old"));
+  fireEvent.click(await screen.findByRole("button", { name: "Empty Trash" }));
+  expect(screen.getByText("1 budget is deleted from this device with its backups and assistant chats. This can't be undone.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(api.emptyTrash).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Empty Trash" }));
+  fireEvent.click(screen.getByRole("button", { name: "Empty Trash" }));
+  expect(await screen.findByText("1 budget deleted")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Empty Trash" })).toBeNull();
 });

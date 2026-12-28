@@ -640,7 +640,7 @@ struct SetupCard: View {
     var hide: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: done ? "checkmark.circle.fill" : "checklist").foregroundStyle(done ? Color.urPositive : Color.urAccent).font(.subheadline)
                     .accessibilityHidden(true)
@@ -667,9 +667,7 @@ struct SetupCard: View {
                 }
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.urAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .guideCard()
     }
 
     private var done: Bool { if case .ready = card { return true } else { return false } }

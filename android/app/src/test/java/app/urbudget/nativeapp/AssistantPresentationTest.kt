@@ -232,6 +232,7 @@ class AssistantPresentationTest {
             listOf("budget", "transactions", "accounts", "reports", "scheduled", "payees", "settings", "bankMessages", "bankConnections", "import").map { Words[assistantPageName(it)!!] })
         // A More page known by its own name, such as the broker connection.
         assertEquals("Interactive Brokers", Words[assistantPageName("Interactive Brokers")!!])
+        assertEquals(listOf("Learn", "Account & sync", "Budget library"), listOf("Learn", "Account & sync", "Budget library").map { Words[assistantPageName(it)!!] })
         assertNull(assistantPageName("somewhereNew"))
         assertEquals(listOf(true, true, false, false), listOf("budget", "reports", "transactions", "import").map(::assistantPageShowsMonth))
     }
@@ -469,6 +470,15 @@ class AssistantPresentationTest {
         assertFalse(ProposalCards.showsPage(card(both)))
         assertEquals(listOf("Scheduled", "Payees & rules", "Investments", "Bank connections", "Bank messages", "Settings & data", null, null),
             listOf("scheduled", "payees", "investments", "bankConnections", "bankMessages", "settings", "budget", "accounts").map(::assistantMorePage))
+        assertEquals(listOf("Budget library", "Account & sync", "Learn"), listOf("library", "sync", "learn").map(::assistantMorePage))
+        // Each is a page More has: none leads to an empty one.
+        listOf("scheduled", "payees", "investments", "bankConnections", "bankMessages", "settings", "library", "sync", "learn").forEach { page ->
+            assertTrue(page, app.urbudget.nativeapp.ui.morePages.any { it.key == assistantMorePage(page) })
+        }
+        // Plan ahead is Budget's own; a page this app doesn't know is no page of More and opens nothing over Budget.
+        assertNull(assistantMorePage("plan"))
+        assertEquals("plan", assistantBudgetPart("plan"))
+        listOf("somewhereNew", "budget", null).forEach { assertNull(assistantMorePage(it)); assertNull(assistantBudgetPart(it)) }
         // A card for accounts, and one that only points somewhere, are drawn as cards this app knows.
         assertTrue(ProposalCards.known(JSONObject().put("kind", "accounts")) && ProposalCards.known(JSONObject().put("kind", "show")))
     }

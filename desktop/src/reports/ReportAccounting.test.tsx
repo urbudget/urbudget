@@ -117,6 +117,28 @@ it("shows filtered income/expense reports without hiding income or calling budge
   expect(note("Budget Surplus")).toContain("12.34");
 });
 
+it("says how many months a monthly average is over when that's fewer than the months shown", () => {
+  const note = (label: string) => [...document.querySelectorAll(".report-tiles > div")]
+    .find((node) => node.querySelector("dt")?.textContent === label)?.querySelector(".tile-note")?.textContent ?? null;
+  const months = [...scope().data.months, ...scope().data.months, ...scope().data.months];
+  const over = (averageMonths: number) => scope({ months, averageMonths, incomePerMonth: 5000, inflowPerMonth: 5000 });
+  render(<IncomeExpense scope={over(2)} />);
+  expect(note("Income")).toBe("$50.00 a month · over 2 months");
+  cleanup();
+  render(<IncomeBreakdown scope={over(1)} />);
+  expect(note("Monthly Average")).toBe("over 1 month");
+  cleanup();
+  render(<CashFlow scope={over(2)} />);
+  expect(note("Cash In")).toBe("$50.00 a month · over 2 months");
+  cleanup();
+  // Over every month shown, there's nothing to add.
+  render(<IncomeBreakdown scope={over(3)} />);
+  expect(note("Monthly Average")).toBeNull();
+  cleanup();
+  render(<IncomeExpense scope={over(3)} />);
+  expect(note("Income")).toBe("$50.00 a month");
+});
+
 it("retains income breakdown under category scope and explains signed income separately from its positive chart", () => {
   const s = scope({ income: 7500, incomeSources: { Employer: 10000, Adjustment: -2500 }, incomeTakenOut: 2500 }); s.someCategories = true;
   render(<IncomeBreakdown scope={{ ...s, data: { ...s.data, incomePerMonth: 7500 } }} />);

@@ -144,7 +144,7 @@ private fun CertificatesSummary(view: CertificatesView, act: Act, open: () -> Un
     val more = rest.size > CardLines || view.issues.size > 1
     first?.let {
         IssueRow(it, act, Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp))
-        if (rest.isNotEmpty() || more) Hairline(start = 16.dp)
+        if (rest.isNotEmpty() || more) CardLine()
     }
     val shown = rest.take(CardLines)
     shown.forEachIndexed { i, certificate -> key(certificate.id) { CertificateLineRow(certificate.line, i < shown.lastIndex || more, open) } }
@@ -157,7 +157,7 @@ private fun CertificatesSummary(view: CertificatesView, act: Act, open: () -> Un
 private fun SavingsSummary(view: SavingsPageView, act: Act) {
     if (view.now.isEmpty()) RatePrompt(act, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp), primary = false)
     else StatGrid(view.now, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp))
-    view.goals.take(CardLines).forEach { goal -> key(goal.category) { Hairline(start = 16.dp); GoalRow(goal) } }
+    view.goals.take(CardLines).forEach { goal -> key(goal.category) { CardLine(); GoalRow(goal) } }
     if (act != null && view.now.isNotEmpty())
         SecondaryButton(stringResource(R.string.deposit_record_interest), { act(DepositAsk.savings("credit")) }, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp), icon = Icons.Outlined.Add)
 }
@@ -316,7 +316,7 @@ private fun LazyListScope.certificatesHeader(view: CertificatesView, act: Act, o
             CardTitle(stringResource(R.string.payoff_needs_a_look))
             Column(Modifier.animateContentSize().heldBack(page)) {
                 apart.forEachIndexed { i, issue ->
-                    if (i > 0) Hairline(start = 16.dp)
+                    if (i > 0) CardLine()
                     IssueRow(issue, act, Modifier.padding(start = 16.dp, end = 16.dp, top = if (i > 0) 16.dp else 4.dp, bottom = 16.dp))
                 }
             }
@@ -366,7 +366,7 @@ internal fun CertificateLineRow(line: CertificateLine, divider: Boolean, onClick
             }
             if (arrow && onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(18.dp), tint = ur.muted)
         }
-        if (divider) Hairline(start = 16.dp)
+        if (divider) CardLine()
     }
 }
 
@@ -496,7 +496,7 @@ private fun LazyListScope.goals(view: SavingsPageView, act: Act, page: PageState
                 } else {
                     CardTitle(stringResource(R.string.deposit_savings_goals), if (act == null) null else stringResource(R.string.deposit_link_goal)) { act?.invoke(DepositAsk.savings("goal")) }
                     view.goals.forEachIndexed { i, goal ->
-                        if (i > 0) Hairline(start = 16.dp)
+                        if (i > 0) CardLine()
                         GoalRow(goal, menu = if (act == null) null else ({ close ->
                             MenuStep(R.string.common_edit, Icons.Outlined.Edit) { close(); act(DepositAsk.savings("goal", goal.category)) }
                             MenuStep(R.string.ibkr_unlink, Icons.Outlined.LinkOff) { close(); act(DepositAsk.savings("unlinkGoal", goal.category)) }

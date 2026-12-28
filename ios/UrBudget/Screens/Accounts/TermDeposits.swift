@@ -20,8 +20,11 @@ enum Deposits {
     static var rate: String { String(localized: "deposit.rate", defaultValue: "Rate", comment: "A savings account's yearly interest rate.") }
     static var savings: String { String(localized: "deposit.savings", defaultValue: "Savings", comment: "Aggregate savings accounts in reports and filters.") }
 
-    /// 450 is "4.50%".
-    static func certificateRate(_ basisPoints: Int64) -> String { rate(Double(basisPoints) / 100, most: 2) }
+    /// A certificate's yearly rate, to the four decimals a bank may quote; nil with none.
+    static func certificateRate(_ certificate: JSON) -> String? {
+        let ppm = certificate.long("ratePpm")
+        return ppm > 0 ? savingsRate(ppm) : nil
+    }
     /// 42000 is "4.20%", 41375 is "4.1375%".
     static func savingsRate(_ ppm: Int64) -> String { rate(Double(ppm) / 10_000, most: 4) }
     static func yield(_ value: JSON) -> String {
@@ -159,7 +162,7 @@ enum Deposits {
                 text: difference > 0 ? String(localized: "\(amount) in this account isn't in a certificate yet.")
                     : String(localized: "The certificates come to \(amount) more than this account holds."),
                 answers: difference > 0 && !closed
-                    ? [DepositIssue.Answer(label: String(localized: "Use existing balance"), ask: DepositAsk(command: .certificate, mode: "existing"))] : []))
+                    ? [DepositIssue.Answer(label: String(localized: "Add one already in this balance"), ask: DepositAsk(command: .certificate, mode: "existing"))] : []))
         }
         return issues
     }
@@ -373,7 +376,7 @@ extension CertificateLine {
     init(_ c: JSON, currency: String) {
         let next = c["next"], ends = Deposits.ends(c)
         self.init(name: c.text("name"), amount: money(c.long("outstanding"), currency),
-                  ends: c.long("rate") > 0 ? "\(Deposits.certificateRate(c.long("rate"))) · \(ends)" : ends,
+                  ends: [Deposits.certificateRate(c), ends].compactMap { $0 }.joined(separator: " · "),
                   standing: Deposits.standing(c), due: next.flag("due"), soon: next.flag("soon") && next.flag("maturity"), share: Double(c.long("progress")) / 100)
     }
 }

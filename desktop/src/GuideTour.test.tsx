@@ -193,8 +193,9 @@ it("Escape and a click outside end the tour alone: the form stays open, keeps fo
   fireEvent.change(within(form).getByRole("textbox", { name: /Amount/ }), { target: { value: "12.50" } });
   await act(async () => fireEvent.click(within(form).getByRole("button", { name: "Add transaction" })));
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ amount: -1250 }));
-  // With the tour gone, Escape is the form's again.
+  // With the tour gone, Escape is the form's again: something is typed in it, so it asks first.
   fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Discard your changes?" })).getByRole("button", { name: "Discard" }));
   expect(close).toHaveBeenCalled();
 });
 

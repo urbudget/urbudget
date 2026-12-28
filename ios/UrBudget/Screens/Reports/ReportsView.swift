@@ -98,6 +98,16 @@ struct ReportTopic: Identifiable, Hashable {
         shown(holdings: ReportInfo.hasHoldings(budget), savings: SavingsReportModel.has(budget))
     }
 
+    /// Whether a budget has this view: Savings & Deposits is for one with an account for either,
+    /// and Liquidity for one that certificates back.
+    static func has(_ view: String, _ budget: JSON?) -> Bool {
+        switch view {
+        case savings: return SavingsReportModel.has(budget)
+        case liquidity: return budget?.backsBudget == true
+        default: return true
+        }
+    }
+
     /// Its views, in the order of its switch.
     var views: [ReportInfo] { ReportInfo.all.filter { $0.report == id } }
 
@@ -278,7 +288,9 @@ struct ReportsView: View {
                 if split.hinge { FoldGap(width: split.gap) } else { Divider().ignoresSafeArea() }
             }
             NavigationStack(path: $path) {
-                ReportsOverview(cache: cache, filters: filters)
+                ReportsOverview(cache: cache, width: split.map { span.width - $0.list - $0.gap } ?? span.width) { id in
+                    path.append(.report(ReportTopic.view(of: id, remembered: filters.views), group: nil))
+                }
                     .barTitle(wide ? Text("Overview") : Text("Reports"))
                     .toolbar {
                         ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "reports") }
@@ -324,7 +336,8 @@ struct ReportsView: View {
         guard let request = search?.reportRequest, case .report(let id) = request.target else { return }
         search?.reportRequest = nil
         if let from = request.args.from, let to = request.args.to { filters.range = ReportRange(preset: .custom, from: from, to: to) }
-        path = [.report(id, group: nil)]
+        // One this budget has no use for is the overview, which lists those it has.
+        path = ReportTopic.has(id, store.budget) ? [.report(id, group: nil)] : []
     }
 
     /// The report the pane is on (whatever was opened from it since), or nil on the Overview.
@@ -417,21 +430,22 @@ extension PageWarm {
 }
 
 /// The Reports tab's first page: the month the cards end at, then a card for each report with its
-/// question, its headline figure and a small chart. A card's heading opens its report at the view
-/// it was last on.
+/// question, its headline figure and a small chart (`ReportOverviewCards`). A card's heading opens
+/// its report at the view it was last on.
 private struct ReportsOverview: View {
     @Environment(BudgetStore.self) private var store
     var cache: ReportBudgetCache
-    /// The view each report was last on this session.
-    var filters: ReportFilters
+    /// The page's width: with room for it, the cards are two across.
+    var width: CGFloat
+    /// Opens a report, by its id, at the view it was last on this session.
+    var open: (String) -> Void
     @State private var attempt = 0
     /// The cards for the budget's month: kept for it (made ahead while another tab was open, or on
     /// an earlier visit), so the page opens on them, and worked out again in place after an edit.
     /// Another month's cards never stand in.
     @State private var overview = Loaded<ReportOverviewModel?>()
     @State private var pickingMonth = false
-    /// The month under a finger on each card's small chart, by the card's report.
-    @State private var picked: [String: Int] = [:]
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     static let page = "reports.overview"
 
@@ -440,12 +454,8 @@ private struct ReportsOverview: View {
             monthSection
             if let model = overview.value {
                 if let model {
-                    Group {
-                        ForEach(model.cards) { card in
-                            Section { cardRows(card, first: card.id == model.cards.first?.id) }
-                        }
-                    }
-                    .heldStill(overview.held)
+                    ReportOverviewCards(cards: model.cards, paired: ReportOverviewCards.pairs(width, accessibility: typeSize.isAccessibilitySize), open: open)
+                        .heldStill(overview.held)
                 }
             } else if let failed = overview.error {
                 Section {
@@ -470,8 +480,6 @@ private struct ReportsOverview: View {
         .loadPage(Self.page, scope: store.month, version: DayVersion(store.version), attempt: attempt, into: $overview) { [month = store.month] in
             try await Self.compute(store: store, month: month, cache: cache)
         }
-        // New figures start with no month picked.
-        .onChange(of: overview.stamp) { picked = [:] }
         // Once these cards are in, the months either side are worked out too, so the arrows step
         // straight to their cards rather than through a moment of none.
         .task(id: "\(store.month)|\(store.version)|\(overview.current)") {
@@ -555,107 +563,6 @@ private struct ReportsOverview: View {
             .guideTarget(GuideStop(page: "reports", id: "range"))
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 0))
-        }
-    }
-
-    /// A month picked on a small chart of two series: its name, then each series' figure.
-    private func pickedMonth(_ bars: ReportMiniBarsModel, _ index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            monthCaption(bars, index)
-            HStack(spacing: 16) {
-                ForEach(bars.series, id: \.label) { series in
-                    HStack(spacing: 6) {
-                        ReportLegendKey(color: ReportPalette.color(series.color))
-                        Text(index < series.texts.count ? series.texts[index] : "").font(.headline).monospacedDigit().lineLimit(1)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(series.label)
-                    .accessibilityValue(AmountPrivacy.spoken(index < series.texts.count ? series.texts[index] : ""))
-                }
-            }
-        }
-    }
-
-    private func monthCaption(_ bars: ReportMiniBarsModel, _ index: Int) -> some View {
-        Text(index < bars.titles.count ? bars.titles[index] : "").font(.subheadline).foregroundStyle(Color.secondary)
-    }
-
-    private func bigFigure(_ text: String, negative: Bool) -> some View {
-        Text(amounts: text).font(.title.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
-            .foregroundStyle(negative ? Color.urNegative : Color.primary)
-    }
-
-    /// A card: the report's name and question, which open the report, then its headline and small chart.
-    /// A card: its report's name and question (the first card's is the tour's "choose a report"),
-    /// its figure and its small chart.
-    @ViewBuilder private func cardRows(_ card: ReportOverviewCard, first: Bool) -> some View {
-        let report = ReportTopic.find(card.id)
-        let at = picked[card.id] ?? -1
-        ReportCardLink(report: report, filters: filters)
-        .guideTarget(first ? GuideStop(page: "reports", id: "pick") : nil)
-        .accessibilityHint("Opens the full report")
-        .listRowSeparator(.hidden)
-        VStack(alignment: .leading, spacing: 8) {
-            headline(card, at: at)
-            smallChart(card, at: at)
-        }
-        // The card's two rows are one card: the figure sits close under the question it answers.
-        .padding(.top, -10)
-        .padding(.bottom, 4)
-    }
-
-    /// The card's figure and its note; a month picked on its small chart takes their place.
-    @ViewBuilder private func headline(_ card: ReportOverviewCard, at: Int) -> some View {
-        if let bars = card.bars, bars.labels.indices.contains(at) {
-            if bars.series.count > 1 {
-                pickedMonth(bars, at)
-            } else if let series = bars.series.first, series.values.indices.contains(at), series.texts.indices.contains(at) {
-                bigFigure(series.texts[at], negative: series.values[at] < 0)
-                monthCaption(bars, at)
-            }
-        } else {
-            bigFigure(card.figure, negative: card.negative)
-            if let note = card.note {
-                Text(note).font(.subheadline)
-                    .foregroundStyle(card.noteTone == .none ? Color.secondary : HoldingsPage.color(card.noteTone))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// The card's small chart: columns by month, one bar split into its parts, or a line ahead.
-    @ViewBuilder private func smallChart(_ card: ReportOverviewCard, at: Int) -> some View {
-        if let bars = card.bars {
-            ReportMiniBars(model: bars, selected: at) { picked[card.id] = $0 }
-                .onTapAway { if picked[card.id] != nil { picked[card.id] = nil } }
-            // No key to a chart concealed while amounts are hidden, as on Android.
-            if bars.series.count > 1 && !AmountPrivacy.shared.hidden {
-                ReportLegendView(items: bars.series.map { ReportLegendItem(label: $0.label, color: $0.color) })
-            }
-        } else if let parts = card.parts {
-            ReportSegmentBar(rows: parts)
-            ReportLegendView(items: parts.map { ReportLegendItem(label: "\($0.label) \($0.valueText)", color: $0.color) })
-        } else if let line = card.line {
-            ReportLinesChart(model: line, height: 130, readout: false)
-        }
-    }
-}
-
-/// A card's heading on the Overview, which opens its report at the view it was last on. A view of
-/// its own: it alone reads the views remembered, so a view chosen inside a report draws this
-/// heading again and not the whole Overview, every card and chart of it, under the report.
-private struct ReportCardLink: View {
-    var report: ReportTopic
-    var filters: ReportFilters
-
-    var body: some View {
-        NavigationLink(value: ReportNav.report(ReportTopic.view(of: report.id, remembered: filters.views), group: nil)) {
-            VStack(alignment: .leading, spacing: 3) {
-                Label(report.label, systemImage: report.icon).font(.headline).foregroundStyle(Color.urAccent)
-                Text(report.question).font(.subheadline).foregroundStyle(Color.secondary)
-            }
-            // Its figure's row follows close under it (`cardRows`).
-            .padding(.bottom, -8)
         }
     }
 }
@@ -1352,7 +1259,7 @@ private struct ReportPage: View {
     /// chip, which says which accounts and categories are in force and opens them and the export.
     private func filterSection(_ key: ReportKey) -> some View {
         // Liquidity only where certificates back the budget, or to leave it by once none does.
-        let views = topic.views.filter { $0.id != ReportTopic.liquidity || isLiquidity || store.budget?.backsBudget == true }
+        let views = topic.views.filter { $0.id != ReportTopic.liquidity || isLiquidity || ReportTopic.has($0.id, store.budget) }
         let chosen = inForce
         let narrowed = info.categories && !chosen.categories.isEmpty
         let label = ReportMath.filterLabel(range: nil, accounts: accountLabel, categories: narrowed ? categoryLabel : nil)
@@ -2291,6 +2198,7 @@ private struct ReportEverydaySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
     @State private var error: String?
+    @State private var edits = FormEdits()
 
     init(current: Int64, onSave: @escaping (Int64?) async throws -> Void) {
         self.current = current
@@ -2311,7 +2219,7 @@ private struct ReportEverydaySheet: View {
             .navigationTitle("Everyday spending")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Task {
@@ -2328,6 +2236,8 @@ private struct ReportEverydaySheet: View {
                 }
             }
         }
+        .notingEdits(edits, .string(text))
+        .asksBeforeDiscarding(edits)
         .sheetDetents([.medium])
     }
 }
@@ -2345,6 +2255,7 @@ private struct ReportIncomeSheet: View {
     @State private var text: String
     @State private var payday: Int
     @State private var error: String?
+    @State private var edits = FormEdits()
 
     init(expected: Int64?, payday: Int, onSave: @escaping ([String: JSON]) async throws -> Void) {
         self.expected = expected
@@ -2371,7 +2282,7 @@ private struct ReportIncomeSheet: View {
             .navigationTitle("Income")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Task {
@@ -2391,6 +2302,8 @@ private struct ReportIncomeSheet: View {
                 }
             }
         }
+        .notingEdits(edits, ["income": .string(text), "payday": .int(Int64(payday))])
+        .asksBeforeDiscarding(edits)
         .sheetDetents([.medium])
     }
 }

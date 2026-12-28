@@ -188,7 +188,7 @@ private suspend fun payeeSheet(vm: BudgetViewModel, budget: JSONObject, name: St
  * last), renaming or merging it into another payee, and the names banks give it (PayeesPage.tsx).
  */
 @Composable
-internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
+internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetViewModel, openTransaction: (JSONObject) -> Unit, close: () -> Unit) {
     // The budget the editor stands on: the one it opened on until a bank name is changed in it, which
     // saves at once; from then on (its Undo included) each one that leaves this payee's record as it was.
     var openedBudget by remember { mutableStateOf(budget) }
@@ -215,7 +215,8 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
         else stringResource(R.string.payee_no_default)
     val merging = name.trim().let { it.isNotEmpty() && it != originalName && sheet?.names?.contains(it) == true }
     retainEditorDraft(vm, "payee", openedBudget, JSONObject().put("name", name).put("category", category).put("child", child))
-    FormDialog(if (original == null) stringResource(R.string.payee_add) else stringResource(R.string.payee_label), close, onConfirm = {
+    val leave = rememberLeave(changed(name, category, child), close)
+    FormDialog(if (original == null) stringResource(R.string.payee_add) else stringResource(R.string.payee_label), leave, onConfirm = {
         withCurrentBudget(openedBudget, vm) {
             vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "savePayee").put("from", originalName ?: JSONObject.NULL)
                 .put("record", (original?.copyJson() ?: JSONObject().put("id", UUID.randomUUID().toString())).put("name", name.trim()).put("categoryId", category.ifBlank { null } ?: JSONObject.NULL)
@@ -243,7 +244,9 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
             Text(stringResource(R.string.payee_recent), style = MaterialTheme.typography.titleSmall, color = ur.text)
             ListCard {
                 sheet.recent.forEachIndexed { index, line ->
-                    ListRow(line.title, subtitle = line.detail, value = line.amount, valueColor = if (line.positive) ur.positive else ur.text, divider = index < sheet.recent.lastIndex)
+                    val transaction = remember(budget, line.key) { budget.row("transactions", line.key) }
+                    ListRow(line.title, subtitle = line.detail, value = line.amount, valueColor = if (line.positive) ur.positive else ur.text,
+                        onClick = transaction?.let { { leave.to { openTransaction(it) } } }, divider = index < sheet.recent.lastIndex)
                 }
             }
         }
@@ -305,7 +308,7 @@ internal fun RuleDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVie
     }
     val changes = preview?.optInt("count")
     retainEditorDraft(vm, "payeeRule", openedBudget, JSONObject().put("match", match).put("payee", payee).put("category", category).put("child", child))
-    FormDialog(if (original == null) stringResource(R.string.rule_add) else stringResource(R.string.rule_title), close, onConfirm = {
+    FormDialog(if (original == null) stringResource(R.string.rule_add) else stringResource(R.string.rule_title), rememberLeave(changed(match, payee, category, child), close), onConfirm = {
         withCurrentBudget(openedBudget, vm) { vm.saveRule(record()); close() }
     }, enabled = ready && !moving) {
         Field(match, { match = it }, stringResource(R.string.rule_match_field))

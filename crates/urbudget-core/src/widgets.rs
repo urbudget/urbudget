@@ -1065,7 +1065,10 @@ fn owed(b: &Budget, scheduled: &[Schedule], context: &CalculationContext, histor
 /// cut for display: `coming_up` and `bill_warnings` take theirs from all of it. At most 400 of one
 /// schedule or loan, the earliest.
 fn bills(owed: &[Owed], day: NaiveDate, month: &str, names: &HashMap<&str, &str>) -> Vec<Bill> {
-    let through = (day + Duration::days(UPCOMING_DAYS)).to_string();
+    bills_within(owed, day, UPCOMING_DAYS, month, names)
+}
+fn bills_within(owed: &[Owed], day: NaiveDate, days: i64, month: &str, names: &HashMap<&str, &str>) -> Vec<Bill> {
+    let through = (day + Duration::days(days)).to_string();
     let today = day.to_string();
     let mut per_source: HashMap<(Option<&str>, Option<&str>), usize> = HashMap::new();
     let mut found = Vec::new();
@@ -1186,6 +1189,70 @@ pub fn short_bills(b: &Budget, today: &str, days: u32) -> Result<(Vec<Bill>, boo
     let soon = (day + Duration::days(i64::from(days))).to_string();
     let complete = !due.iter().any(|b| b.date <= soon && b.funding_status == "unknown");
     Ok((bill_warnings(&due, day, days).into_iter().cloned().collect(), complete))
+}
+
+/// How many days of reminders a phone is given at once: past what it needs until it's next opened.
+const REMINDER_DAYS: i64 = 30;
+
+/// A day's bill reminder: when it's shown, the day its bills are due, and what they come to.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderDay {
+    pub day: String,
+    pub due: String,
+    pub total: i64,
+    /// What the bills known to be short are short of between them.
+    pub short: i64,
+    pub bills: Vec<ReminderBill>,
+}
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderBill {
+    pub payee: String,
+    pub amount: i64,
+    /// What it still needs, 0 when it's all there; none when that isn't known.
+    pub short: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loan_account_id: Option<String>,
+}
+
+/// `billReminders`: the reminders a phone plans, `{today, lead}` with `lead` days' notice. One for
+/// each day bills are due, on the day that many days before, from `today` on; one whose day has
+/// gone has been shown. The bills and what they're short of are Coming up's.
+pub fn reminders_request(b: &Budget, p: &Value) -> Result<Value, String> {
+    let today: String = crate::commands::required(p, "today")?;
+    let lead: u32 = crate::commands::optional(p, "lead")?.unwrap_or(0);
+    let lead = i64::from(lead.min(7));
+    let day = parse(&today)?;
+    let month = today[..7].to_owned();
+    let context = CalculationContext::new(&month, &today)?;
+    let names: HashMap<&str, &str> = b.categories.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+    let within = REMINDER_DAYS + lead;
+    let owed = owed(b, &schedules::read(b)?, &context, None, &(day + Duration::days(within)).to_string())?;
+    let mut days: Vec<ReminderDay> = vec![];
+    for bill in bills_within(&owed, day, within, &month, &names) {
+        let due = bill.due_date.clone().unwrap_or_else(|| bill.date.clone());
+        let shown = parse(&due)? - Duration::days(lead);
+        if shown < day { continue; }
+        if days.last().is_none_or(|d| d.due != due) {
+            days.push(ReminderDay { day: shown.to_string(), due, total: 0, short: 0, bills: vec![] });
+        }
+        let Some(on) = days.last_mut() else { continue };
+        on.total = on.total.saturating_add(bill.amount);
+        on.short = on.short.saturating_add(bill.shortfall.unwrap_or(0));
+        on.bills.push(ReminderBill {
+            payee: bill.payee, amount: bill.amount, short: bill.shortfall,
+            category_id: bill.category_id, category_name: bill.category_name,
+            schedule_id: bill.schedule_id, loan_account_id: bill.loan_account_id,
+        });
+    }
+    Ok(json!({"days": days}))
 }
 
 /// `widgetUsualChild`: whether The usual's subcategory, as the widget showed it, still holds when
@@ -1603,6 +1670,29 @@ mod tests {
         assert_eq!(needs_payees(twice, &crate::attention::needs_category(twice, "2026-12-17").unwrap()), ["Fuel stop", "Fuel stop"]);
     }
 
+    #[test]
+    fn a_reminder_a_day_says_what_its_bills_still_need() {
+        let bill = |id: &str, date: &str, payee: &str, amount: i64, category: Option<&str>| json!({"id":id,"nextDate":date,"anchorDate":date,"frequency":"never",
+            "transaction":{"id":format!("{id}-t"),"date":date,"accountId":"cash","payee":payee,"memo":"","amount":-amount,"status":"uncleared","splits":[{"amount":-amount,"categoryId":category}]}});
+        let b: Budget = serde_json::from_value(json!({"name":"Home","currency":"USD","schemaVersion":3,
+            "accounts":[{"id":"cash","name":"Cash","kind":"cash","openingBalance":500000,"archived":false}],
+            "categories":[{"id":"rent","group":"Bills","name":"Rent","target":0},{"id":"net","group":"Bills","name":"Internet","target":0}],
+            "assignments":[{"month":"2026-12","categoryId":"rent","amount":160000},{"month":"2026-12","categoryId":"net","amount":5500}],"transactions":[],
+            "schedules":[bill("a","2026-12-20","Landlord",180000,Some("rent")),bill("b","2026-12-20","Fibre",5500,Some("net")),bill("c","2026-12-18","Mystery",1000,None),
+                bill("d","2027-01-10","Later",700,Some("net")),bill("e","2027-01-17","Too far",700,Some("net"))]})).unwrap();
+        let days = |lead: u32, today: &str| crate::commands::read(&b, "billReminders", &json!({"today":today,"lead":lead})).unwrap()["days"].clone();
+        let when = |days: &Value| days.as_array().unwrap().iter().map(|d| format!("{} {}", d["day"].as_str().unwrap(), d["due"].as_str().unwrap())).collect::<Vec<_>>();
+        let found = days(1, "2026-12-17");
+        assert_eq!(when(&found), ["2026-12-17 2026-12-18", "2026-12-19 2026-12-20", "2027-01-09 2027-01-10", "2027-01-16 2027-01-17"]);
+        assert_eq!((&found[1]["total"], &found[1]["short"]), (&json!(185500), &json!(20000)));
+        assert_eq!(found[1]["bills"], json!([
+            {"payee":"Landlord","amount":180000,"short":20000,"categoryId":"rent","categoryName":"Rent","scheduleId":"a"},
+            {"payee":"Fibre","amount":5500,"short":0,"categoryId":"net","categoryName":"Internet","scheduleId":"b"}]));
+        assert_eq!((&found[0]["bills"][0]["short"], &found[0]["short"]), (&Value::Null, &json!(0)), "no category: not known, never short");
+        // A reminder whose day has gone isn't moved to a later one, and a month is as far as it looks.
+        assert_eq!(when(&days(3, "2026-12-17")), ["2026-12-17 2026-12-20", "2027-01-07 2027-01-10", "2027-01-14 2027-01-17"]);
+        assert_eq!(when(&days(0, "2026-12-17")), ["2026-12-18 2026-12-18", "2026-12-20 2026-12-20", "2027-01-10 2027-01-10"]);
+    }
     #[test]
     fn bills_share_their_category_in_date_order() {
         let s = snapshot(&budget(base()), "2026-12-17").unwrap();

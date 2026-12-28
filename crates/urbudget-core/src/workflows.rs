@@ -927,6 +927,7 @@ fn run(mut b: Budget, action: &Value, writes: &mut crate::commands::CommandWrite
             if op == "delete" {
                 b.transactions.retain(|t| !ids.contains(t.id.as_str()));
             } else if op == "category" {
+                if action["onlyUncategorized"] == true { crate::filing::check_bulk(&b, &ids, action)?; }
                 bulk_category(&mut b, &ids, action)?;
             } else if op == "duplicate" {
                 let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
@@ -1197,7 +1198,7 @@ impl KnownPayees {
     pub fn new(b: &Budget) -> Self {
         let mut by: HashMap<String, KnownPayee> = HashMap::new();
         let mut categories: HashMap<String, HashMap<String, usize>> = HashMap::new();
-        for t in b.transactions.iter().filter(|t| t.transfer_account_id.is_none()) {
+        for t in b.transactions.iter().filter(|t| t.transfer_account_id.is_none() && t.extra.get("approved") != Some(&Value::Bool(false))) {
             let key = normalize_payee(&t.payee);
             if key.is_empty() {
                 continue;
@@ -1276,8 +1277,10 @@ impl BankNames {
             if key.is_empty() {
                 continue;
             }
+            // Keep a reviewed rename even before the transaction is approved.
+            // Its proposed category must never reinforce the next suggestion.
             if let [s] = t.splits.as_slice() {
-                if let Some(id) = s.category_id.as_deref().filter(|id| !placeholder(b, id)) {
+                if let Some(id) = s.category_id.as_deref().filter(|id| t.extra.get("approved") != Some(&Value::Bool(false)) && !placeholder(b, id)) {
                     filed.entry(key.clone()).or_default().push(Filed { date: t.date.clone(), amount: s.amount.abs(), category_id: id.to_owned() });
                 }
             }
@@ -1288,7 +1291,7 @@ impl BankNames {
         }
         Self(by.into_iter().map(|(key, (_, t))| {
             let category = match t.splits.as_slice() {
-                [s] => s.category_id.clone().filter(|id| !placeholder(b, id)),
+                [s] if t.extra.get("approved") != Some(&Value::Bool(false)) => s.category_id.clone().filter(|id| !placeholder(b, id)),
                 _ => None,
             };
             (key, (t.payee.clone(), category))

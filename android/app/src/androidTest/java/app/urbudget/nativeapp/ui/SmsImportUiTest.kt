@@ -132,6 +132,72 @@ class SmsImportUiTest : SmsImportFixture() {
     }))
     private fun draftSize(inbox: SmsInbox) = runCatching { JSONObject(inbox.state(identity!!, "draft")!!).getJSONArray("ids").length() }.getOrDefault(0)
 
+    @Test fun offlineReaderWorksWithoutAnAssistantAndKeepsExistingConsentOff() {
+        val vm = fixture("device")
+        val inbox = SmsInbox.get(context)
+        val body = "Purchase of USD 12.34 at Synthetic Shop"
+        val text = BankSms(smsId("SyntheticBank",1000,body),"SyntheticBank",1000,body)
+        inbox.capture(text)
+        val before = vm.state.value.budget!!.getJSONArray("transactions").length()
+        var calls = 0
+        show(vm,object : SmsAnalyzer {
+            override suspend fun status() = JSONObject().put("ready",false)
+            override suspend fun analyze(request:JSONObject, live:(SmsLive)->Unit):JSONObject {
+                calls++
+                error("No assistant permitted")
+            }
+        })
+        waitFor("sms-prepare")
+        compose.onNodeWithTag("sms-prepare").performClick()
+        compose.waitUntil(14000) { draftSize(inbox)==1 }
+        assertEquals(SmsDeviceOnly,inbox.state(identity!!,"consent"))
+        assertFalse(smsConsented(inbox.state(identity!!,"consent"),connection))
+        val batch=SmsBatch.restore(inbox.state(identity!!,"draft")) { ids -> inbox.waiting(identity!!,ids) }!!
+        val item=batch.analysis.getJSONArray("items").getJSONObject(0)
+        assertEquals("-12.34",item.getJSONObject("transaction").getString("amount"))
+        assertTrue(item.optBoolean("kept"))
+        // Asked for with a tap, its review opens by itself.
+        waitFor("sms-review-page")
+        assertEquals(0,calls)
+        assertEquals(before,vm.state.value.budget!!.getJSONArray("transactions").length())
+    }
+
+    @Test fun readingOnThisPhoneIsOfferedBesideAnAssistantAndSendsNothing() {
+        val vm = fixture("here")
+        val inbox = SmsInbox.get(context)
+        val body = "Purchase of USD 12.34 at Synthetic Shop"
+        inbox.capture(BankSms(smsId("SyntheticBank", 1000, body), "SyntheticBank", 1000, body))
+        var calls = 0
+        show(vm, analyzer { calls++; error("Nothing may be sent") })
+        waitFor("sms-read-here")
+        compose.onNodeWithTag("sms-read-here").performClick()
+        waitFor("sms-review-page")
+        assertEquals(0, calls)
+        assertEquals(SmsDeviceOnly, inbox.state(identity!!, "consent"))
+        // The next ones too, until the assistant is turned on, which asks before anything is sent.
+        compose.onNodeWithText(context.getString(R.string.sms_later_action)).performClick()
+        waitFor("sms-review")
+        compose.onNodeWithTag("sms-inbox").performScrollToNode(hasTestTag("sms-ai"))
+        compose.onNodeWithTag("sms-ai").performClick()
+        waitFor("sms-consent")
+        assertEquals(0, calls)
+    }
+
+    @Test fun failedAssistantLeavesAUsableLocalDraft() {
+        val vm=fixture("fallback")
+        val inbox=SmsInbox.get(context)
+        val body="Purchase of USD 12.34 at Synthetic Shop"
+        inbox.capture(BankSms(smsId("SyntheticBank",1000,body),"SyntheticBank",1000,body))
+        inbox.saveState(identity!!,"consent",smsConsent(connection))
+        var calls=0
+        show(vm,analyzer { calls++; error("offline") })
+        compose.waitUntil(14000) { draftSize(inbox)==1 }
+        assertEquals(1,calls)
+        val draft=JSONObject(inbox.state(identity!!,"draft")!!).getJSONObject("analysis").getJSONArray("items")
+        assertTrue(draft.getJSONObject(0).getBoolean("kept"))
+        assertTrue(smsConsented(inbox.state(identity!!,"consent"),connection))
+    }
+
     @Test fun sendingIsAskedOnceAndOnlyTheReviewImports() {
         val vm = fixture("consent")
         val inbox = SmsInbox.get(context)

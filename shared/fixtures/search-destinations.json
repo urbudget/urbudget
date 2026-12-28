@@ -352,6 +352,51 @@
       ]
     },
     {
+      "id": "report.savings.balances",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Savings & Deposits",
+      "aliases": [
+        "savings",
+        "savings report",
+        "savings accounts",
+        "savings interest",
+        "certificates",
+        "term deposits",
+        "certificates of deposit"
+      ]
+    },
+    {
+      "id": "report.savings.liquidity",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Liquidity",
+      "aliases": [
+        "liquidity",
+        "cash i can spend now",
+        "money locked in certificates",
+        "locked money"
+      ]
+    },
+    {
       "id": "report.forecast.forecast",
       "group": "goTo",
       "area": "reports",

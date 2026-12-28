@@ -22,6 +22,11 @@ pub struct Candidate {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
+    /// Only offered on ordinary new spending. A preview alone never authorizes a write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filing: Option<crate::filing::Review>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_filing: Option<crate::filing::Selection>,
     pub id: String,
     /// Account-scoped evidence for distinguishing reused bank IDs across files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1253,7 +1258,7 @@ pub fn review_worded(b: &Budget, account: &str, raw: Vec<(BankTransaction, Optio
 }
 fn full(b: &Budget, account: &str, raw: Vec<(BankTransaction, Identity)>, near: &[i64], wording: &[Option<String>]) -> Result<Vec<Row>, String> {
     let mut rows = Vec::with_capacity(raw.len());
-    review_each(b, account, raw, near, wording, |mut row, choices, _| {
+    review_each(&ReviewSession::new(b), account, raw, near, wording, |mut row, choices, _| {
         row.candidates = choices.candidates.clone();
         row.previously_matched_candidates = choices.previously_matched_candidates.clone();
         row.candidate_details = choices.candidate_details.clone();
@@ -1265,22 +1270,34 @@ fn full(b: &Budget, account: &str, raw: Vec<(BankTransaction, Identity)>, near: 
 }
 
 pub fn review_compact(b: &Budget, account: &str, raw: Vec<BankTransaction>) -> Result<CompactReview, String> {
-    review_identified(b, account, identified(raw))
+    ReviewSession::new(b).review(account, raw)
 }
 /// `review_near` as the phones read it.
 pub fn review_compact_near(b: &Budget, account: &str, raw: Vec<(BankTransaction, i64)>) -> Result<CompactReview, String> {
     let (raw, near): (Vec<BankTransaction>, Vec<i64>) = raw.into_iter().unzip();
-    compact(b, account, identified(raw), &near)
+    compact(&ReviewSession::new(b), account, identified(raw), &near)
 }
 /// A compact review of rows already known (see `Identity`).
 pub(crate) fn review_identified(b: &Budget, account: &str, raw: Vec<(BankTransaction, Identity)>) -> Result<CompactReview, String> {
-    compact(b, account, raw, &[])
+    compact(&ReviewSession::new(b), account, raw, &[])
 }
-fn compact(b: &Budget, account: &str, raw: Vec<(BankTransaction, Identity)>, near: &[i64]) -> Result<CompactReview, String> {
+/// One immutable snapshot per bank download. Sharing the index between linked
+/// accounts cannot carry a label to another budget or into a subsequent revision.
+pub struct ReviewSession<'a> {
+    budget: &'a Budget,
+    history: std::cell::OnceCell<crate::filing::History<'a>>,
+}
+impl<'a> ReviewSession<'a> {
+    pub fn new(budget: &'a Budget) -> Self { Self { budget, history: Default::default() } }
+    pub fn review(&self, account: &str, raw: Vec<BankTransaction>) -> Result<CompactReview, String> {
+        compact(self, account, identified(raw), &[])
+    }
+}
+fn compact(session: &ReviewSession, account: &str, raw: Vec<(BankTransaction, Identity)>, near: &[i64]) -> Result<CompactReview, String> {
     let mut review = CompactReview { items: Vec::with_capacity(raw.len()), candidate_sets: vec![] };
     let mut windows = HashMap::new();
     let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
-    review_each(b, account, raw, near, &[], |row, choices, window| {
+    review_each(session, account, raw, near, &[], |row, choices, window| {
         let candidate_set = *windows.entry(window).or_insert_with(|| {
             let mut hash = DefaultHasher::new();
             choices.hash(&mut hash);
@@ -1302,7 +1319,7 @@ fn compact(b: &Budget, account: &str, raw: Vec<(BankTransaction, Identity)>, nea
 }
 
 fn review_each(
-    b: &Budget,
+    session: &ReviewSession,
     account: &str,
     raw: Vec<(BankTransaction, Identity)>,
     // Each row's `Row::near`, in order; rows past its end have none.
@@ -1312,6 +1329,7 @@ fn review_each(
     // Each row, its choices, and which of the review's pools they are.
     mut emit: impl FnMut(Row, &CandidateSet, usize),
 ) -> Result<(), String> {
+    let b = session.budget;
     // File previews and bank-sync snapshots share this boundary. Validate before the
     // match index negates transfer amounts or applies its ten-day date window.
     validate(b)?;
@@ -1411,6 +1429,7 @@ fn review_each(
             || group_id.as_ref().is_some_and(|id| imported.contains(id.as_str())));
         let d = NaiveDate::parse_from_str(&date, "%Y-%m-%d").map_err(|_| t!("Invalid bank transaction date"))?;
         let mut row = Row {
+            filing: None, reviewed_filing: None,
             id,
             fit_key,
             date,
@@ -1458,6 +1477,13 @@ fn review_each(
         row.suggested_action = suggestion.action.into();
         row.suggested_match_id = suggestion.match_id;
         row.match_reason = suggestion.reason.into();
+        // SMS already classified its own reading. It calls this one row at a
+        // time for duplicate detection, so never rescan history on that path.
+        if wording.is_empty() && row.amount < 0 && row.suggested_action == "new"
+            && sets[set].transfer_candidates.is_empty() && row.transfer_account_id.is_none() && !row.duplicate {
+            let index = session.history.get_or_init(|| crate::filing::History::new(b));
+            row.filing = index.review(&row, account, row.rename.as_deref().unwrap_or(&row.payee), row.category_id.is_some());
+        }
         emit(row, &sets[set], set);
     }
     Ok(())
@@ -1670,7 +1696,7 @@ fn more_ids(r: &Row) -> Vec<String> {
     r.group_id.iter().chain(&r.aliases).cloned().chain(batch).collect()
 }
 /// A new transaction for an imported row, keeping the bank's payee text, with the payee rules applied.
-fn new_transaction(b: &Budget, account: &str, r: &Row) -> Transaction {
+pub(crate) fn new_transaction(b: &Budget, account: &str, r: &Row) -> Transaction {
     let mut extra = json!({"approved": false, "bankImportIds": [r.id], "bankImportMatches": {account: r.id}});
     extra["bankImportIds"].as_array_mut().unwrap().extend(more_ids(r).into_iter().map(Value::from));
     if let Some(key) = &r.fit_key { extra["bankImportRows"] = json!({&r.id: key}); }
@@ -1806,6 +1832,7 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>, source: Sou
         return Err(t!("Account not found"));
     }
     let mut imported = import_ids(&b);
+    crate::filing::validate_choices(&b, account, &choices, &imported)?;
     let saved: HashSet<String> = b.transactions.iter().map(|t| t.id.clone()).collect();
     let matches = Matches::new(&b, account);
     // Hints are only hints: a choice that took one is worked out again. One imported since is
@@ -2001,6 +2028,12 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>, source: Sou
                 None
             };
             let mut t = new_transaction(&b, account, &r);
+            if let Some(pick) = &r.reviewed_filing {
+                let [line] = t.splits.as_mut_slice() else { return Err(t!("Review every imported row before saving.")) };
+                // Leaving it for review must not mark spending as deliberately Unassigned.
+                line.category_id.clone_from(&pick.category_id);
+                crate::subcategories::set_child(line, pick.subcategory_id.clone());
+            }
             t.id = identity.to_owned();
             if !settles { t.status = Cleared::Uncleared; }
             if let Some(link) = &link {

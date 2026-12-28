@@ -25,7 +25,9 @@ final class DepositsTests: XCTestCase {
     }
 
     func testRatesKeepTheDecimalsTheyHave() {
-        XCTAssertEqual(Deposits.certificateRate(450), AppLanguage.leftToRight("4.50%"))
+        XCTAssertEqual(Deposits.certificateRate(["rate": 450, "ratePpm": 45_000]), AppLanguage.leftToRight("4.50%"))
+        XCTAssertEqual(Deposits.certificateRate(["rate": 413, "ratePpm": 41_250]), AppLanguage.leftToRight("4.125%"), "As the bank quotes it")
+        XCTAssertNil(Deposits.certificateRate(["rate": .null, "ratePpm": .null]), "A certificate with no rate")
         XCTAssertEqual(Deposits.savingsRate(42_000), AppLanguage.leftToRight("4.20%"))
         XCTAssertEqual(Deposits.savingsRate(41_375), AppLanguage.leftToRight("4.1375%"))
         XCTAssertEqual(Deposits.yield(.double(3.1)), AppLanguage.leftToRight("3.10%"))
@@ -193,7 +195,7 @@ final class DepositsTests: XCTestCase {
                            "categories": [["categoryId": "fund", "name": "Emergency", "available": 90_000, "locked": 100_000, "accessible": 0, "fundingGap": 10_000]]]
         let model = LiquidityModel(short, currency: "USD")
         XCTAssertEqual(model.warning, "Cash could run \(money(40_000, "USD")) short from \(Money.date("2026-11-01"))")
-        XCTAssertEqual(model.tiles.map(\.label), ["Accessible Cash", "Locked in Certificates", "Lowest Balance", "Next Maturity"])
+        XCTAssertEqual(model.tiles.map(\.label), ["Cash you can spend now", "Locked in Certificates", "Lowest Balance", "Next Maturity"])
         XCTAssertEqual(model.tiles[2].value, money(-40_000, "USD"))
         XCTAssertEqual(model.tiles[2].tone, .negative)
         XCTAssertEqual(model.tiles[3].note, "Certificate 0007 · 4 days left")

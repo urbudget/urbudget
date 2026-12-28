@@ -193,7 +193,7 @@ export function SubcategoryRows({
           )}
         </div>
         <div role="gridcell" />
-        <div role="gridcell" className={`num muted${r.activity ? "" : " zero"}`}>
+        <div role="gridcell" className={`num muted activity-cell${r.activity ? "" : " zero"}`}>
           {money(r.activity)}
         </div>
         <div role="gridcell" />

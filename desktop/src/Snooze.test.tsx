@@ -132,7 +132,7 @@ describe("in the planner", () => {
     api.budgetPlan.mockImplementation(async (_b: Budget, _day: string, _from: string, _to: string, _signal: unknown, _spending: unknown, steps: Step[] = []) => plan(after(saved, steps)));
     api.forecastTreatment.mockResolvedValue({ categoryId: "rent", offer: false, automatic: "everyday", options: [] });
     const transform = vi.fn(async (work: Work) => void actions.push(...actionsOf(await stepsOf(b, work))));
-    render(<Planner budget={b} summaries={new Map([["rent", row()]])} transform={transform} onSaved={noop} focus={focus} onFocus={noop} onClose={noop} onEditTarget={noop} />);
+    render(<Planner budget={b} summaries={new Map([["rent", row()]])} transform={transform} onSaved={noop} focus={focus} onFocus={noop} onClose={noop} />);
     return actions;
   }
   const square = (n: number) => within(screen.getByRole("table")).getByRole("button", { name: new RegExp(`^Rent, ${monthName(at(n))}:`) });

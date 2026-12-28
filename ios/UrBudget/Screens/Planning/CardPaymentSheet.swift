@@ -68,6 +68,7 @@ private struct CardPaymentForm: View {
     @State private var error: String?
     @State private var saving = false
     @State private var route: [CardPaymentRoute] = []
+    @State private var edits = FormEdits()
     private var revision: String? { quote?.revision(card: accountId, from: from) }
     @State private var revisionRead = 0
 
@@ -94,8 +95,10 @@ private struct CardPaymentForm: View {
             .navigationDestination(for: CardPaymentRoute.self) { _ in sourcePicker }
         }
         .sheetDetents([.large])
-        .interactiveDismissDisabled(saving)
+        .asksBeforeDiscarding(edits, saving: saving)
         .retainingEditorDraft("cardPayment", values: ["accountId": .string(accountId), "from": .string(from), "choice": .string(choice), "amountExpression": .string(pad.text), "date": .string(date), "memo": .string(memo)])
+        // The person's own choices: the account it comes from and the amount offered are the quote's.
+        .notingEdits(edits, ["from": .string(selected ?? ""), "choice": .string(picked ?? ""), "amount": .string(pad.text), "date": .string(date), "memo": .string(memo)])
         .pageProgress(loaded)
         .loadPage("cardPaymentPreview", scope: [accountId, selected ?? ""], version: DayVersion(store.version),
                   attempt: revisionRead, into: $loaded) { [selected] in
@@ -174,7 +177,7 @@ private struct CardPaymentForm: View {
         .inlineTitle()
         .sheet(item: $adding) { AccountForm(request: $0) }
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 SlowSpinner(busy: saving) {
                     Button("Pay", action: pay).fontWeight(.semibold).disabled(saving || amount <= 0 || revision == nil || keypad && pad.cents == nil)

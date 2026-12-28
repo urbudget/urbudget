@@ -1369,13 +1369,14 @@ internal fun LazyListScope.forecastBody(
         }
     }
     // Due now and not entered (B02): counted once on the first future day, never backdated into today.
-    if (v != null && (v.dueNow.isNotEmpty() || v.incomplete)) card("forecast:due", v.dueNow, { it.key }, "due", head = {
+    if (v != null && (v.dueNow.isNotEmpty() || v.incomplete != null)) card("forecast:due", v.dueNow, { it.key }, "due", head = {
         PanelTitle(stringResource(R.string.forecast_due_now), stringResource(R.string.forecast_due_now_detail))
-        if (v.incomplete) HelpText(stringResource(R.string.forecast_loan_incomplete))
+        v.incomplete?.let { HelpText(it) }
     }) { row, divider -> DueNowRowView(row, divider) }
     val events = v?.rows.orEmpty().filter { row -> pick.month == null || row.key.substringAfter(":").substringBefore(":") == pick.month }
     if (v != null) card("forecast:events", events, { it.key }, "event", fold = Fold(eventsOpen, toggleEvents), head = {
         PanelTitle(stringResource(R.string.reports_coming_up), pinnedTitle(v.chart.keys, v.chart.titles, pick.month) ?: v.count)
+        v.missing.forEach { Notice(it) }
         if (events.isEmpty()) {
             EmptyText(stringResource(R.string.reports_nothing_ahead))
             if (pick.month == null) HelpText(stringResource(R.string.reports_schedule_more))

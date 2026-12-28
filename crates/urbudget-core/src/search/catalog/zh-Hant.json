@@ -86,6 +86,19 @@
       "投資收益",
       "投資收益與成本"
     ],
+    "report.savings.balances": [
+      "儲蓄",
+      "儲蓄報告",
+      "儲蓄帳戶",
+      "已賺利息",
+      "定存單",
+      "定期存款"
+    ],
+    "report.savings.liquidity": [
+      "流動性",
+      "現在能花的錢",
+      "定存鎖定的錢"
+    ],
     "report.forecast.forecast": [
       "預測",
       "財務預測",

@@ -85,12 +85,41 @@ internal class SmsInbox private constructor(private val context: Context) : SQLi
     // a private file per budget beside the inbox, written whole and swapped in.
     private fun reviewFile(budget: String): File = File(context.noBackupFilesDir, "sms-reviews").also { it.mkdirs() }
         .resolve(java.security.MessageDigest.getInstance("SHA-256").digest(budget.toByteArray()).joinToString("") { "%02x".format(it) }.take(32) + ".json")
-    private fun saveReview(budget: String, value: String?) {
+    // Readers outside the storage coroutine (including assistant tools) must
+    // never recover a staged file while its SQLite transaction is in flight.
+    private val draftLock = Any()
+
+    private fun saveReview(budget: String, value: String) {
         val file = reviewFile(budget)
-        if (value == null) { file.delete(); return }
         val next = File(file.parentFile, file.name + ".new")
-        next.writeText(value)
-        check(next.renameTo(file) || (file.delete() && next.renameTo(file))) { "The review couldn't be saved." }
+        writeWhole(next, value)
+        // Both paths are in the same directory. Never delete the previous good
+        // review to work around a failed atomic replacement.
+        android.system.Os.rename(next.absolutePath, file.absolutePath)
+    }
+
+    private fun writeWhole(path: File, value: String) {
+        path.outputStream().use { out -> out.write(value.toByteArray()); out.fd.sync() }
+    }
+
+    private fun staged(file: File) = File(file.parentFile, file.name + ".remaining")
+
+    // SQLite commits the inbox acknowledgements and the replacement marker
+    // together. A kill after commit can only leave the matching file to publish.
+    // After rename but before marker removal the final file is already current.
+    private fun recoverReview(budget: String) {
+        val file = reviewFile(budget)
+        val next = staged(file)
+        val interrupted = File(file.parentFile, file.name + ".new")
+        if (interrupted.exists()) check(interrupted.delete())
+        when (state(budget, "draftPublish")) {
+            "replace" -> if (next.exists()) android.system.Os.rename(next.absolutePath, file.absolutePath)
+            "clear" -> for (path in listOf(file, next)) {
+                check(!path.exists() || path.delete())
+            }
+            else -> { if (next.exists()) next.delete(); return }
+        }
+        saveState(budget, "draftPublish", null)
     }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE sources (budget TEXT NOT NULL, sender TEXT NOT NULL, sender_key TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY(budget,sender_key))")
@@ -132,11 +161,25 @@ internal class SmsInbox private constructor(private val context: Context) : SQLi
     }
     /** A small saved value for a budget; "draft" is its review, kept in a file (one saved here before then is still read). */
     fun state(budget: String, name: String): String? {
-        if (name == "draft") reviewFile(budget).takeIf { it.isFile }?.let { return it.readText() }
+        if (name != "draft") return storedValue(budget, name)
+        return synchronized(draftLock) {
+            recoverReview(budget)
+            reviewFile(budget).takeIf { it.isFile }?.readText() ?: storedValue(budget, name)
+        }
+    }
+    private fun storedValue(budget: String, name: String): String? {
         return readableDatabase.query("sms_state", arrayOf("value"), "budget=? AND name=?", arrayOf(budget, name), null, null, null).use { if (it.moveToFirst()) it.getString(0) else null }
     }
     fun saveState(budget: String, name: String, value: String?) {
-        if (name == "draft") { saveReview(budget, value); writableDatabase.delete("sms_state", "budget=? AND name=?", arrayOf(budget, name)); return }
+        if (name == "draft") {
+            if (value == null) return finish(budget, emptyList())
+            synchronized(draftLock) {
+                recoverReview(budget)
+                saveReview(budget, value)
+                writableDatabase.delete("sms_state", "budget=? AND name=?", arrayOf(budget, name))
+            }
+            return
+        }
         if (value == null) writableDatabase.delete("sms_state", "budget=? AND name=?", arrayOf(budget, name))
         else writableDatabase.insertWithOnConflict("sms_state", null, ContentValues().apply { put("budget", budget); put("name", name); put("value", value) }, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -146,13 +189,13 @@ internal class SmsInbox private constructor(private val context: Context) : SQLi
     }
 
     /** Changing senders removes their unimported message text. Existing import fingerprints survive. */
-    fun configure(budget: String, senders: Set<String>, since: Long) {
+    fun configure(budget: String, senders: Set<String>, since: Long): Unit = synchronized(draftLock) {
         require(budget.isNotBlank() && senders.size <= 50 && senders.all { it.isNotBlank() && it.length <= 200 })
         val db = writableDatabase
         db.beginTransaction()
         try {
             val old = sources(budget).associateBy { smsSenderKey(it.sender) }
-            saveState(budget, "draft", null)
+            db.delete("sms_state", "budget=? AND name=?", arrayOf(budget, "draft"))
             db.delete("sources", "budget=?", arrayOf(budget))
             senders.distinctBy(::smsSenderKey).forEach { sender ->
                 db.insertOrThrow("sources", null, ContentValues().apply {
@@ -170,15 +213,18 @@ internal class SmsInbox private constructor(private val context: Context) : SQLi
             db.query("sms_payees", arrayOf("sender_key"), "budget=?", arrayOf(budget), "sender_key", null, null).use { c ->
                 while (c.moveToNext()) if (c.getString(0) !in kept) db.delete("sms_payees", "budget=? AND sender_key=?", arrayOf(budget, c.getString(0)))
             }
+            saveState(budget, "draftPublish", "clear")
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+        recoverReview(budget)
     }
 
     /** One message as it arrives; returns the budgets that collected it. */
     fun capture(message: BankSms): List<String> = captureAll(listOf(message))
 
     /** Messages from a scan of the phone, in one transaction: thousands take a moment, not one write each. */
-    fun captureAll(messages: List<BankSms>): List<String> {
+    fun captureAll(messages: List<BankSms>): List<String> = synchronized(draftLock) {
+        val removed = mutableSetOf<String>()
         val db = writableDatabase
         val collected = linkedSetOf<String>()
         db.beginTransaction()
@@ -194,13 +240,15 @@ internal class SmsInbox private constructor(private val context: Context) : SQLi
                     if (File(budget).isAbsolute && !File(budget).isFile) {
                         db.delete("sources", "budget=?", arrayOf(budget)); db.delete("messages", "budget=?", arrayOf(budget)); db.delete("sms_state", "budget=?", arrayOf(budget))
                         db.delete("sms_templates", "budget=?", arrayOf(budget)); db.delete("sms_payees", "budget=?", arrayOf(budget))
-                        saveReview(budget, null)
+                        saveState(budget, "draftPublish", "clear")
+                        removed += budget
                     } else if (insert(db, budget, message)) collected += budget
                 }
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
-        return collected.toList()
+        removed.forEach(::recoverReview)
+        collected.toList()
     }
 
     /** How many messages each sender (by its key) has here from [since], waiting or done. */
@@ -311,28 +359,37 @@ internal class SmsInbox private constructor(private val context: Context) : SQLi
      * Only called after a successful import or an explicit dismissal. Erase raw text at that point.
      * A finished review ends with it; dismissing messages that wait outside it ([endReview] false) doesn't.
      */
-    fun finish(budget: String, ids: List<String>, endReview: Boolean = true, outcomes: Map<String, JSONObject> = emptyMap()) {
+    fun finish(budget: String, ids: List<String>, endReview: Boolean = true, outcomes: Map<String, JSONObject> = emptyMap(), remaining: String? = null): Unit = synchronized(draftLock) {
+        if (endReview) {
+            recoverReview(budget)
+            if (remaining != null) writeWhole(staged(reviewFile(budget)), remaining)
+        }
         val db = writableDatabase
         db.beginTransaction()
         try {
             ids.forEach { id ->
                 db.update("messages", ContentValues().apply { put("done", 1); put("body", ""); outcomes[id]?.let { put("outcome", it.toString()) } }, "budget=? AND id=?", arrayOf(budget, id))
             }
-            if (endReview) saveState(budget, "draft", null)
+            if (endReview) {
+                db.delete("sms_state", "budget=? AND name=?", arrayOf(budget,"draft"))
+                saveState(budget, "draftPublish", if (remaining == null) "clear" else "replace")
+            }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+        if (endReview) recoverReview(budget)
     }
 
     /** Explicit Stop & clear also forgets local dismissal history; the budget retains imported IDs. */
-    fun clear(budget: String) {
+    fun clear(budget: String): Unit = synchronized(draftLock) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             db.delete("sources", "budget=?", arrayOf(budget)); db.delete("messages", "budget=?", arrayOf(budget))
             db.delete("sms_state", "budget=?", arrayOf(budget)); db.delete("sms_templates", "budget=?", arrayOf(budget)); db.delete("sms_payees", "budget=?", arrayOf(budget))
-            saveReview(budget, null)
+            saveState(budget, "draftPublish", "clear")
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+        recoverReview(budget)
     }
 
     /** The budget's templates in use, as the assistant reads them (the core's `Template`). */
@@ -450,6 +507,9 @@ internal class SmsInbox private constructor(private val context: Context) : SQLi
     /** The user changed these [fields] of a row a template read, before adding it: counted against the template. */
     fun edited(budget: String, template: String, fields: Collection<String>) {
         if (fields.isEmpty()) return
+        // A locally taught layout has no external confirmations to fall back
+        // on. A correction invalidates it and allows a new example to teach it.
+        if (template.startsWith("device:")) return forgetTemplate(budget, template)
         val now = System.currentTimeMillis()
         addStats(writableDatabase, budget, template, now) { s ->
             val edited = s.optJSONObject("edited") ?: JSONObject()

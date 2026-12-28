@@ -8,6 +8,7 @@ import { ReviewDeclined } from "./EditReview";
 import { id, today, type Account, type Budget, type LoanTerms } from "./types";
 import { formatCount, t, tn } from "./i18n";
 import { PrivateAmountInput } from "./ui/privacy";
+import { CancelButton, Unsaved } from "./Unsaved";
 import "./loans.css";
 
 /** What the planner's what-if starts the plan with. */
@@ -185,6 +186,7 @@ export function LoanPlanForm({
         void save();
       }}
     >
+      <Unsaved ready={ready} draft={[firstDue, mode, monthlyText, by, fund, source, transfer, transferDate]} />
       <h3>{saved ? t("Edit plan") : t("Set up payoff plan")}</h3>
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "contents" }}>
         <div className="form-grid">
@@ -330,9 +332,7 @@ export function LoanPlanForm({
             {t("Remove plan")}
           </button>
         )}
-        <button type="button" className="secondary" onClick={back}>
-          {closes ? t("Cancel") : t("Back")}
-        </button>
+        <CancelButton onLeave={back}>{closes ? t("Cancel") : t("Back")}</CancelButton>
         <button className="primary" disabled={busy || !draft || !actions?.change}>
           {t("Save plan")}
         </button>

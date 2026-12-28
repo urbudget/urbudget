@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { Modal } from "./forms";
+import { CancelButton, Unsaved } from "./Unsaved";
 import { groupNames } from "./categories";
 import { saveCategory } from "./budgetEdits";
 import { workflow } from "./steps";
@@ -40,6 +41,7 @@ export function NewCategoryDialog({
   const adding = group === NEW_GROUP;
   return (
     <Modal title={t("New category")} close={close}>
+      <Unsaved draft={[text, group, newGroup]} />
       <form
         className="new-category"
         onSubmit={(e) => {
@@ -75,9 +77,7 @@ export function NewCategoryDialog({
         <p className="help">{t("It starts with nothing assigned. Give it money or a target from the budget.")}</p>
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
-            {t("Cancel")}
-          </button>
+          <CancelButton />
           <button className="primary">{t("Create category")}</button>
         </div>
       </form>

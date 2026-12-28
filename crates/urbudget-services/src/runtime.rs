@@ -356,11 +356,9 @@ mod tests {
         assert!(runtime.history.lock().unwrap().values().all(|h| h.redo.is_empty() && h.latest_proposal().is_none()));
     }
 
-    /// Request 35, the owner's decision of 19 December 2026: a budget the app makes from nothing is
-    /// at schema 3 / storage protocol 4 from creation. A copy keeps its schema 2, and its first
-    /// subcategory commits without asking, after a verified backup, in one transaction.
+    /// Setup stays compatible. A later local feature edit is backed up before adoption.
     #[test]
-    fn new_budgets_start_in_the_newer_format_and_an_old_one_upgrades_without_asking() {
+    fn ordinary_new_budgets_and_copies_start_compatible() {
         let folder = tempfile::tempdir().unwrap();
         let runtime = Runtime::new(folder.path()).unwrap();
         let file = |path: &Value| {
@@ -383,7 +381,7 @@ mod tests {
         let opened = runtime.call("library_open", json!({"id":id})).unwrap();
         assert_eq!(opened["budget"]["schemaVersion"], domain::NEW_BUDGET_SCHEMA);
         let compat = crate::format::COMPATIBILITY_RELEASE;
-        assert_eq!(file(&opened["databasePath"]), if compat { (3, None, 0) } else { (4, Some(3), 36) });
+        assert_eq!(file(&opened["databasePath"]), (3, None, 0));
         assert!(backups(&opened["databasePath"]).is_empty(), "nothing to back up before the first save");
 
         // A copy of an existing budget keeps its schema.
@@ -1789,7 +1787,7 @@ pub const INDEPENDENT: &[&str] = &[
     "assistant_stop", "assistant_cancel_sign_in", "assistant_status", "assistant_thread", "assistant_threads",
     "assistant_sign_in", "assistant_sign_out", "assistant_foreground", "assistant_settings", "assistant_set_key", "assistant_forget_key",
     "assistant_models", "assistant_report_reply", "assistant_sms_poll", "assistant_sms_cancel", "assistant_sms_lanes", "assistant_phone_reply",
-    "simplefin_status", "simplefin_connect", "simplefin_accounts", "simplefin_disconnect", "simplefin_open", "simplefin_sync",
+    "simplefin_status", "simplefin_connect", "simplefin_accounts", "simplefin_disconnect", "simplefin_open", "simplefin_sync", "simplefin_preview",
     "ibkr_status", "ibkr_connect", "ibkr_fetch", "ibkr_file", "ibkr_disconnect", "ibkr_open",
     "ynab_tokens", "ynab_plans", "forget_ynab_token", "list_backups", "backup_retention", "usage_report",
     // Search reads its own prepared index (search.rs): never behind an edit.
@@ -1809,7 +1807,7 @@ pub fn independent(method: &str) -> bool {
 
 /// Credential changes and downloads of the bank connections: they keep their order with one
 /// another, and a bank's network timeout holds neither the command queue nor status polls.
-const BANK_NETWORK: &[&str] = &["simplefin_connect", "simplefin_accounts", "simplefin_disconnect", "simplefin_sync", "ibkr_connect", "ibkr_fetch", "ibkr_disconnect"];
+const BANK_NETWORK: &[&str] = &["simplefin_connect", "simplefin_accounts", "simplefin_disconnect", "simplefin_sync", "simplefin_preview", "ibkr_connect", "ibkr_fetch", "ibkr_disconnect"];
 
 /// The methods that put other content in the open budget's place whole when they change it,
 /// keeping its id: a restore, sync's reset, a YNAB import. The envelope says `replaced` for them.
@@ -1959,25 +1957,38 @@ impl Runtime {
         }
     }
 
+    /// Only a validated, explicitly approved first upgrade needs the network.
+    /// The first attempt returns before backup, journal append or history.
+    /// Retry the local edit, never the external operation which produced it.
+    async fn commit_user_edit(&self, p: &Value, recovering: bool, card: Option<(String,String)>) -> Result<Value,String> {
+        let first = self.history.commit_edit(&self.db, p, recovering, card.clone());
+        if !matches!(&first, Err(e) if e == crate::edit_review::RESERVE_UPGRADE) {
+            return first;
+        }
+        let local = self.db.store()?.id().to_owned();
+        let grant = cloud::v2::reserve_upgrade(&self.cloud, &self.library, &local).await?;
+        self.history.commit_reserved(&self.db, p, recovering, card, Some(grant))
+    }
+
     /// A change a service worked out, saved as an edit is (`Histories::edit`): `steps` at `token`,
     /// with one Undo and an edit's reply, or `{review}` when it needs the person's approval. A
     /// change with nothing in it commits nothing (`Histories::unchanged`).
-    fn save_change(&self, p: &Value, token: &str, steps: Value) -> Result<Value, String> {
-        self.save_change_with_card(p, token, steps, None)
+    async fn save_change(&self, p: &Value, token: &str, steps: Value) -> Result<Value, String> {
+        self.save_change_with_card(p, token, steps, None).await
     }
 
-    fn save_change_with_card(&self, p: &Value, token: &str, steps: Value, card: Option<(String, String)>) -> Result<Value, String> {
+    async fn save_change_with_card(&self, p: &Value, token: &str, steps: Value, card: Option<(String, String)>) -> Result<Value, String> {
         let request = crate::edit_history::request(p, token, steps);
         if request["steps"].as_array().is_some_and(|steps| steps.iter().all(|s| s.get("patch").is_some_and(|patch| patch == &json!({})))) {
             return self.history.unchanged(&self.db, &request);
         }
-        self.history.commit_edit(&self.db, &request, false, card)
+        self.commit_user_edit(&request, false, card).await
     }
 
     /// A service's change as a patch step: nothing when the patch is empty.
-    fn save_patch(&self, p: &Value, token: &str, patch: crate::patch::Patch) -> Result<Value, String> {
+    async fn save_patch(&self, p: &Value, token: &str, patch: crate::patch::Patch) -> Result<Value, String> {
         let steps = if patch.is_empty() { json!([]) } else { json!([{"patch": value(patch)?}]) };
-        self.save_change(p, token, steps)
+        self.save_change(p, token, steps).await
     }
 
     /// Tells a card's conversation where it stands after the budget's own Undo or Redo. A
@@ -2025,7 +2036,12 @@ impl Runtime {
         if !params.is_object() { return Err("params must be a JSON object".into()); }
         let budget = self.what_if(p)?;
         if method == "validate" { domain::validate(&budget)?; }
-        if !commands::changes_budget(&method) { return commands::read(&budget, &method, &params); }
+        if !commands::changes_budget(&method) {
+            let read = || commands::read(&budget, &method, &params);
+            // The saved budget itself, with no draft or steps on it, is checked already.
+            let sent = |key: &str| p.get(key).is_some_and(|v| !v.is_null());
+            return if sent("patch") || sent("steps") { read() } else { domain::known_valid(&budget, read) };
+        }
         let outcome = commands::apply(budget.clone(), &method, &params)?;
         let summary = outcome.preview(&params)?;
         let upsert = crate::patch::Patch::diff(&budget, &outcome.budget).transactions.map(|c| c.upsert).unwrap_or_default();
@@ -2122,7 +2138,7 @@ impl Runtime {
             "database_status" => value(self.db.store()?.status()?),
             #[cfg(any(test, feature = "test-support"))]
             "save_budget" => self.seed(&p),
-            "edit_budget" => self.history.edit(&self.db, &p),
+            "edit_budget" => self.commit_user_edit(&p, false, None).await,
             "query_budget" => self.query_budget(&p),
             // The register's matcher (docs/plans/2026-12-17-search-review/register-contract.md):
             // an index per revision, read outside the store's lock and the command queue.
@@ -2165,7 +2181,7 @@ impl Runtime {
             "assistant_notes_commit" => {
                 let token = self.revision(&p, || t!("CONFLICT: The budget changed. Reload it before saving your edit."))?;
                 let patch = assistant::assistant_notes(&self.db, None, field(&p, "notes")?)?;
-                self.save_patch(&p, &token, patch)
+                self.save_patch(&p, &token, patch).await
             }
             "assistant_thread" => {
                 let mut view = assistant::dispatch(method, p.clone(), &self.db, &self.assistant, &self.simplefin, &self.cloud).await?;
@@ -2203,7 +2219,7 @@ impl Runtime {
                     None => json!([{"patch": result["patch"]}]),
                 };
                 let card = (text("threadId")?, text("proposalId")?);
-                let mut reply = self.save_change_with_card(&p, &token, steps, Some(card.clone()))?;
+                let mut reply = self.save_change_with_card(&p, &token, steps, Some(card.clone())).await?;
                 if reply.get("review").is_some() {
                     reply["proposal"] = result["proposal"].clone();
                     return Ok(reply);
@@ -2276,7 +2292,7 @@ impl Runtime {
             // A JSON backup, or one from the budget's backup folder (`restore_backup_file`), replaces
             // the open budget as one edit Undo takes back (`Histories::restore`).
             "restore_budget" => self.history.restore(&self.db, &field(&p, "budget")?, &text("expectedToken")?, p["light"] == true),
-            "restore_recovery" => self.history.restore_recovery(&self.db, &p),
+            "restore_recovery" => self.commit_user_edit(&p, true, None).await,
             "read_recovery" => {
                 let mut store = self.db.store()?;
                 store.require_resource_reader()?;
@@ -2313,7 +2329,7 @@ impl Runtime {
                 let token = self.revision(&p, || t!("CONFLICT: The budget changed. Refresh the bank review before importing."))?;
                 let step = json!({"method": "bankApply", "params": {"accountId": p["account"].as_str().unwrap_or_default(),
                     "choices": p["choices"], "through": p["through"].as_str().unwrap_or_default()}});
-                self.save_change(&p, &token, json!([step]))
+                self.save_change(&p, &token, json!([step])).await
             }
             "simplefin_sync" => {
                 let expected = optional::<String>(&p, "expectedToken")?;
@@ -2331,7 +2347,7 @@ impl Runtime {
             "simplefin_holdings" => {
                 let token = self.revision(&p, || t!("CONFLICT: The budget changed. Refresh the bank review before importing."))?;
                 let patch = simplefin::simplefin_holdings(&self.db, &self.simplefin, None)?;
-                self.save_patch(&p, &token, patch)
+                self.save_patch(&p, &token, patch).await
             }
             m if m.starts_with("assistant_") => assistant::dispatch(m, p, &self.db, &self.assistant, &self.simplefin, &self.cloud).await,
             m if m.starts_with("simplefin_") => simplefin::dispatch(m, p, &self.db, &self.simplefin).await,
@@ -2342,12 +2358,12 @@ impl Runtime {
                 let token = self.revision(&p, || t!("CONFLICT: The budget changed. Sync with Interactive Brokers again."))?;
                 let links = serde_json::from_value(p["links"].clone()).unwrap_or_default();
                 let patch = ibkr::ibkr_apply(&self.db, &self.ibkr, None, links)?;
-                self.save_patch(&p, &token, patch)
+                self.save_patch(&p, &token, patch).await
             }
             "ibkr_import" => {
                 let token = self.revision(&p, || t!("CONFLICT: The budget changed. Sync with Interactive Brokers again."))?;
                 let step = json!({"method": "investmentImport", "params": {"accountId": p["account"].as_str().unwrap_or_default(), "choices": p["choices"]}});
-                self.save_change(&p, &token, json!([step]))
+                self.save_change(&p, &token, json!([step])).await
             }
             m if m.starts_with("ibkr_") => ibkr::dispatch(m, p, &self.db, &self.ibkr).await,
             "ynab_tokens" | "forget_ynab_token" | "ynab_plans" | "sync_ynab" | "accept_ynab_import" | "resolve_ynab" => ynab_capture::dispatch(method, p, &self.db, &self.pending_import).await,

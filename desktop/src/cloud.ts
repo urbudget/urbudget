@@ -232,6 +232,15 @@ export function useCloud(open: OpenBudget) {
     void refresh().catch(() => {});
   }, [refresh]);
 
+  // What may be done here goes by the library's open budget (budgetAccess): opening another reads
+  // it again, signed in or not, or the budget just opened would stay read-only.
+  const openHere = open.budgetId;
+  const openThere = status?.library?.activeId;
+  useEffect(() => {
+    if (!desktop || !openHere || openThere === undefined || openThere === openHere) return;
+    void refresh().catch(() => {});
+  }, [openHere, openThere, refresh]);
+
   // Waits for the open budget to load, so the first sync can also bring in its newer version.
   const ready = syncCanReconcile(status);
   useEffect(() => {

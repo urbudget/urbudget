@@ -105,6 +105,7 @@ internal fun assistantPageName(page: String): Int? = when (page) {
     "import" -> R.string.import_bank_file
     "Account & sync" -> R.string.page_account_sync
     "Budget library" -> R.string.page_library
+    "Learn" -> R.string.guide_learn
     "assistant" -> R.string.assistant_title
     else -> null
 }
@@ -335,9 +336,15 @@ internal fun assistantMorePage(page: String?): String? = when (page) {
     "investments" -> "Investments"
     "bankConnections" -> "Bank connections"
     "bankMessages" -> "Bank messages"
+    "library" -> "Budget library"
+    "sync" -> "Account & sync"
+    "learn" -> "Learn"
     "settings" -> "Settings & data"
     else -> null
 }
+
+/** What Budget opens for a page of the core's that is part of it ([app.urbudget.nativeapp.ui.BudgetRequest]'s kind); none for one that isn't, or that this app doesn't know. */
+internal fun assistantBudgetPart(page: String?): String? = if (page == "plan") "plan" else null
 
 /**
  * When a card was applied, as the app writes a day and a time ("21/10/2026, 14:30"), and no longer

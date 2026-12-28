@@ -21,6 +21,59 @@ class SmsInboxTest {
     @After fun clean() { inbox.clear(first); inbox.clear(second) }
     private fun message(sender: String, time: Long = 2_000, body: String = "Purchase SAR 12.34 at Synthetic Shop") = BankSms(smsId(sender, time, body), sender, time, body)
 
+    @Test fun aUserCorrectionTeachesThisSenderUntilAnotherCorrection() {
+        ServiceTestRuntime.openFixture()
+        val identity = (ServiceTestRuntime.call("native_budget_status") as JSONObject).getString("databasePath")
+        val original = message("BankA", 1_792_800_000_000, "You spent USD 3 at Cafe")
+        val edit = JSONObject().put("currency", "USD").put("amount", "-3.00").put("writtenAmount", "3")
+            .put("date", original.receivedDate).put("kind", "expense").put("payee", "Cafe").put("memo", "")
+        val result = ServiceTestRuntime.call("assistant_sms_teach", JSONObject().put("budgetId", identity)
+            .put("message", original.json()).put("transaction", edit)) as JSONObject
+        val template = result.getJSONObject("template")
+        assertFalse(template.toString().contains("Cafe"))
+        inbox.configure(first, setOf("BankA"), 0)
+        inbox.learn(first, JSONObject().put("templates", JSONArray().put(result)))
+        fun read(): JSONObject {
+            val next = message("BankA", 1_792_900_000_000, "You spent USD 15 at Market")
+            val request = JSONObject().put("budgetId", identity).put("templates", inbox.templates(first))
+                .put("messages", JSONArray().put(next.json()))
+            val analysis = ServiceTestRuntime.call("assistant_sms_device", JSONObject().put("request", request)) as JSONObject
+            return analysis.getJSONArray("items").getJSONObject(0)
+        }
+        assertEquals("Market", read().getJSONObject("transaction").getString("payee"))
+        inbox.edited(first, template.getString("id"), listOf("amount"))
+        assertEquals("unclear", read().getString("disposition"))
+    }
+
+    @Test fun interruptedPartialReviewPublishesExactlyTheCommittedRemainder() {
+        val id=java.security.MessageDigest.getInstance("SHA-256").digest(first.toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
+        val file=java.io.File(context.noBackupFilesDir,"sms-reviews/$id.json")
+        val staged=java.io.File(file.absolutePath+".remaining")
+        inbox.saveState(first,"draft","prior")
+        staged.writeText("uncommitted")
+        // Before SQLite commits, the old review remains the only authoritative one.
+        assertEquals("prior",inbox.state(first,"draft"))
+        assertFalse(staged.exists())
+        staged.writeText("after")
+        inbox.saveState(first,"draftPublish","replace")
+        // After commit but before rename, a read completes publication.
+        assertEquals("after",inbox.state(first,"draft"))
+        assertNull(inbox.state(first,"draftPublish"))
+        // After rename, a second pass can only clear the marker.
+        inbox.saveState(first,"draftPublish","replace")
+        assertEquals("after",inbox.state(first,"draft"))
+        inbox.configure(first,setOf("BankA"),1000)
+        val a=message("BankA")
+        val b=message("BankA",3000)
+        inbox.captureAll(listOf(a,b))
+        inbox.finish(first,listOf(a.id),remaining="pending")
+        assertEquals(listOf(b.id),inbox.pending(first).map { it.id })
+        assertEquals("pending",inbox.state(first,"draft"))
+        inbox.finish(first,listOf(b.id))
+        assertNull(inbox.state(first,"draft"))
+        assertTrue(inbox.pending(first).isEmpty())
+    }
+
     @Test fun multipleSendersAreExplicitAndBudgetScopedAndCaptureDoesNotInterpretMessages() {
         inbox.configure(first, setOf("BankA", "BankB"), 1_000)
         inbox.configure(second, setOf("BankC"), 1_000)

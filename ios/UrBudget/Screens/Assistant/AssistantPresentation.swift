@@ -381,6 +381,7 @@ struct AssistantWith: Equatable {
     static func pageName(_ page: String) -> String? {
         switch page {
         case "budget": return String(localized: "Budget")
+        case "plan": return String(localized: "Plan ahead")
         case "transactions": return String(localized: "Transactions")
         case "accounts": return String(localized: "Accounts")
         case "reports": return String(localized: "Reports")
@@ -390,9 +391,10 @@ struct AssistantWith: Equatable {
         case "import": return String(localized: "Import bank file")
         case "bankConnections": return String(localized: "Bank connections")
         case "loans": return String(localized: "Loan planner")
-        case "Budget library": return String(localized: "Budget library")
-        case "Account & sync": return String(localized: "Account & sync")
-        case "Investments": return String(localized: "Investments")
+        case "library", "Budget library": return String(localized: "Budget library")
+        case "sync", "Account & sync": return String(localized: "Account & sync")
+        case "learn": return String(localized: "Learn")
+        case "investments", "Investments": return String(localized: "Investments")
         case "assistant": return String(localized: "Assistant")
         default: return nil
         }

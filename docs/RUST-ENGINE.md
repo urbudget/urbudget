@@ -27,6 +27,8 @@ audit and performance history behind it is in Git (`git log -- docs/RUST-ENGINE.
 | [workflows.rs](../crates/urbudget-core/src/workflows.rs) | Preview and apply allocation workflows using engine results. |
 | [reimburse.rs](../crates/urbudget-core/src/reimburse.rs) | A deposit's lines name the expense (`reimburses`) and take its categories in proportion. Each line records whether the deposit was created here (`reimbursementDeposit`). Reversing deletes a dedicated deposit and only unlinks existing, shared or imported money. Older unmarked deposits require an explicit choice to delete. |
 | [commands.rs](../crates/urbudget-core/src/commands.rs) | The engine's methods by name: `apply` for those that change a budget, `read` for those that don't, `apply_steps` for a list of them. The stateless engine (`invoke_json`) and the services' `edit_budget` and `query_budget` all call these, so a method can't behave differently on the two paths. |
+| [repeating.rs](../crates/urbudget-core/src/repeating.rs) | `repeatingPayments`: payments in the register that come round at a steady pace and have no schedule, with the frequency, the next date and what they cost a month. The person dismisses or schedules each; nothing is added by itself. |
+| [widgets.rs](../crates/urbudget-core/src/widgets.rs) | What the widgets show, and `billReminders`: what falls due in the next 30 days, a day at a time, for the phones to plan their notifications with. |
 | [ynab.rs](../crates/urbudget-core/src/ynab.rs) | Import/export conversion and comparisons against source account and category-month totals. |
 | [store.rs](../crates/urbudget-core/src/store.rs) | SQLite persistence, row-level commits, revision checks and cached budget drafts. Persistence is separate from envelope arithmetic. |
 
@@ -278,6 +280,13 @@ month caching and release-profile benchmarks are separate future work
 the store writes only the rows an edit changed (`Store::edit` and `edit_steps`), and every app's
 edits, Undo and Redo take that path (`edit_budget`, `undo_budget` and `redo_budget`, with one
 history in `crates/urbudget-services/src/edit_history.rs`).
+
+A budget is checked in full once per edit, on the result. `domain::known_valid` marks a borrowed
+budget that has just been checked, so the reads that follow (totals, funding, history) don't check
+it again; debug builds still do, and fail if the mark is wrong. An edit's reply carries a list that
+only grows (`moneyMoves`) as `patch.extras.append`, with how many rows to keep and the rows to add,
+in place of the whole list. `shared/fixtures/patch-cases.json` holds the cases all three apps test
+their patching against.
 
 Three ignored synthetic benchmarks print timings when run explicitly, from the repository root:
 

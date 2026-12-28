@@ -118,7 +118,7 @@ internal fun DepositFormSheet(opened: OpenDeposit, vm: BudgetViewModel, viewOnly
 
     // Keep the draft visible if an editor becomes a viewer while this form is open.
     val blocked = viewOnly || saving || switching
-    FormDialog(draft.title, { if (!saving) close() }, confirm = draft.form.text("save"), enabled = !blocked, messages = true, onConfirm = ::save) {
+    FormDialog(draft.title, rememberLeave(changed(draft.values)) { if (!saving) close() }, confirm = draft.form.text("save"), enabled = !blocked, messages = true, onConfirm = ::save) {
         DepositFields(draft, currency, vm, Modifier.heldBack(blocked), more, { more = it }, ::renew) { name, value -> error = null; draft = draft.with(name, value) }
         FormError(if (viewOnly) stringResource(R.string.household_view_only_detail) else error)
     }
@@ -129,6 +129,7 @@ internal fun DepositFormSheet(opened: OpenDeposit, vm: BudgetViewModel, viewOnly
 internal fun DepositFields(draft: DepositDraft, currency: String, vm: BudgetViewModel, modifier: Modifier = Modifier, more: Boolean = false, onMore: (Boolean) -> Unit = {},
                            renew: (String) -> Unit = {}, set: (String, String) -> Unit) {
     Column(modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        draft.form.text("message").takeIf(String::isNotEmpty)?.let { HelpText(it, Modifier.padding(horizontal = 4.dp)) }
         if (draft.renewing) Segmented(listOf("renewAll" to stringResource(R.string.deposit_keep_the_profit_in), "renewPrincipal" to stringResource(R.string.deposit_pay_the_profit_out)),
             draft.ask.mode, renew)
         val term = draft.form.optJSONObject("term")
@@ -139,12 +140,11 @@ internal fun DepositFields(draft: DepositDraft, currency: String, vm: BudgetView
             total?.let { (label, amount) -> ListRow(label, value = amount, divider = review.isNotEmpty(), stackable = true, total = true) }
             review.forEachIndexed { i, line -> ReviewLine(line.text("label"), money(line.optLong("before"), currency), money(line.optLong("after"), currency), i < review.lastIndex) }
         }
-        draft.form.text("message").takeIf(String::isNotEmpty)?.let { HelpText(it, Modifier.padding(horizontal = 4.dp)) }
         draft.entries.forEach { DepositField(draft, it, currency, vm, set) }
         draft.main.forEach { DepositField(draft, it, currency, vm, set) }
         if (draft.certificates.isNotEmpty()) {
             Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(R.string.deposit_actual_profit_of_each_certificate), style = MaterialTheme.typography.titleSmall, color = ur.text)
+                Text(stringResource(R.string.deposit_profit_paid_on_each), style = MaterialTheme.typography.titleSmall, color = ur.text)
                 HelpText(stringResource(R.string.deposit_leave_out_the_ones_this_credit_doesnt_cover))
             }
             draft.certificates.forEach { field ->
@@ -181,7 +181,7 @@ private fun ReviewLine(label: String, before: String, after: String, divider: Bo
                 }
             }
         }
-        if (divider) Hairline(start = 16.dp)
+        if (divider) CardLine()
     }
 }
 

@@ -15,6 +15,7 @@ export type ReplacementUsage = {
   labeled: number;
   keptPlain: number;
   termDeposits?: number;
+  savingsGoals?: number;
   schedules: number;
   payees: number;
   rules: number;

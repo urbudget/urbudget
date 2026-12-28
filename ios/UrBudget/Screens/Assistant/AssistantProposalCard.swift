@@ -790,6 +790,7 @@ struct AssistantRowEditor: View {
     @State private var amount: String
     @State private var error: String?
     @State private var route: [Route] = []
+    @State private var edits = FormEdits()
 
     private enum Route: Hashable { case category }
 
@@ -829,7 +830,7 @@ struct AssistantRowEditor: View {
             .navigationTitle("Change \(label)")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).fontWeight(.semibold) }
             }
             .navigationDestination(for: Route.self) { _ in
@@ -839,7 +840,8 @@ struct AssistantRowEditor: View {
                 }
             }
         }
-        .retainingEditorDraft("assistantRow", values: ["row": row, "category": .string(category), "amount": .string(amount)])
+        .asksBeforeDiscarding(edits)
+        .retainingEditorDraft("assistantRow", values: ["row": row, "category": .string(category), "amount": .string(amount)], edits: edits)
     }
 
     private func save() {

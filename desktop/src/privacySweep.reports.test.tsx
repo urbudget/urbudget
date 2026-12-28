@@ -101,6 +101,7 @@ it("explains a number without its figures, the words around them kept", () => {
   render(<Window>{() => <ExplainView explanation={explanation} learn={vi.fn()} />}</Window>);
   expect(screen.getByRole("table", { name: "Why Groceries is short" })).toBeTruthy();
   expect(document.body.textContent).toContain("more than the");
+  expect(document.querySelector(".guide-total .negative")).toBeNull();
   expectNoFigures();
   expectNoCurrencyFigures();
   hideAmounts(false);

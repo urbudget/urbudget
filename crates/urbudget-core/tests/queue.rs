@@ -394,3 +394,54 @@ fn loan_plan(b: &mut Budget) {
     // Its name went with it.
     assert_eq!(told(&s), ["One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget."]);
 }
+
+// Every device carries a replacement out by itself, and one on an earlier version knows nothing of
+// savings goals or of a rate finer than a basis point. Both travel as a write before it.
+#[test] fn a_replacement_ends_the_same_on_a_version_that_moves_no_goals_or_finer_rates() {
+    let (_d, mut s, _) = fixture();
+    let set = |s: &mut Store, f: &dyn Fn(&mut Budget)| { let mut b = s.saved().unwrap().0; f(&mut b); save(s, &b) };
+    set(&mut s, &|b| {
+        b.accounts[1].extra.insert("accountType".into(), json!("savings"));
+        b.accounts.push(serde_json::from_value(json!({"id":"cd","name":"Term","kind":"tracking","accountType":"termDeposit","openingBalance":100000,"archived":false})).unwrap());
+    });
+    commit(&mut s, json!([{"method":"savings","params":{"accountId":"card","mode":"goal","categoryId":"travel","target":"50"}}]));
+    commit(&mut s, json!([{"method":"termDeposit","params":{"accountId":"cd","mode":"existing","date":"2026-01-01","maturity":"2027-01-01","principal":"1000","rate":"4.125","destination":"cash","reference":"A1","categoryId":"travel"}}]));
+    let before = s.saved().unwrap().0;
+    let steps = serde_json::from_value(replace_travel()).unwrap();
+    let edit = s.edit_steps(&s.status().unwrap().token, steps, "2026-10", Some("2026-10"), None).unwrap().0;
+    let after = s.saved().unwrap().0;
+    assert_eq!(after.extra["savingsPlans"][0]["goals"][0]["id"], "food");
+    assert_eq!((&after.extra["termDeposits"][0]["categoryId"], &after.extra["termDeposits"][0]["ratePpm"]), (&json!("food"), &json!(41250)));
+    let status = s.status().unwrap();
+    let base = s.sync_binding().unwrap().unwrap().base;
+    let (_, actions) = s.publication_prefix(&status, &base).unwrap();
+    let last = actions.as_array().unwrap().last().unwrap().clone();
+    // The rows first, whole, then the replacement by itself.
+    assert!(last.get("replaceCategory").is_none(), "{last}");
+    assert!(last["extras"]["savingsPlans"].is_object() && last["extras"]["termDeposits"].is_object(), "{last}");
+    assert_eq!(last["then"].as_array().unwrap().len(), 1);
+    assert_eq!(last["then"][0]["replaceCategory"]["id"], "travel");
+    // One Undo takes back all of it.
+    let token = s.status().unwrap().token;
+    s.history_patch(&token, edit.inverse, Some(edit.status.revision)).unwrap();
+    let undone = s.saved().unwrap().0;
+    assert_eq!((&undone.extra, undone.categories.len()), (&before.extra, before.categories.len()));
+}
+
+// A category's goal moves to its replacement while another device follows the replacement on a
+// second savings account. A category has one goal, so the change that came first stays and the
+// other's maker is told, as when both link the same category.
+#[test] fn a_moved_goal_gives_way_to_one_linked_elsewhere_first() {
+    let savings = |id: &str, goals: J| json!({"id":id,"terms":[],"credits":[],"goals":goals});
+    let (_d, s, end) = settle(|b| {
+        for a in &mut b.accounts { if a.kind == urbudget_core::domain::AccountKind::Cash { a.extra.insert("accountType".into(), json!("savings")); } }
+        b.accounts.push(serde_json::from_value(json!({"id":"pot","name":"Pot","kind":"cash","accountType":"savings","openingBalance":0,"archived":false})).unwrap());
+        b.extra.insert("savingsPlans".into(), json!([savings("cash", json!([{"id":"travel","target":5000}]))]));
+    }, &[replace_travel()], |b| {
+        b.extra.insert("savingsPlans".into(), json!([savings("cash", json!([{"id":"travel","target":5000}])), savings("pot", json!([{"id":"food","target":700}]))]));
+    });
+    assert_eq!(told(&s), lost("Travel"));
+    assert_eq!(end.extra["savingsPlans"][1]["goals"], json!([{"id":"food","target":700}]));
+    assert!(end.categories.iter().any(|c| c.id == "travel"), "the replacement goes with the goal it moved");
+    urbudget_core::domain::validate(&end).unwrap();
+}

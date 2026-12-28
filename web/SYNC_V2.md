@@ -16,8 +16,10 @@ Worker and drain old deletion jobs. Then apply migrations [0022](migrations/0022
 [0027](migrations/0027_shared_resources.sql), [0028](migrations/0028_invitation_recipient.sql),
 [0029](migrations/0029_invitation_lookup.sql), [0030](migrations/0030_updated_devices.sql), [0031](migrations/0031_sharing_lifetime.sql),
 [0032](migrations/0032_shared_recovery.sql), [0033](migrations/0033_effect_writers.sql),
-[0034](migrations/0034_sync_update_turns.sql), [0035](migrations/0035_sync_recovery_files.sql)
-and [0036](migrations/0036_sync_snapshot_reads.sql)
+[0034](migrations/0034_sync_update_turns.sql), [0035](migrations/0035_sync_recovery_files.sql),
+[0036](migrations/0036_sync_snapshot_reads.sql),
+[0037](migrations/0037_sync_upgrade_reservations.sql)
+and [0038](migrations/0038_sync_device_reports.sql)
 in order before deploying this Worker. Apply only migrations that are outstanding.
 Migration 0026 assigns one resource ID to every existing head, including retained
 trash. Its insert trigger covers older Workers and legacy imports during rollout.
@@ -46,6 +48,11 @@ holds in the same transaction that replaces each reference. It requires no clien
 Migration 0036 starts an empty, bounded index of recently superseded private
 snapshots. It can coexist with the retention-aware Worker during a rollback.
 Keep the schema in place. Only the new Worker serves the indexed versions.
+Migration 0037 records reservations for the first incompatible edit on a budget.
+Migration 0038 adds three nullable fields to the installation table. Apply it
+before deploying the Worker that advertises `deviceReports: 1`. Leave the columns
+in place on Worker rollback. Older clients can still register and sync. New clients
+skip completion reports when bootstrap lacks the flag.
 No legacy budget content needs to be decrypted for these schema changes.
 `SYNC_EFFECTS_ENABLED` decides which budgets may move to format 10. This change is
 one-way per budget. Older clients can keep working on other budgets.
@@ -81,6 +88,16 @@ can hold unsent edits. Neither its last contact time nor the name of another dev
 proves an update. A user can remove a stale installation from the device list. A
 retired installation or one cut off by a key reset no longer holds up conversion.
 Removing an installation does not sign it out or erase its data.
+
+An ordinary app update keeps the installation ID, key and delivery sequence.
+On registration and unlocked catalog requests, reporting clients send
+`X-Sync-Platform` (android, ios, linux, macos or windows) and `X-Sync-Version`
+(three numeric components). A change refreshes the existing row immediately.
+Neither field grants capabilities. An older client may supply neither, and a
+missing version alone is never a reason to retire a device. Removal is explicit
+and cannot interrupt an upload already staged on the server. A disconnected
+device may still have local edits. When it returns and writes, the existing
+retired-installation recovery path resolves the old receipt and uses a fresh ID.
 
 With `updated`, a returning older installation holds up further conversions.
 With `budget`, it needs an update only for budgets that have switched. Switching
@@ -894,7 +911,8 @@ An ordinary new budget still follows the normal enrollment preference.
 | `DELETE /pairings/:id` | Takes an uncollected message back. Idempotent. |
 | `PUT /recovery` | `{keyGeneration, salt, wrapped}`: a replacement recovery code's copy of the key, replacing any earlier copy. Protocol 2 only; 409 `sync_key_changed` for another generation. The key, its generation and every head stay as they are. |
 | `POST /installations` | `{installationId, device?}` with a client-generated random ID and what the device calls itself (64 characters kept). Returns `lastSequence` and last terminal `receipt`. Re-registering never resets a sequence, and renames the device. |
-| `GET /installations` | The account's devices: active installation IDs, names, creation times, when each was last seen, last sequences, and whether each has a pending mutation. Leaves out the devices a key reset cut off until they sync again with the new key. |
+| `GET /installations` | The account's devices: active installation IDs, names, creation times, last contact, optional platform, app version and last reported successful sync, last sequences, update capability and pending mutations. Leaves out the devices a key reset cut off until they sync again with the new key. |
+| `POST /installations/synced` | Optional report scoped to the current generation and catalog epoch. Requires matching active registration, platform and app version, with no staged upload. Returns 204 without allocating a sequence. |
 | `DELETE /installations/:id` | Retire an installation with no pending mutation; idempotent once retired. Retains its sequence and receipt, prevents registration or new mutations under that ID, and frees active-device capacity. |
 | `GET /installations/:id/receipt` | Last terminal receipt plus pending sequence/digest/expiry. |
 | `GET /catalog/snapshot` | Active heads and a highwater read in one SQL snapshot. |
@@ -918,10 +936,18 @@ terminal receipt before contacting the provider.
 Scoped catalog/status/trash/content reads require `X-Sync-Generation` and
 `X-Sync-Epoch` (equivalent query parameters are accepted). Mutation requests
 require `X-Sync-Installation`. A catalog snapshot or changes request that names
-its installation notes it as seen, at most every two minutes; `X-Sync-Unlocked`
+its installation notes it as seen at most every two minutes unless the profile,
+capability or key access changes. `X-Sync-Unlocked`
 says whether the device holds the account's key (`1`) or asks while locked
 (`0`, not noted). A device a reset cut off is listed again only on `1`. Old receipt replay precedes entitlement, head,
 generation, and publication-pause checks.
+
+`lastSeenAt` records contact. Only a completion report advances `lastSyncedAt`.
+A client sends one after an unlocked pass finishes without unresolved budgets
+or an outstanding delivery. It throttles quiet automatic passes for two minutes.
+The optional request runs separately from delivery. Closing the app or losing
+connectivity can leave the displayed time behind until a later pass. A key reset
+clears the time, and a delayed report from the previous generation is rejected.
 
 There is one pending mutation and one retained last terminal receipt per
 installation. The next sequence is legal only after its predecessor is locally

@@ -432,7 +432,7 @@ enum ReportMath {
             biggestMover: optionalText(json, "biggestMover"),
             incomeReceived: json.long("incomeReceived"), incomeTakenOut: json.long("incomeTakenOut"), biggestSource: optionalText(json, "biggestSource"),
             incomeMonths: Int(json.long("incomeMonths")),
-            spendingPerMonth: json.long("spendingPerMonth"), incomePerMonth: json.long("incomePerMonth"),
+            averageMonths: Int(json.long("averageMonths")), spendingPerMonth: json.long("spendingPerMonth"), incomePerMonth: json.long("incomePerMonth"),
             surplusPerMonth: json.long("surplusPerMonth"), netFlowPerMonth: json.long("netFlowPerMonth"),
             spendingPerDay: optionalAmount(json, "spendingPerDay"),
             categoriesWithSpending: Int(json.long("categoriesWithSpending")), biggestCategory: optionalText(json, "biggestCategory"),
@@ -1226,6 +1226,9 @@ struct ReportFigures: Sendable {
     var incomeTakenOut: Int64 = 0
     var biggestSource: String?
     var incomeMonths = 0
+    /// How many months the monthly averages are over: those the budget was in use, so fewer than
+    /// the period's when that starts before the budget did.
+    var averageMonths = 0
     var spendingPerMonth: Int64 = 0
     /// Income, the surplus (`netIncome`) and the net flow a month, over the same months.
     var incomePerMonth: Int64 = 0

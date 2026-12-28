@@ -402,7 +402,7 @@ it.each(["card", "loan"])("keeps the %s payment form and what was typed mounted 
 });
 
 /** An assistant's card as the core has it, by where it stands. */
-const assistantCard = (status: Proposal["status"] = "proposed"): Proposal => ({
+const assistantCard = (status: Proposal["status"] = "proposed", highlight: Proposal["card"]["highlight"] = { month: "2026-03", categories: ["dining"], transactions: [] }): Proposal => ({
   id: "p_1",
   title: "Cover dining",
   kind: "budget",
@@ -416,7 +416,7 @@ const assistantCard = (status: Proposal["status"] = "proposed"): Proposal => ({
     rows: [{ label: "Dining out", amount: 24000 }],
     stats: [],
     more: 0,
-    highlight: { month: "2026-03", categories: ["dining"], transactions: [] },
+    highlight,
   },
 });
 const assistantSpies: { mockRestore: () => void }[] = [];
@@ -429,6 +429,7 @@ const assistantSpies: { mockRestore: () => void }[] = [];
 async function withAssistantCard(
   commit: (held: { budget: Budget }, done: string[]) => Promise<void>,
   status: Proposal["status"] = "proposed",
+  highlight?: Proposal["card"]["highlight"],
 ) {
   const held = { budget: demoBudget() };
   const done: string[] = [];
@@ -441,7 +442,7 @@ async function withAssistantCard(
     id: "t_1",
     title: "Dining",
     running: false,
-    entries: [{ kind: "proposal", proposal: assistantCard(core.status) }],
+    entries: [{ kind: "proposal", proposal: assistantCard(core.status, highlight) }],
   }));
   const apply = vi.spyOn(assistant, "apply").mockImplementation(async () => {
     done.push("apply");
@@ -574,6 +575,76 @@ it("goes to the month and the categories an assistant's card names, marked on th
   }
 }, 30000);
 
+it("asks before another month loses what was typed in the target editor", async () => {
+  render(<App />);
+  const table = await screen.findByRole("grid", { name: "Monthly plan" });
+  const at = () => document.querySelector(".month-long")?.textContent;
+  const month = at();
+  fireEvent.click(table.querySelector<HTMLElement>('[data-category="groceries"] .category-name')!);
+  const inspector = screen.getByRole("complementary", { name: "Details" });
+  fireEvent.click(within(inspector).getByRole("button", { name: /^(Edit|Create) target$/ }));
+  const amount = () => within(inspector).getByLabelText("Amount") as HTMLInputElement;
+  fireEvent.change(amount(), { target: { value: "777" } });
+  const answer = (name: string) =>
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Discard your changes?" })).getByRole("button", { name }));
+  fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+  answer("Keep editing");
+  expect(at()).toBe(month);
+  expect(amount().value).toBe("777");
+  fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+  answer("Discard");
+  await waitFor(() => expect(at()).not.toBe(month));
+});
+
+it("asks before another page loses what was typed in the target editor", async () => {
+  render(<App />);
+  const table = await screen.findByRole("grid", { name: "Monthly plan" });
+  const title = () => document.querySelector(".app-header h1")?.textContent;
+  fireEvent.click(table.querySelector<HTMLElement>('[data-category="groceries"] .category-name')!);
+  const inspector = screen.getByRole("complementary", { name: "Details" });
+  fireEvent.click(within(inspector).getByRole("button", { name: /^(Edit|Create) target$/ }));
+  fireEvent.change(within(inspector).getByLabelText("Amount"), { target: { value: "777" } });
+  const answer = (name: string) =>
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Discard your changes?" })).getByRole("button", { name }));
+  // The page it's on already loses nothing.
+  fireEvent.click(screen.getByRole("button", { name: "Budget" }));
+  expect(screen.queryByRole("dialog", { name: "Discard your changes?" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^All transactions/ }));
+  answer("Keep editing");
+  expect((within(inspector).getByLabelText("Amount") as HTMLInputElement).value).toBe("777");
+  fireEvent.click(screen.getByRole("button", { name: "Reports" }));
+  answer("Discard");
+  await waitFor(() => expect(title()).toBe("Reports"));
+});
+
+it("opens each page an assistant's card can name, and Budget for one it doesn't know", async () => {
+  const title = () => document.querySelector(".app-header h1")?.textContent;
+  const pages: [string, () => Promise<unknown>][] = [
+    ["plan", () => screen.findByRole("heading", { name: "Budget calendar" })],
+    ["library", () => screen.findByRole("dialog", { name: "Budgets" })],
+    ["sync", async () => {
+      await waitFor(() => expect(title()).toBe("Settings & data"));
+      expect(screen.getByRole("tab", { name: "Account & sync" }).getAttribute("aria-selected")).toBe("true");
+    }],
+    ["learn", () => waitFor(() => expect(title()).toBe("Learn"))],
+    ["scheduled", () => waitFor(() => expect(title()).toBe("All transactions"))],
+    ["somethingNew", () => screen.findByRole("grid", { name: "Monthly plan" })],
+  ];
+  for (const [page, there] of pages) {
+    try {
+      const { card } = await withAssistantCard(async () => {}, "applied", { categories: [], transactions: [], page });
+      // From another page, so opening Budget is seen too.
+      fireEvent.click(screen.getByRole("button", { name: "Reports" }));
+      await waitFor(() => expect(title()).toBe("Reports"));
+      fireEvent.click(within(card()).getByRole("button", { name: "Show in the app" }));
+      await there();
+    } finally {
+      withoutAssistantCard();
+      cleanup();
+    }
+  }
+}, 60000);
+
 it("puts the reports in the page header, after its title, and opens on the overview", async () => {
   sessionStorage.clear();
   render(<App />);
@@ -611,7 +682,7 @@ it("keeps an unapplied plan across sidebar navigation and defers updates until d
     render(<ToastProvider><App /></ToastProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Calendar" }));
     fireEvent.click(await within(await screen.findByRole("table")).findByRole("button", { name: c.name }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Cover it,/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Cover it/ }));
     await screen.findByRole("region", { name: "Changes not applied yet" });
     fireEvent.click(screen.getByRole("button", { name: "Reports" }));
     expect(automatic.safe!()).toBe(false);

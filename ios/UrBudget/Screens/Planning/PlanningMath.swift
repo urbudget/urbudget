@@ -186,6 +186,12 @@ struct LoanDraft: Equatable {
         return record
     }
 
+    /// A new loan account's details for `loanSavePlan`, or nil when none were typed.
+    func newTerms(accountId: String) throws -> JSON? {
+        if [rate, payment, fees].allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) { return nil }
+        return Self.termsEdit(try terms(accountId: accountId, saved: nil, requireCategory: false))
+    }
+
     /// A loan record's details as `loanSavePlan` saves them (loan_writes.rs `TermsEdit`): only
     /// these, so the rest of the saved record, its payoff plan included, stays as it is.
     static func termsEdit(_ record: JSON) -> JSON {

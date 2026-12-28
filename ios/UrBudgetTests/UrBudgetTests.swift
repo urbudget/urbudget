@@ -1091,7 +1091,7 @@ final class VisualReviewFixesTests: XCTestCase {
         let option = try XCTUnwrap(row.options.first { $0.id == "schedule" })
         var chosen: [String] = []
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        let host = UIHostingController(rootView: BankReviewItem(row: row, decision: "new", enabled: true) { chosen.append($0) })
+        let host = UIHostingController(rootView: BankReviewItem(row: row, decision: "new", enabled: true, choose: { chosen.append($0) }, under: { EmptyView() }))
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true }

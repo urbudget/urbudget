@@ -10,7 +10,7 @@ type Edit = { type: string; from: string; through?: string | null; amount?: numb
 const draftsOf = (c: Category, e: Edit): Draft[] => {
   if (e.type === "remove") return changesWith(c, fixture.current, e.from).map((remove) => ({ categoryId: c.id, remove }));
   if (e.type === "snooze") return [{ categoryId: c.id, snooze: { from: e.from, through: e.through!, on: e.on! } }];
-  if (e.type === "target") return setTarget(c, e.from, e.through ?? null, e.amount!);
+  if (e.type === "target") return setTarget(c, e.from, e.through ?? null, e.amount!, fixture.current);
   const drafts = raise(c, e.from, e.through ?? null, e.extra!);
   // As CategoryPlan's `bought`: the first says what they save for.
   return e.savesFor === undefined ? drafts : drafts.map((d, i) => (i === 0 && "set" in d ? { ...d, set: { ...d.set, purchase: { amount: e.savesFor!, month: e.through! } } } : d));

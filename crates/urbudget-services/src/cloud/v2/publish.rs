@@ -60,7 +60,12 @@ impl Plan {
                 {
                     return Ok(Self::Deferred);
                 }
-                return Ok(if bootstrap["budgetUpgrades"] == 1 && update {
+                // A committed local upgrade can outlive the enrollment window.
+                // Never apply one budget's reservation to another or to a restore.
+                let reserved = parent.is_some_and(|h| bootstrap["upgradeReservations"].as_array()
+                    .is_some_and(|grants| grants.iter().any(|g| g["budgetId"] == h.budget_id
+                        && g["incarnation"] == h.incarnation && bootstrap["keyGeneration"] == h.key_generation)));
+                return Ok(if (bootstrap["budgetUpgrades"] == 1 || reserved) && update {
                     Self::OnDemand
                 } else {
                     Self::PrivateSnapshot

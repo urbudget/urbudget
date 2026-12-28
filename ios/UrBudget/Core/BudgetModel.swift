@@ -77,6 +77,16 @@ struct BudgetModel: Equatable, Sendable {
     var widestAssignedTotal: String
     var widestAvailableTotal: String
 
+    /// What later months already have of this money, a line in Unassigned; nil with none, and while
+    /// one of them is short, which has a row of its own. More assigned than there is now isn't set
+    /// aside for anything, so then it only says what's assigned.
+    func laterNote(_ currency: String) -> String? {
+        guard futureAssigned != 0, shortfalls.isEmpty else { return nil }
+        let amount = money(futureAssigned, currency)
+        return futureAssigned > 0 && futureReadyToAssign + futureAssigned >= 0 ? String(localized: "\(amount) is set aside for later months")
+            : String(localized: "Assigned to future months: \(amount).")
+    }
+
     static func == (a: BudgetModel, b: BudgetModel) -> Bool {
         a.readyToAssign == b.readyToAssign && a.groups == b.groups && a.uncategorized == b.uncategorized
             && a.needsCategory == b.needsCategory && a.monthNote == b.monthNote && a.futureAssigned == b.futureAssigned

@@ -49,6 +49,7 @@ export function CategoryPicker({
   onKeyDown,
   onCreate,
   onClear,
+  disabled,
   subcategories,
 }: {
   budget: Pick<Budget, "categories" | "categoryOrder" | "groupOrder"> & Partial<Pick<Budget, "accounts" | "subcategories" | "investments">>;
@@ -82,6 +83,7 @@ export function CategoryPicker({
   onCreate?: (name: string) => void;
   /** Emptying the field leaves no category chosen (otherwise the last choice comes back). */
   onClear?: () => void;
+  disabled?: boolean;
 }) {
   const language = useLanguage();
   // Hide amounts: the amounts beside categories follow it.
@@ -170,6 +172,7 @@ export function CategoryPicker({
       onKeyDown={onKeyDown}
       create={create}
       onClear={onClear}
+      disabled={disabled}
     />
   );
   if (!stale) return picker;

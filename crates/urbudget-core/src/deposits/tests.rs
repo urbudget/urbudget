@@ -29,6 +29,8 @@ fn outcomes() {
         let b = write(sample(), open());
         let f = reports::forecast(&b, "2026-12-01", "2026-12-31").unwrap();
         assert_eq!(f.closing_balances["bank"], 60190000);
+        // Nothing is entered for it: the apps say it's expected.
+        assert!(f.events.iter().filter(|e| e.schedule_id.is_none()).all(|e| e.expected && e.payee.starts_with("Term deposit · ")));
         let action = pay(&b, mode);
         let b = write(b, action.clone());
         assert!(commands::apply(b.clone(), "termDeposit", &action).is_err());
@@ -720,4 +722,160 @@ fn a_form_adds_up_to_what_is_saved() {
     worded["reference"] = json!("Harbor 12");
     let b = write(sample(), worded);
     assert_eq!(query(&b)["certificates"][0]["name"], "Harbor 12");
+}
+
+fn monthly(rate: &str) -> Budget {
+    let mut b = sample();
+    b.accounts[1].opening_balance = 10_000_000;
+    write(
+        b,
+        json!({"accountId":"cd","mode":"existing","date":"2026-01-01","maturity":"2027-01-01","principal":"100000","rate":rate,"interval":"1","destination":"bank","reference":"0060","plan":"redeem"}),
+    )
+}
+fn step(b: Budget, mode: &str, more: Value) -> Budget {
+    let mut p = json!({"accountId":"cd","mode":mode,"id":terms(&b).unwrap()[0].id,"destination":"bank"});
+    p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    write(b, p)
+}
+fn still_to_come(b: &Budget) -> Vec<(String, i64)> {
+    terms(b).unwrap()[0].projections().into_iter().map(|(date, profit, _)| (date, profit)).collect()
+}
+#[test]
+fn a_payment_settles_its_date_whatever_the_bank_made_of_the_month() {
+    let b = monthly("5");
+    assert_eq!(still_to_come(&b)[..2], [("2026-02-01".to_owned(), 41666), ("2026-03-01".to_owned(), 41667)]);
+    // 31 days, then 28: neither is an even share.
+    let b = step(b, "payout", json!({"date":"2026-02-01","profit":"424.66"}));
+    let b = step(b, "payout", json!({"date":"2026-03-02","profit":"383.56"}));
+    let left = still_to_come(&b);
+    assert_eq!((left.len(), left[0].0.as_str()), (10, "2026-04-01"));
+    assert_eq!(left.iter().map(|r| r.1).sum::<i64>(), 500000 - 42466 - 38356, "the estimate stays the whole term's");
+    let report = report(&b, &json!({"today":"2026-03-15"})).unwrap();
+    assert_eq!((&report["certificates"][0]["next"]["date"], &report["certificates"][0]["next"]["due"]), (&json!("2026-04-01"), &json!(false)));
+    // One missed stays due; one recorded late isn't taken for the next.
+    let b = step(monthly("5"), "payout", json!({"date":"2026-03-01","profit":"383.56"}));
+    assert_eq!(still_to_come(&b)[..2].iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["2026-02-01", "2026-04-01"]);
+    let b = step(monthly("5"), "payout", json!({"date":"2026-02-20","profit":"424.66"}));
+    assert_eq!(still_to_come(&b)[0].0, "2026-03-01");
+    // Three months in one credit, and what was paid before the certificate was added.
+    let b = step(monthly("5"), "payout", json!({"date":"2026-04-01","profit":"1232.88"}));
+    assert_eq!(still_to_come(&b)[0].0, "2026-05-01");
+    let mut rows = terms(&monthly("5")).unwrap();
+    rows[0].paid_before = 80822;
+    assert_eq!(rows[0].projections()[0].0, "2026-04-01");
+    // Nothing is due yet and something small came: it settles no date.
+    let b = step(monthly("5"), "payout", json!({"date":"2026-01-10","profit":"10"}));
+    assert_eq!(still_to_come(&b)[0].0, "2026-02-01");
+    // One month in two credits: the next month's is still to come.
+    let b = step(monthly("5"), "payout", json!({"date":"2026-02-01","profit":"208.33"}));
+    let b = step(b, "payout", json!({"date":"2026-02-03","profit":"208.34"}));
+    assert_eq!(still_to_come(&b)[0].0, "2026-03-01");
+    // Two months paid in full, then half taken out: what was one share is two of the smaller ones.
+    let b = step(monthly("5"), "payout", json!({"date":"2026-02-01","profit":"416.66"}));
+    let b = step(b, "payout", json!({"date":"2026-03-01","profit":"416.67"}));
+    let b = step(b, "partial", json!({"date":"2026-03-02","principal":"50000","profit":"0"}));
+    let b = step(b, "edit", json!({"date":"2026-01-01","maturity":"2027-01-01","principal":"100000","rate":"5","interval":"1","reference":"0060","plan":"redeem"}));
+    assert_eq!(still_to_come(&b)[0].0, "2026-04-01");
+}
+#[test]
+fn money_taken_out_early_stops_earning_that_day() {
+    let b = step(monthly("5"), "partial", json!({"date":"2026-07-02","principal":"50000","profit":"0"}));
+    let mut rows = terms(&b).unwrap();
+    assert_eq!(rows[0].estimate(), None, "the old quote went with the withdrawal");
+    rows[0].rate = Some(500);
+    // 182 days on all of it, 183 on half.
+    assert_eq!(rows[0].estimate(), Some(249_315 + 125_343));
+    rows[0].payments.clear();
+    assert_eq!(rows[0].estimate(), Some(500000));
+}
+#[test]
+fn an_early_end_asks_what_the_bank_paid() {
+    let b = monthly("5");
+    let id = terms(&b).unwrap()[0].id.clone();
+    let profit = |mode: &str, today: &str| {
+        let f = form(&b, &json!({"accountId":"cd","mode":mode,"id":id,"today":today})).unwrap();
+        let field = f["fields"].as_array().unwrap().iter().find(|f| f["name"] == "profit").unwrap()["value"].clone();
+        (field, f["message"].is_string())
+    };
+    for mode in ["redeem", "renewAll", "renewPrincipal"] {
+        assert_eq!(profit(mode, "2026-06-01"), (json!(""), true), "{mode}");
+        assert_eq!(profit(mode, "2027-01-01"), (json!("5000.00"), false), "{mode}");
+    }
+}
+#[test]
+fn an_early_end_is_not_recorded_without_what_the_bank_paid() {
+    let b = monthly("5");
+    let end = |b: &Budget, mode: &str, date: &str, more: Value| {
+        let mut p = json!({"accountId":"cd","mode":mode,"id":terms(b).unwrap()[0].id,"destination":"bank","date":date,"maturity":"2028-01-01","rate":"5","interval":"1","reference":"0060","plan":"redeem"});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        commands::apply(b.clone(), "termDeposit", &p).map(|_| ())
+    };
+    let asked = Err("Enter the profit the bank paid, or 0 if it paid none.".to_owned());
+    for mode in ["redeem", "renewAll", "renewPrincipal"] {
+        assert_eq!(end(&b, mode, "2026-06-01", json!({})), asked, "{mode}");
+        assert_eq!(end(&b, mode, "2026-06-01", json!({"profit":""})), asked, "{mode}");
+    }
+    assert_eq!(end(&b, "redeem", "2026-06-01", json!({"profit":"0"})), Ok(()));
+    assert_eq!(end(&b, "renewAll", "2026-06-01", json!({"profit":"12"})), Ok(()));
+    let mut matured = b.clone();
+    matured.extra.get_mut(KEY).unwrap()[0]["maturity"] = json!("2026-12-01");
+    assert_eq!(end(&matured, "redeem", "2026-12-01", json!({})), Ok(()), "on its day a blank is none, as before");
+}
+#[test]
+fn a_rate_keeps_its_four_decimals_and_older_versions_read_the_nearest() {
+    let b = monthly("4.1250");
+    let row = &b.extra[KEY][0];
+    assert_eq!((&row["rate"], &row["ratePpm"]), (&json!(413), &json!(41250)));
+    assert_eq!(terms(&b).unwrap()[0].estimate(), Some(412500));
+    assert_eq!(query(&b)["certificates"][0]["ratePpm"], 41250);
+    let id = row["id"].clone();
+    let shown = |b: &Budget| {
+        let f = form(b, &json!({"accountId":"cd","mode":"edit","id":id,"today":"2026-06-01"})).unwrap();
+        f["fields"].as_array().unwrap().iter().find(|f| f["name"] == "rate").unwrap()["value"].clone()
+    };
+    assert_eq!(shown(&b), "4.125");
+    // Two decimals are saved as they always were.
+    let plain = monthly("4,25");
+    assert_eq!((&plain.extra[KEY][0]["rate"], plain.extra[KEY][0].get("ratePpm")), (&json!(425), None));
+    // An earlier version that changed the rate and kept the rest is believed.
+    let mut changed = b.clone();
+    changed.extra.get_mut(KEY).unwrap()[0]["rate"] = json!(500);
+    assert_eq!(terms(&changed).unwrap()[0].estimate(), Some(500000));
+    assert!(commands::apply(sample(), "termDeposit", &json!({"accountId":"cd","mode":"existing","date":"2026-01-01","maturity":"2027-01-01","principal":"1","rate":"4.12345","destination":"bank","reference":"1"})).is_err());
+}
+#[test]
+fn an_account_a_certificate_pays_into_stays_open() {
+    let mut b = monthly("5");
+    b.accounts.push(serde_json::from_value(json!({"id":"other","name":"Other","kind":"cash","openingBalance":0,"archived":false})).unwrap());
+    let close = |b: Budget, id: &str| commands::apply(b, "accountUpdate", &json!({"id":id,"archived":true})).map(|o| o.budget);
+    assert_eq!(close(b.clone(), "bank").unwrap_err(), "Certificate 0060 pays into this account. Choose another account for it first.");
+    assert!(close(b.clone(), "other").is_ok());
+    assert!(serde_json::to_value(reports::forecast(&b, "2026-12-15", "2027-01-31").unwrap()).unwrap().get("closedPayouts").is_none());
+    // Renewed with its profit, it pays into no account.
+    let mut renews = b.clone();
+    renews.extra.get_mut(KEY).unwrap()[0]["plan"] = json!("renewAll");
+    renews.extra.get_mut(KEY).unwrap()[0]["interval"] = json!(0);
+    assert!(close(renews, "bank").is_ok());
+    // One closed by an earlier version: the forecast says what it leaves out.
+    b.accounts[0].archived = true;
+    let f = serde_json::to_value(reports::forecast(&b, "2026-12-15", "2027-01-31").unwrap()).unwrap();
+    assert_eq!(f["closedPayouts"], json!([{"accountId":"cd","name":"Certificate 0060","destination":"Checking"}]));
+    let f = serde_json::to_value(reports::forecast(&b, "2026-12-15", "2026-12-31").unwrap()).unwrap();
+    assert!(f.get("closedPayouts").is_none(), "nothing was due by then");
+}
+
+#[test]
+fn a_split_credit_keeps_earlier_arrears_and_the_same_forecast() {
+    let one = step(monthly("5"), "payout", json!({"date":"2026-03-01","profit":"383.56"}));
+    let first = step(monthly("5"), "payout", json!({"date":"2026-03-01","profit":"191.78"}));
+    let split = step(first, "payout", json!({"date":"2026-03-02","profit":"191.78"}));
+    assert_eq!(still_to_come(&split), still_to_come(&one));
+    let view = report(&split, &json!({"today":"2026-03-15"})).unwrap();
+    let next = &view["certificates"][0]["next"];
+    assert_eq!(next["date"], "2026-02-01");
+    assert_eq!(next["due"], true);
+
+    // A genuine catch-up in the same period also settles February.
+    let caught_up = step(split, "payout", json!({"date":"2026-03-03","profit":"424.66"}));
+    assert_eq!(still_to_come(&caught_up)[0].0, "2026-04-01");
 }

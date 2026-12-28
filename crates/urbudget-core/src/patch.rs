@@ -476,6 +476,8 @@ mod tests {
             serde_json::from_str(include_str!("../../../shared/fixtures/patch-cases.json")).unwrap();
         assert!(!cases.is_empty());
         for case in cases {
+            // A reply's short form of a growing list: only the apps read it (`edit_history::patch_reply`).
+            if case["patch"]["extras"].get("append").is_some() { continue; }
             let name = case["name"].as_str().unwrap();
             let mut budget: Budget = serde_json::from_value(case["before"].clone()).unwrap();
             let patch: Patch = serde_json::from_value(case["patch"].clone()).unwrap();

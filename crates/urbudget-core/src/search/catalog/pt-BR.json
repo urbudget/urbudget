@@ -78,6 +78,18 @@
       "renda de investimentos",
       "receitas e custos de investimentos"
     ],
+    "report.savings.balances": [
+      "poupança",
+      "relatório de poupança",
+      "contas poupança",
+      "juros da poupança",
+      "depósitos a prazo"
+    ],
+    "report.savings.liquidity": [
+      "liquidez",
+      "dinheiro que posso gastar agora",
+      "dinheiro bloqueado em depósitos"
+    ],
     "report.forecast.forecast": [
       "previsão",
       "o que está por vir",

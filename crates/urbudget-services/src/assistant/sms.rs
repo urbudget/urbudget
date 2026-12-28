@@ -17,6 +17,12 @@ use urbudget_core::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Input {
     budget_id: String,
+    #[serde(default)]
+    local_first: bool,
+    /// Pin the destination to the one named in Android's consent, even if a
+    /// background job outlives a settings change to a same-named model.
+    #[serde(default)]
+    approved_address: String,
     provider: Provider,
     model: Option<String>,
     messages: Vec<Message>,
@@ -124,6 +130,45 @@ fn prune(jobs: &mut HashMap<String, Job>) {
     jobs.retain(|_, j| j.started.elapsed() < Duration::from_secs(600));
 }
 
+/// A separate, synchronous path that has no access to a provider, model,
+/// credentials or network client. It uses the same budget and source guards.
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+pub struct DeviceInput {
+    budget_id: String,
+    messages: Vec<Message>,
+    #[serde(default)] templates: Vec<Template>,
+    #[serde(default)] payees: Vec<Payee>,
+    #[serde(default)] trusted: HashSet<String>,
+}
+
+pub fn device(db: &Database, input: DeviceInput) -> Result<Value,String> {
+    if input.budget_id != budget_id(db)? { return Err(crate::t!("The open budget changed. Reopen Bank messages.")); }
+    sms_import::validate_messages(&input.messages)?;
+    let b = db.snapshot(None)?;
+    let lanes = urbudget_core::sms_local::plan(&b, &input.messages, &input.templates, &input.payees, &input.trusted, false);
+    let mut analysis = urbudget_core::sms_local::offline(&b, &input.messages, lanes)?;
+    merge_repeats(&input.messages, &mut analysis.items);
+    if input.budget_id != budget_id(db)? { return Err(crate::t!("The open budget changed. Reopen Bank messages.")); }
+    Ok(json!(analysis))
+}
+
+pub fn teach(db: &Database, id: String, message: Message, transaction: sms_import::Transaction) -> Result<Value,String> {
+    if id != budget_id(db)? { return Err(crate::t!("The open budget changed. Reopen Bank messages.")); }
+    sms_import::validate_messages(std::slice::from_ref(&message))?;
+    let template = urbudget_core::sms_local::teach(&db.snapshot(None)?, &message, &transaction);
+    Ok(json!({"template":template}))
+}
+
+fn route(b:&Budget, input:&Input) -> Lanes {
+    let trusted = input.trusted.iter().cloned().collect();
+    if input.local_first {
+        urbudget_core::sms_local::plan(b, &input.messages, &input.templates, &input.payees, &trusted, !input.note.trim().is_empty())
+    } else {
+        sms_templates::lanes(b, &input.messages, &input.templates, &input.payees, &trusted)
+    }
+}
+
 pub fn start(db: &Database, a: &Assistant, input: Input) -> Result<Value, String> {
     if input.budget_id != budget_id(db)? {
         return Err(crate::t!("The open budget changed. Reopen Bank messages."));
@@ -193,8 +238,7 @@ pub fn lanes(db: &Database, input: Input) -> Result<Value, String> {
         return Err(crate::t!("The open budget changed. Reopen Bank messages."));
     }
     let b = db.snapshot(None)?;
-    let trusted: HashSet<String> = input.trusted.iter().cloned().collect();
-    let lanes = sms_templates::lanes(&b, &input.messages, &input.templates, &input.payees, &trusted);
+    let lanes = route(&b, &input);
     Ok(json!({"lanes":lanes.of(input.messages.len())}))
 }
 pub fn cancel(a: &Assistant, id: &str) {
@@ -802,6 +846,8 @@ async fn analyze(a: &Assistant, b: &Budget, input: &Input, progress: &Shared) ->
     let credentials = a.credentials().await.map_err(|e| e.message)?;
     let model = a.model().await.map_err(|e| e.message)?;
     if credentials.provider != input.provider
+        || (input.local_first && matches!(input.provider, Provider::Custom | Provider::Local)
+            && (input.approved_address.is_empty() || input.approved_address != credentials.address))
         || a.settings().provider != input.provider
         || input.model
             != a.settings()
@@ -871,20 +917,20 @@ async fn run_analysis(
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     // Texts in a format the budget has a template for are read on the phone first; the model reviews
     // them. Junk a trusted template or the code filter knows is settled here and never sent.
-    let trusted: HashSet<String> = input.trusted.iter().cloned().collect();
-    let lanes = sms_templates::lanes(b, &input.messages, &input.templates, &input.payees, &trusted);
+    let lanes = route(b, input);
     if lanes.read.len() > READ_PER_REQUEST + 50 || lanes.review.len() > REVIEW_PER_REQUEST + 100 {
         return Err(crate::t!("Send fewer texts at once."));
     }
     if lanes.review.is_empty() && lanes.read.is_empty() {
         let mut items = lanes.junk.clone();
         items.sort_by_key(|(i, _)| *i);
-        let analysis = Analysis { items: items.into_iter().map(|(_, item)| item).collect() };
+        let mut analysis = Analysis { items: items.into_iter().map(|(_, item)| item).collect() };
+        merge_repeats(&input.messages, &mut analysis.items);
         sms_import::validate_analysis(b, &input.messages, &analysis)?;
         return Ok(learn(b, input, &lanes, Expanded { analysis, templates: vec![], corrected: HashMap::new() }));
     }
     let senders: HashSet<String> = input.messages.iter().map(|m| sms_templates::sender_key(&m.sender)).collect();
-    let known: Vec<Value> = input.templates.iter().filter(|t| senders.contains(&t.sender)).map(|t| json!({"id":t.id,"sender":t.sender,"lines":t.lines})).collect();
+    let known: Vec<Value> = input.templates.iter().filter(|t| !t.id.starts_with("device:") && senders.contains(&t.sender)).map(|t| json!({"id":t.id,"sender":t.sender,"lines":t.lines})).collect();
     let review: Vec<Value> = lanes.review.iter().map(|(i, item)| {
         let mut e = entry(*i, &input.messages[*i]);
         if let Some(list) = e.as_array_mut() { list.push(reading(item)); }
@@ -899,7 +945,7 @@ async fn run_analysis(
         if several.is_empty() { json!([p.name, p.category_id, p.times]) } else { json!([p.name, p.category_id, p.times, several]) }
     }).collect();
     let bank_names: Vec<Value> = input.payees.iter().filter(|p| senders.contains(&p.sender)).take(PAYEES).map(|p| json!([p.raw, p.payee, p.category_id])).collect();
-    let codes: Vec<Value> = codes(&input.messages, &lanes).into_iter().map(|(i, text)| json!([i + 1, text])).collect();
+    let codes: Vec<Value> = if input.local_first { vec![] } else { codes(&input.messages, &lanes).into_iter().map(|(i, text)| json!([i + 1, text])).collect() };
     let transfers = routes(b, &today);
     let deposits = urbudget_core::deposits::sms_context(b);
     // Account names help tell a transfer from a payment; their ids stay on the phone.
@@ -1037,6 +1083,13 @@ async fn run_analysis(
             let output = match (call.name.as_str(), args) {
                 ("submit_sms_analysis", Ok(args)) => match checked(b, &input.messages, &lanes, args) {
                     Ok(mut expanded) => {
+                        if input.local_first {
+                            let rejected = urbudget_core::sms_local::guard(b, &input.messages, &mut expanded.analysis);
+                            expanded.templates.retain(|t| !t.texts.iter().any(|n| rejected.contains(&n.saturating_sub(1))));
+                            for i in rejected {
+                                expanded.corrected.insert(i, vec!["kind".into()]);
+                            }
+                        }
                         // What the user calls a bank's name comes before any reading of it.
                         sms_templates::own_names(&sms_templates::Names::new(b, &input.payees), &input.messages, &mut expanded.analysis.items);
                         return Ok(learn(b, input, &lanes, expanded));
@@ -1359,6 +1412,8 @@ mod tests {
     fn input() -> Input {
         Input {
             budget_id: "test".into(),
+            local_first: false,
+            approved_address: String::new(),
             provider: Provider::Openai,
             model: None,
             messages: vec![Message {
@@ -1869,6 +1924,25 @@ mod tests {
         assert_eq!(serde_json::to_value(&l.templates[0]).unwrap()["rewritten"], json!(true));
         // The format read the texts right and was understood wrong: counted against it by its kind.
         assert_eq!(l.stats[&known.id].corrected.get("kind"), Some(&2));
+    }
+    #[test]
+    fn local_first_sends_only_the_unresolved_text_and_combines_the_result() {
+        let mut reading = input();
+        reading.local_first = true;
+        reading.messages = vec![
+            message("sms:a", "Purchase\nAmount: SAR 15\nAt: LocalCafe"),
+            message("sms:b", "Unfamiliar notice"),
+            message("sms:c", "OTP 412358 for purchase SAR 15 at HiddenCafe"),
+        ];
+        let reply = json!({"items":[],"skipped":skipped(&[("other", vec![2])])});
+        let mut fake = Fake { replies: vec![call("submit_sms_analysis", reply)].into(), requests: vec![] };
+        let read = crate::block_on(run_analysis(&sar_budget(), &reading, "test-model", &mut fake, &Shared::default())).unwrap();
+        let Item::User { text, .. } = &fake.requests[0][0] else { panic!() };
+        assert!(text.contains("Unfamiliar notice"));
+        for hidden in ["LocalCafe","HiddenCafe","412358"] { assert!(!text.contains(hidden)); }
+        assert_eq!(read.analysis.items.len(), 3);
+        assert_eq!(read.analysis.items[0].transaction.as_ref().unwrap().amount.as_deref(),Some("-15"));
+        assert_eq!(read.analysis.items[2].skip.as_deref(), Some("code"));
     }
     #[test]
     fn a_payee_filed_under_two_categories_is_sent_with_both_and_their_prices() {

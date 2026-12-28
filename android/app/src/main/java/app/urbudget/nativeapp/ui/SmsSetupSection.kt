@@ -124,7 +124,7 @@ internal fun SmsSetupDialog(budget: JSONObject, plan: SmsSetupPlan, shown: Long,
     var error by remember { mutableStateOf<String?>(null) }
     val types = remember(languageKey(), budget.optInt("schemaVersion")) { editableAccountTypes(budget) }
     val credit = view.kindOf(type) == "credit"
-    FormDialog(stringResource(R.string.sms_setup_edit_title), close, enabled = name.isNotBlank(), onConfirm = {
+    FormDialog(stringResource(R.string.sms_setup_edit_title), rememberLeave(changed(name, type, balance, limit), close), enabled = name.isNotBlank(), onConfirm = {
         runCatching {
             val creditLimit = if (credit && limit.isNotBlank()) amountValue(limit).also { require(it > 0) { Words[R.string.account_credit_limit_positive] } } else null
             // A balance left as shown keeps following the texts.

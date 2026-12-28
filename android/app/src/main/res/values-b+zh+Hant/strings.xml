@@ -340,7 +340,6 @@
     <string name="fold_side_title">此側顯示您開啟的內容</string>
     <string name="fold_side_detail">類別、助理或新交易會在此開啟，避開螢幕摺疊處。</string>
     <string name="transaction_unsaved_title">要捨棄變更嗎？</string>
-    <string name="transaction_unsaved_message">此筆交易有尚未儲存的變更。</string>
     <string name="transaction_unsaved_discard">捨棄</string>
     <string name="transaction_unsaved_keep">繼續編輯</string>
     <string name="bulk_categorize">分類 %1$s 筆</string>
@@ -400,11 +399,9 @@
     <string name="split_add_line">新增一列</string>
     <string name="split_two_lines">請至少新增兩行拆分。</string>
     <string name="split_must_equal_total">拆分金額總和必須等於交易總額。</string>
-    <string name="bulk_change">變更</string>
     <string name="bulk_cleared_status">入帳狀態</string>
     <string name="bulk_duplicate">複製</string>
     <string name="bulk_duplicate_help">為每筆選取的交易建立副本。</string>
-    <string name="bulk_delete_confirm">刪除選取的交易及轉帳兩端</string>
     <string name="target_funded">資金充足</string>
     <string name="ordinal_ends_1">%1$s 號</string>
     <string name="ordinal_ends_2">%1$s 號</string>
@@ -432,10 +429,7 @@
     <string name="month_back_to">返回 %1$s</string>
     <string name="month_previous">上個月</string>
     <string name="month_next">下個月</string>
-    <string name="future_assigned">已分配至未來月份：%1$s。</string>
-    <string name="future_short_by">%1$s 短缺 %2$s。</string>
     <string name="future_move_back">從未來月份移回資金。</string>
-    <string name="future_held_back">已為該月預留，因此不再計入本月的「未分配」。</string>
     <string name="budget_empty_title">開始您的計畫</string>
     <string name="budget_empty_detail">為帳單、日常開銷與儲蓄目標建立類別。</string>
     <string name="category_add">新增類別</string>
@@ -454,7 +448,6 @@
     <string name="arrange_no_categories">不建立預設類別</string>
     <string name="arrange_hidden_note">已隱藏的類別會保留在原本位置。</string>
     <string name="arrange_saved">已整理類別順序。</string>
-    <string name="arrange_discard_message">您的新排列尚未儲存。</string>
     <string name="arrange_reorder_groups">重新排序群組</string>
     <string name="arrange_drag_named">拖曳以移動 %1$s</string>
     <string name="arrange_clear">清除</string>
@@ -847,7 +840,6 @@
     <string name="report_lead_more">平均而言，您的支出高於收入。</string>
     <string name="report_lead_less">平均而言，您的支出低於收入。</string>
     <string name="report_forecast">預測</string>
-    <string name="report_known_only">僅計入已知交易</string>
     <string name="report_today">今天</string>
     <string name="report_today_lower">今天</string>
     <string name="report_entered_suffix">%1$s · 已記入</string>
@@ -1319,7 +1311,6 @@
     <string name="bank_currency_differs">此銀行帳戶使用不同的幣別。</string>
     <string name="bank_budget_account">預算帳戶</string>
     <string name="bank_first_import">首次匯入起始日</string>
-    <string name="bank_reverse_signs">反轉銀行金額正負號</string>
     <string name="bank_history_note">最多可下載一年內的歷史紀錄，以每 45 天為一個區間，每個區間耗用 1 次請求。</string>
     <string name="bank_unlink">取消連結帳戶</string>
     <string name="bank_review_title">審核銀行動態</string>
@@ -1481,9 +1472,7 @@
     <string name="ynab_dmy">日 / 月 / 年</string>
     <string name="ynab_ymd">年 / 月 / 日</string>
     <string name="ynab_preview">預覽檔案匯入</string>
-    <string name="ynab_replace_note">取代此預算時會保留先前的預算以供復原。</string>
     <string name="ynab_budget_changed">您的預算已變更。請重新預覽這些檔案。</string>
-    <string name="ynab_accept_replace">接受預覽並取代</string>
     <string name="ynab_difference_values">YNAB %1$s · 計算值 %2$s</string>
     <string name="guard_budget_switched">開啟中的預算已變更。請在目標預算中重新開啟此編輯器。</string>
     <string name="guard_values_changed">您編輯的數值在此操作儲存前已變更。請重新開啟編輯器並檢閱最新數值。</string>
@@ -1668,19 +1657,17 @@
     <string name="sms_title">銀行簡訊</string>
     <string name="sms_detail">將銀行簡訊轉換為交易</string>
     <string name="sms_intro_title">將銀行簡訊轉換為交易</string>
-    <string name="sms_intro">UrBudget 會收集銀行傳送到此手機的簡訊。由您的助理讀取並整理為交易，新增前都會先讓您檢查。僅支援讀取 SMS 與純文字 MMS；不支援 RCS 聊天訊息。</string>
-    <string name="sms_disclosure">為了將您的銀行簡訊轉換為交易，UrBudget 會將所選寄件者的訊息傳送給您連接的助理 AI 供應商：包含在您開啟「銀行簡訊」時、於開啟自動讀取後收到新簡訊時，以及當您向助理詢問相關問題時。\n\n為此，UrBudget 需要簡訊存取權限以列出寄件者並收集所選寄件者的訊息（包含應用程式關閉時）。Android 會授予所有簡訊的存取權限，但 UrBudget 僅保留您所選寄件者的訊息。\n\n只有您確認新增的交易才會成為預算與選用同步的一部分。</string>
+    <string name="sms_intro">UrBudget 會讀取銀行傳送到此手機的簡訊並整理為交易，新增前都會先讓您檢查。僅支援讀取 SMS 與純文字 MMS；不支援 RCS 聊天訊息。</string>
+    <string name="sms_disclosure">"AI 為選用功能。經您授權，UrBudget 可在您開啟「銀行簡訊」時、收到新簡訊時（如已啟用）或詢問助理時，將所選寄件者的訊息傳送給您的 AI 供應商。\n\n為此，UrBudget 需要簡訊存取權限以列出寄件者並收集所選寄件者的訊息（包含應用程式關閉時）。Android 會授予所有簡訊的存取權限，但 UrBudget 僅保留您所選寄件者的訊息。\n\n只有您確認新增的交易才會成為預算與選用同步的一部分。"</string>
     <string name="sms_allow">允許簡訊存取權限</string>
     <string name="sms_open_settings">開啟應用程式設定</string>
     <string name="sms_not_now">暫時不要</string>
     <string name="sms_permission_needed">簡訊存取權限已關閉。請在應用程式設定中允許權限，以選擇寄件者並讀取其訊息。</string>
     <string name="sms_receive_needed">目前無法在背景收集新訊息。請允許簡訊存取權限，或開啟此頁面以補抓最新訊息。</string>
     <string name="sms_read_failed">無法讀取訊息。請檢查簡訊存取權限後再試一次。</string>
-    <string name="sms_connect_assistant">這些訊息由您的助理負責讀取。請先在「更多 → 助理」中連接助理。</string>
-    <string name="sms_open_assistant">開啟助理</string>
-    <string name="sms_assistant_unknown">無法檢查助理連線狀態。</string>
+    <string name="sms_connect_assistant">請在「更多」→「助理」中連接助理以使用此功能。在此之前，訊息會在此手機上讀取。</string>
     <string name="sms_choose_bank_title">選擇您的銀行寄件者</string>
-    <string name="sms_choose_bank_detail">選擇銀行傳送簡訊給您時使用的名稱。系統只會收集這些寄件者的訊息，並由助理讀取以準備交易。</string>
+    <string name="sms_choose_bank_detail">選擇銀行傳送簡訊給您時使用的名稱。系統只會收集這些寄件者的訊息。</string>
     <string name="sms_choose_senders">選擇寄件者</string>
     <string name="sms_senders">寄件者</string>
     <string name="sms_sender_help">選擇銀行傳送簡訊給您時使用的名稱。系統只會收集這些寄件者的訊息。移除寄件者會一併從 UrBudget 刪除其待處理訊息。</string>
@@ -1728,16 +1715,11 @@
     <string name="sms_card">末碼 %1$s</string>
     <string name="sms_account_gone">帳戶已關閉</string>
     <string name="sms_forget">忘記</string>
-    <string name="sms_sending">傳送給助理</string>
-    <string name="sms_sending_allowed">無需詢問直接允許</string>
-    <string name="sms_revoke_title">要在傳送前重新詢問嗎？</string>
-    <string name="sms_revoke_detail">下次準備訊息時，UrBudget 會在傳送給助理前先詢問您。</string>
-    <string name="sms_revoke">重新詢問</string>
     <string name="sms_stop">停止並清除訊息</string>
     <string name="sms_stop_detail">停止收集此預算的簡訊，並從此手機移除相關訊息、審核紀錄、已記住的卡片、寄件者與傳送權限。您已新增的交易及簡訊應用程式中的原訊息都會保留不變。</string>
     <string name="sms_send_title">要傳送給您的助理嗎？</string>
-    <string name="sms_send_notice">UrBudget 讀取訊息時會將您所選寄件者的簡訊傳送給 %1$s：包含開啟「銀行簡訊」時，以及開啟自動讀取後收到新簡訊時。\n\n同時會附上：\n• 您的帳戶與類別名稱\n• 您過往對收款人的分類方式\n• 您過去一年在帳戶間的轉帳紀錄與最近金額\n• 註明消費用途的驗證碼簡訊（驗證碼會遮蔽）\n\n這些內容不會儲存在您的助理對話紀錄中，並受供應商自身的資料設定規範。\n\n當您向助理詢問銀行簡訊時，它也可以搜尋此手機上所選寄件者的簡訊，找到的內容會保留在該對話中，直到您將其刪除。\n\n在您審核確認前，不會有任何資料加入您的預算。</string>
-    <string name="sms_send_later">UrBudget 針對此助理不會再詢問。若要改回每次詢問，請在「銀行簡訊」中開啟「傳送給助理」。</string>
+    <string name="sms_send_notice">"UrBudget 讀取訊息時會將您所選寄件者的簡訊傳送給 %1$s：包含開啟「銀行簡訊」時，以及開啟自動讀取後收到新簡訊時。\n\n同時會附上：\n• 您的帳戶與類別名稱\n• 您過往對收款人的分類方式\n• 您過去一年在帳戶間的轉帳紀錄與最近金額\n\n這些內容不會儲存在您的助理對話紀錄中，並受供應商自身的資料設定規範。\n\n當您向助理詢問銀行簡訊時，它也可以搜尋此手機上所選寄件者的簡訊，找到的內容會保留在該對話中，直到您將其刪除。\n\n在您審核確認前，不會有任何資料加入您的預算。"</string>
+    <string name="sms_send_later">UrBudget 針對此助理不會再詢問。您可以在「銀行簡訊」中關閉此功能。</string>
     <string name="sms_send_confirm">傳送至 %1$s</string>
     <string name="sms_default_model">預設模型</string>
     <string name="sms_review_title">檢視</string>
@@ -1825,14 +1807,14 @@
     <string name="sms_tick_from_day">從指定日期起勾選</string>
     <string name="sms_from_template">由本機範本讀取並經助理核對。</string>
     <string name="sms_templates_title">已學習的格式</string>
-    <string name="sms_templates_none">尚無格式：助理會在讀取時自動建立</string>
+    <string name="sms_templates_none">尚未學習格式</string>
     <string name="sms_templates_confirmed">檢視時確認率 %1$s%%</string>
     <string name="sms_templates_forget_title">清除已學習的格式？</string>
-    <string name="sms_templates_forget_detail">助理將會重新完整讀取所有格式，並在讀取時重新學習。</string>
+    <string name="sms_templates_forget_detail">忘記這些格式並從新訊息中重新學習嗎？</string>
     <string name="sms_templates_forget">忘記</string>
     <string name="sms_templates_forget_one">清除此格式</string>
     <string name="sms_templates_forget_all">清除所有格式</string>
-    <string name="sms_templates_help">助理在讀取時建立的格式。符合這些格式的簡訊會先在本機讀取並由助理核對，助理只會完整讀取新格式。一旦確認次數足夠，助理會略過檢查，該格式將完全在本機處理。</string>
+    <string name="sms_templates_help">從您的更正和助理讀取的內容中學習。使用這些格式的訊息會在此手機上讀取。</string>
     <string name="sms_templates_drifting">%1$s 的簡訊寫法似乎已變更：許多最新簡訊採用新格式。助理會完整讀取並學習這些格式。</string>
     <string name="sms_templates_trusted">僅在本機處理</string>
     <string name="sms_templates_unreviewed">尚未檢視</string>
@@ -1970,7 +1952,6 @@
     <string name="assistant_notes_none">尚無筆記。</string>
     <string name="assistant_categorize">使用助理分類</string>
     <string name="assistant_categorize_one">請在 %1$s 為新交易指定類別。</string>
-    <string name="assistant_cover">使用助理補足</string>
     <string name="assistant_cover_prompt">補足我本月超支的類別。</string>
     <string name="bank_texts_nothing_new">沒有新的待處理簡訊。若要重新讀取開啟中的檢視，請提供說明備註。</string>
     <string name="page_ibkr_detail">投資帳戶的持有部位與市值</string>
@@ -2520,9 +2501,6 @@
     <plurals name="bulk_edit_title">
         <item quantity="other">編輯 %1$s 筆交易</item>
     </plurals>
-    <plurals name="needs_category_notice">
-        <item quantity="other">%1$s 筆交易需要類別。在設定類別前，%2$s 會計入超支。</item>
-    </plurals>
     <plurals name="arrange_selected">
         <item quantity="other">已選取 %1$s 項</item>
     </plurals>
@@ -2531,9 +2509,6 @@
     </plurals>
     <plurals name="move_to_group_count">
         <item quantity="other">將 %1$s 個類別移至</item>
-    </plurals>
-    <plurals name="overspent_categories">
-        <item quantity="other">超支類別</item>
     </plurals>
     <plurals name="cadence_option_every_months">
         <item quantity="other">每 %1$s 個月</item>
@@ -2836,7 +2811,7 @@
         <item quantity="other">%1$s 種已於本機直接略過檢查</item>
     </plurals>
     <plurals name="sms_kept_on_phone">
-        <item quantity="other">%1$s 則在本機處理，未上傳</item>
+        <item quantity="other">已在此手機上處理 %1$s 則簡訊</item>
     </plurals>
     <plurals name="sms_balance_more">
         <item quantity="other">以及另外 %1$s 個帳戶</item>
@@ -4097,8 +4072,6 @@
     <string name="library_recover_by_tapping">點一下即可將已儲存的工作復原為獨立副本。</string>
     <string name="library_review_saved_work">核對已儲存的工作</string>
     <string name="no_unfinished_edits">沒有未完成的編輯。</string>
-    <string name="deposit_accessible_cash">可動用現金</string>
-    <string name="deposit_actual_profit_of_each_certificate">每張定存單的實際利息</string>
     <string name="deposit_add_each_deposit_your_bank_is_holding_to">新增您在銀行的每筆定期存款，即可檢視到期時間與利息。</string>
     <string name="deposit_add_interest_rate">新增利率</string>
     <string name="deposit_add_its_interest_rate_to_see_the_next">新增利率，即可檢視下次付息與一年的預計利息。</string>
@@ -4107,7 +4080,6 @@
     <string name="deposit_amount_isnt_in_a_certificate">%1$s 未歸入定存單</string>
     <string name="deposit_amount_locked">已鎖定 %1$s</string>
     <string name="deposit_amount_moved_here_on_date_isnt_in_a">%2$s 轉入此處的 %1$s 尚未歸入定存單。</string>
-    <string name="deposit_amount_not_linked">%1$s 未連結</string>
     <string name="deposit_amount_on_budget">預算內 %1$s</string>
     <string name="deposit_amount_short_of_whats_locked">比鎖定金額少 %1$s</string>
     <string name="deposit_amount_to_go_of_target">距 %2$s 尚缺 %1$s</string>
@@ -4121,7 +4093,6 @@
     <string name="deposit_categories_with_locked_money">含鎖定資金的類別</string>
     <string name="deposit_certificates">定存單</string>
     <string name="deposit_checking_savings_and_cash_accounts">活期存款、儲蓄與現金帳戶</string>
-    <string name="deposit_combined_credit">合併入帳</string>
     <string name="deposit_coming_up">即將到來</string>
     <string name="deposit_decide_at_maturity">到期時決定</string>
     <string name="deposit_deposit_profit">定期存款利息</string>
@@ -4150,7 +4121,6 @@
     <string name="deposit_locked_in_certificates">定存單鎖定金額</string>
     <string name="deposit_matures">到期</string>
     <string name="deposit_net_earnings">淨收益</string>
-    <string name="deposit_new_deposits">新存入</string>
     <string name="deposit_next_interest">下次利息</string>
     <string name="deposit_next_maturity">下次到期</string>
     <string name="deposit_next_payment_date_about_amount">下次付息 %1$s：約 %2$s</string>
@@ -4183,7 +4153,6 @@
     <string name="deposit_the_certificates_come_to_amount_more_than">定存單總額比此帳戶的餘額多 %1$s。</string>
     <string name="deposit_the_rest_of_this_report_covers_investment">此報表的其餘部分僅涵蓋投資帳戶。</string>
     <string name="deposit_total_balance">總餘額</string>
-    <string name="deposit_use_existing_balance">使用現有餘額</string>
     <string name="deposit_what_are_you_saving_for">您在為什麼目標存錢？</string>
     <string name="deposit_interest_and_goals">利息與目標</string>
     <string name="deposit_locked">已鎖定</string>
@@ -4202,7 +4171,116 @@
     <string name="deposit_savings">儲蓄</string>
     <string name="unfinished_edits">未完成的編輯</string>
     <string name="account_status_closed">已關閉</string>
-    <string name="review_title_save">儲存此變更？</string>
     <string name="unassigned_covers_all">足以滿足所有目標，還剩下 %1$s</string>
     <string name="unassigned_covers_part">可支應尚需 %2$s 中的 %1$s</string>
+    <string name="filing_ask">請根據我之前的選擇為這些消費建議類別。標示不確定的建議。請勿核准交易。</string>
+    <string name="filing_price">相近金額</string>
+    <string name="filing_suggested">建議項目</string>
+    <string name="categorized_transactions">已為 %1$s 指定類別。</string>
+    <string name="filing_account">同一帳戶</string>
+    <string name="filing_all_done">每筆消費都有類別</string>
+    <string name="filing_ask_help">開啟助理並附上這些消費。在您按下「傳送」之前不會傳送任何內容。</string>
+    <plurals name="filing_have_suggestion">
+        <item quantity="other">其中 %1$s 筆有建議類別</item>
+    </plurals>
+    <string name="filing_newest">顯示 %2$s 筆中最新的 %1$s 筆。</string>
+    <string name="filing_none">無建議</string>
+    <string name="filing_open_detail">檢視根據過往消費提供的建議，再選擇其餘項目</string>
+    <string name="filing_rule">來自收款人規則</string>
+    <plurals name="filing_same_times">
+        <item quantity="other">與最近 %1$s 次相同</item>
+    </plurals>
+    <plurals name="filing_save">
+        <item quantity="other">為 %1$s 筆消費分類</item>
+    </plurals>
+    <plurals name="filing_some_times">
+        <item quantity="other">最近 %2$s 次中有 %1$s 次</item>
+    </plurals>
+    <string name="filing_suggest">建議類別</string>
+    <string name="filing_suggest_help">根據您以前為同一收款人所選的類別。收款人規則一律優先。</string>
+    <plurals name="filing_use_more">
+        <item quantity="other">也用於此收款人的另外 %1$s 筆</item>
+    </plurals>
+    <string name="filing_last_time">與上次相同</string>
+    <string name="sms_read_here">在此手機上讀取</string>
+    <string name="sms_read_local">在此手機上讀取，未傳送給助理。</string>
+    <string name="sms_reading_local">正在此手機上讀取您的訊息</string>
+    <string name="sms_use_assistant">由助理讀取</string>
+    <string name="sms_use_assistant_help">助理可以讀取新格式並核對不明確的金額。關閉後，訊息只會在此手機上讀取，不會傳送任何內容。</string>
+    <string name="review_title_save">儲存此變更？</string>
+    <string name="bank_backfill">檢查較早的交易</string>
+    <string name="bank_backfill_help">下次同步會回溯到這一天。預算中已有的交易會略過。</string>
+    <string name="bank_estimate">預估起始餘額</string>
+    <string name="bank_have_account">現有帳戶</string>
+    <string name="bank_latest">最近：%1$s</string>
+    <string name="bank_no_balance">無法取得餘額。請手動建立帳戶或重試。</string>
+    <plurals name="bank_preview_cost">
+        <item quantity="other">會用掉 %1$s 次 SimpleFIN 請求。</item>
+    </plurals>
+    <string name="bank_preview_help">在新增任何內容前，先檢視起始餘額。</string>
+    <string name="bank_resumed">已還原您先前的選擇。</string>
+    <string name="bank_retained">帳戶連結與已匯入的交易會保留在預算中。如需撤銷存取權，請在 SimpleFIN Bridge 中移除銀行。</string>
+    <string name="bank_unlink_help">其預算帳戶會保留已匯入的交易，但下載時將不再更新此銀行帳戶。</string>
+    <string name="bank_reverse_help">若某張信用卡的消費匯入後顯示為資金流入，可反轉正負號。</string>
+    <string name="bank_synced_through">已同步至 %1$s；下次下載將從該日期前七天開始。</string>
+    <string name="bank_unlink_title">取消連結 %1$s？</string>
+    <plurals name="needs_counts_as_overspending">
+        <item quantity="other">在設定類別前，%1$s 會計入超支。</item>
+    </plurals>
+    <string name="unassigned_later_months">已為之後的月份預留 %1$s</string>
+    <string name="needs_to_cover">需補足 %1$s</string>
+    <string name="needs_month_short">%1$s 短缺 %2$s</string>
+    <plurals name="bulk_applies">
+        <item quantity="other">將套用至所選全部 %1$s 筆交易。您可以復原此操作。</item>
+    </plurals>
+    <string name="bulk_approved">已核准 %1$s。</string>
+    <string name="bulk_memo_empty">留空可清除備註。</string>
+    <string name="bulk_change_memo">變更備註</string>
+    <string name="bulk_change_payee">變更收款人</string>
+    <string name="bulk_duplicated">已複製 %1$s。</string>
+    <string name="transactions_approve_all">全部核准</string>
+    <string name="account_import">匯入</string>
+    <string name="ynab_add_budget">新增為新預算</string>
+    <string name="ynab_created">已從 YNAB 匯出檔案建立「%1$s」並開啟。</string>
+    <string name="ynab_replace_message">此預算中的所有內容將由 YNAB 匯出檔取代。您可以復原此操作。</string>
+    <string name="ynab_import_named">匯入「%1$s」</string>
+    <string name="ynab_replace_title">取代此預算？</string>
+    <string name="ynab_replace_this">取代此預算…</string>
+    <string name="ynab_replace_with">取代為「%1$s」</string>
+    <string name="bill_lead_three">提前 3 天</string>
+    <string name="bill_still_needs">%1$s。還差 %2$s。</string>
+    <string name="bill_reminders">帳單提醒</string>
+    <plurals name="bills_due_three">
+        <item quantity="other">%1$s 筆帳單 3 天後到期</item>
+    </plurals>
+    <plurals name="bills_due_today">
+        <item quantity="other">%1$s 筆帳單今日到期</item>
+    </plurals>
+    <plurals name="bills_due_tomorrow">
+        <item quantity="other">%1$s 筆帳單明日到期</item>
+    </plurals>
+    <string name="repeating_found">在您的交易中發現</string>
+    <string name="bill_still_needs_money">資金還不夠。</string>
+    <string name="bill_due_three">%1$s 3 天後到期</string>
+    <string name="bill_due_today">%1$s 今日到期</string>
+    <string name="bill_due_tomorrow">%1$s 明日到期</string>
+    <string name="bills_in_all">%1$s。共 %2$s。</string>
+    <string name="repeating_next">下次 %1$s</string>
+    <string name="bill_lead_day">當天</string>
+    <string name="bill_reminders_help">每天最多一則通知，僅限目前開啟的預算。</string>
+    <string name="repeating_found_help">重複出現但尚未排程的付款。</string>
+    <string name="bill_lead_before">前一天</string>
+    <string name="repeating_was">原為 %1$s</string>
+    <string name="bill_lead_off">關閉</string>
+    <string name="deposit_use_existing_balance">新增已計入此餘額的定存單</string>
+    <string name="deposit_amount_not_linked">%1$s 未歸入類別</string>
+    <string name="deposit_accessible_cash">現在可以花的現金</string>
+    <string name="forecast_closed_payout">%1$s 的資金將轉入 %2$s，但該帳戶已關閉，因此這裡沒有計入這筆錢。</string>
+    <string name="deposit_new_certificates">新定存單</string>
+    <string name="deposit_combined_credit">多筆定存單合併入帳</string>
+    <string name="report_known_only">僅計入排程交易</string>
+    <string name="deposit_profit_paid_on_each">每張定存單實付利息</string>
+    <string name="bank_reverse_signs">消費匯入為資金流入</string>
+    <string name="category_usage_savings_goals">儲蓄目標</string>
+    <string name="account_type_term_deposit_one">定期存款</string>
 </resources>

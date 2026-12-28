@@ -380,7 +380,6 @@
     <string name="fold_side_title">هذا الجانب لما تفتحه</string>
     <string name="fold_side_detail">تُفتح هنا الفئة أو المساعد أو المعاملة الجديدة، بعيدًا عن الطيّة.</string>
     <string name="transaction_unsaved_title">هل تريد تجاهل تغييراتك؟</string>
-    <string name="transaction_unsaved_message">في هذه المعاملة تغييرات لم تُحفظ.</string>
     <string name="transaction_unsaved_discard">تجاهل</string>
     <string name="transaction_unsaved_keep">متابعة التعديل</string>
     <string name="bulk_categorize">تصنيف \u2068%1$s\u2069</string>
@@ -456,11 +455,9 @@
         <item quantity="many">تعديل \u2068%1$s\u2069 معاملة</item>
         <item quantity="other">تعديل \u2068%1$s\u2069 معاملة</item>
     </plurals>
-    <string name="bulk_change">تغيير</string>
     <string name="bulk_cleared_status">حالة القيد</string>
     <string name="bulk_duplicate">إنشاء نسخة</string>
     <string name="bulk_duplicate_help">ينشئ نسخة من كل معاملة محددة.</string>
-    <string name="bulk_delete_confirm">حذف المعاملات المحددة وطرفي كل تحويل</string>
 
     <!-- Budget: categories, groups, targets -->
     <string name="target_funded">مموَّلة</string>
@@ -490,18 +487,7 @@
     <string name="month_back_to">العودة إلى \u2068%1$s\u2069</string>
     <string name="month_previous">الشهر السابق</string>
     <string name="month_next">الشهر التالي</string>
-    <string name="future_assigned">المخصَّص للأشهر القادمة: \u2068%1$s\u2069.</string>
-    <string name="future_short_by">ينقص \u2068%1$s\u2069 بمقدار \u2068%2$s\u2069.</string>
     <string name="future_move_back">أعِد المال من شهر قادم.</string>
-    <string name="future_held_back">وهو مُجنَّب لذلك الحين، فلا يدخل في «غير المخصَّص» لهذا الشهر.</string>
-    <plurals name="needs_category_notice">
-        <item quantity="zero">لا معاملات تحتاج إلى فئة، ولا يُحتسب \u2068%2$s\u2069 إنفاقًا زائدًا.</item>
-        <item quantity="one">معاملة واحدة تحتاج إلى فئة، ويُحتسب \u2068%2$s\u2069 إنفاقًا زائدًا إلى أن تُصنَّف.</item>
-        <item quantity="two">معاملتان تحتاجان إلى فئة، ويُحتسب \u2068%2$s\u2069 إنفاقًا زائدًا إلى أن تُصنَّفا.</item>
-        <item quantity="few">\u2068%1$s\u2069 معاملات تحتاج إلى فئة، ويُحتسب \u2068%2$s\u2069 إنفاقًا زائدًا إلى أن تُصنَّف.</item>
-        <item quantity="many">\u2068%1$s\u2069 معاملة تحتاج إلى فئة، ويُحتسب \u2068%2$s\u2069 إنفاقًا زائدًا إلى أن تُصنَّف.</item>
-        <item quantity="other">\u2068%1$s\u2069 معاملة تحتاج إلى فئة، ويُحتسب \u2068%2$s\u2069 إنفاقًا زائدًا إلى أن تُصنَّف.</item>
-    </plurals>
     <string name="budget_empty_title">ابدأ خطتك</string>
     <string name="budget_empty_detail">أنشئ فئات للفواتير والإنفاق اليومي والأشياء التي تدّخر لها.</string>
     <string name="category_add">إضافة فئة</string>
@@ -520,7 +506,6 @@
     <string name="arrange_no_categories">لا فئات</string>
     <string name="arrange_hidden_note">تبقى الفئات المخفية في أماكنها.</string>
     <string name="arrange_saved">رُتّبت الفئات.</string>
-    <string name="arrange_discard_message">لم يُحفظ ترتيبك الجديد.</string>
     <string name="arrange_reorder_groups">إعادة ترتيب المجموعات</string>
     <string name="arrange_drag_named">اسحب لنقل \u2068%1$s\u2069</string>
     <string name="arrange_clear">مسح</string>
@@ -561,14 +546,6 @@
     <string name="unassigned_tap_to_assign">اضغط للتخصيص</string>
     <string name="unassigned_over_assigned">المخصَّص أكثر مما لديك</string>
     <string name="unassigned_all_assigned">خُصِّص المال كله</string>
-    <plurals name="overspent_categories">
-        <item quantity="zero">فئات تجاوزت الإنفاق</item>
-        <item quantity="one">فئة تجاوزت الإنفاق</item>
-        <item quantity="two">فئتان تجاوزتا الإنفاق</item>
-        <item quantity="few">فئات تجاوزت الإنفاق</item>
-        <item quantity="many">فئات تجاوزت الإنفاق</item>
-        <item quantity="other">فئات تجاوزت الإنفاق</item>
-    </plurals>
     <string name="common_show">إظهار</string>
     <string name="common_expand_all">توسيع الكل</string>
     <string name="common_collapse_all">طي الكل</string>
@@ -1124,7 +1101,6 @@
     <string name="report_lead_more">في المتوسط، تنفق أكثر مما تكسب.</string>
     <string name="report_lead_less">في المتوسط، تنفق أقل مما تكسب.</string>
     <string name="report_forecast">التوقعات</string>
-    <string name="report_known_only">المعاملات المعروفة فقط</string>
     <plurals name="report_chart_forecast">
         <item quantity="zero">الرصيد المتوقع لحسابات الميزانية</item>
         <item quantity="one">الرصيد المتوقع لحسابات الميزانية خلال الشهر القادم</item>
@@ -1829,7 +1805,6 @@
     <string name="bank_currency_differs">يستخدم هذا الحساب البنكي عملة مختلفة.</string>
     <string name="bank_budget_account">حساب الميزانية</string>
     <string name="bank_first_import">بدء الاستيراد من</string>
-    <string name="bank_reverse_signs">عكس إشارات مبالغ البنك</string>
     <string name="bank_history_note">حتى سنة من السجل، تُنزَّل على فترات من 45 يومًا، وتستهلك كل فترة طلبًا واحدًا.</string>
     <string name="bank_unlink">إلغاء ربط الحساب</string>
     <string name="bank_review_title">مراجعة نشاط البنك</string>
@@ -2147,9 +2122,7 @@
     <string name="ynab_dmy">اليوم ثم الشهر ثم السنة</string>
     <string name="ynab_ymd">السنة ثم الشهر ثم اليوم</string>
     <string name="ynab_preview">معاينة الاستيراد من الملفات</string>
-    <string name="ynab_replace_note">عند استبدال هذه الميزانية، تُحفظ الميزانية السابقة لاستعادتها عند الحاجة.</string>
     <string name="ynab_budget_changed">تغيّرت ميزانيتك. اعرض معاينة هذه الملفات مجددًا.</string>
-    <string name="ynab_accept_replace">قبول المعاينة والاستبدال</string>
     <!-- YNAB's figure (%1$s), then the one the shared engine calculated (%2$s). -->
     <string name="ynab_difference_values">في YNAB \u2068%1$s\u2069 · المحتسَب \u2068%2$s\u2069</string>
 
@@ -2410,19 +2383,17 @@
     <string name="sms_title">رسائل البنك</string>
     <string name="sms_detail">تحويل رسائل البنك إلى معاملات</string>
     <string name="sms_intro_title">تحويل رسائل البنك إلى معاملات</string>
-    <string name="sms_intro">يجمع UrBudget الرسائل التي يرسلها بنكك إلى هذا الهاتف. يقرؤها مساعدك ويجهّز المعاملات، وتراجعها أنت قبل إضافة أي شيء. تُقرأ رسائل SMS ورسائل MMS النصية، ولا تُقرأ رسائل الدردشة RCS.</string>
-    <string name="sms_disclosure">لتحويل رسائل بنكك إلى معاملات، يرسل UrBudget رسائل المرسلين الذين تختارهم إلى مزوّد الذكاء الاصطناعي للمساعد الذي تربطه: عند فتح رسائل البنك، وعند وصولها إن فعّلت ذلك، وحين تسأل مساعدك عنها.\n\nلذلك يحتاج UrBudget إلى إذن الرسائل لعرض المرسلين وجمع رسائل من تختارهم، حتى والتطبيق مغلق. يمنح Android إذنًا بقراءة كل الرسائل، لكن UrBudget لا يحتفظ إلا برسائل المرسلين الذين تختارهم.\n\nولا يصبح جزءًا من ميزانيتك ومزامنتها الاختيارية إلا ما تضيفه من معاملات.</string>
+    <string name="sms_intro">يقرأ UrBudget الرسائل التي يرسلها بنكك إلى هذا الهاتف ويجهّز المعاملات، وتراجعها أنت قبل إضافة أي شيء. تُقرأ رسائل SMS ورسائل MMS النصية، ولا تُقرأ رسائل الدردشة RCS.</string>
+    <string name="sms_disclosure">"الذكاء الاصطناعي اختياري. بعد موافقتك يمكن لـ UrBudget إرسال رسائل المرسلين المحددين إلى مزوّد الذكاء الاصطناعي عند فتح رسائل البنك أو عند وصول الرسائل إذا فعّلت ذلك أو عند سؤال المساعد.\n\nلذلك يحتاج UrBudget إلى إذن الرسائل لعرض المرسلين وجمع رسائل من تختارهم، حتى والتطبيق مغلق. يمنح Android إذنًا بقراءة كل الرسائل، لكن UrBudget لا يحتفظ إلا برسائل المرسلين الذين تختارهم.\n\nولا يصبح جزءًا من ميزانيتك ومزامنتها الاختيارية إلا ما تضيفه من معاملات."</string>
     <string name="sms_allow">السماح بالوصول إلى الرسائل</string>
     <string name="sms_open_settings">فتح إعدادات التطبيق</string>
     <string name="sms_not_now">ليس الآن</string>
     <string name="sms_permission_needed">الوصول إلى الرسائل متوقف. اسمح به في إعدادات التطبيق لاختيار المرسلين وقراءة رسائلهم.</string>
     <string name="sms_receive_needed">لا يمكن جمع الرسائل الجديدة في الخلفية بعد. اسمح بالوصول إلى الرسائل، أو افتح هذه الصفحة لجلب ما فاتك.</string>
     <string name="sms_read_failed">تعذّرت قراءة الرسائل. تحقق من إذن الرسائل وحاول مجددًا.</string>
-    <string name="sms_connect_assistant">مساعدك هو من يقرأ هذه الرسائل. اربط مساعدًا من المزيد ← المساعد أولًا.</string>
-    <string name="sms_open_assistant">فتح المساعد</string>
-    <string name="sms_assistant_unknown">تعذّر التحقق من اتصال مساعدك.</string>
+    <string name="sms_connect_assistant">اربط مساعدًا من المزيد ← المساعد لاستخدام هذا. حتى ذلك الحين تُقرأ الرسائل على هذا الهاتف.</string>
     <string name="sms_choose_bank_title">اختر مرسلي بنكك</string>
-    <string name="sms_choose_bank_detail">اختر الأسماء التي يراسلك بها بنكك. لا تُجمع إلا رسائلها، ويقرؤها مساعدك ليجهّز المعاملات.</string>
+    <string name="sms_choose_bank_detail">اختر الأسماء التي يراسلك بها بنكك. لا تُجمع إلا رسائلها.</string>
     <string name="sms_choose_senders">اختيار المرسلين</string>
     <string name="sms_senders">المرسلون</string>
     <string name="sms_sender_help">اختر الأسماء التي يراسلك بها بنكك. لا تُجمع إلا رسائلها. حذف مرسل يحذف رسائله المنتظرة من UrBudget.</string>
@@ -2598,16 +2569,11 @@
     <string name="sms_card">رقم ينتهي بـ %1$s</string>
     <string name="sms_account_gone">لم يعد الحساب مفتوحًا</string>
     <string name="sms_forget">نسيان</string>
-    <string name="sms_sending">الإرسال إلى مساعدك</string>
-    <string name="sms_sending_allowed">مسموح دون سؤال</string>
-    <string name="sms_revoke_title">السؤال قبل الإرسال مجددًا؟</string>
-    <string name="sms_revoke_detail">في المرة القادمة التي تجهّز فيها رسائل، سيسألك UrBudget قبل إرسالها إلى مساعدك.</string>
-    <string name="sms_revoke">السؤال مجددًا</string>
     <string name="sms_stop">إيقاف جمع الرسائل ومسحها</string>
     <string name="sms_stop_detail">أوقف الجمع لهذه الميزانية واحذف من هذا الهاتف رسائلها ومراجعتها والبطاقات المحفوظة والمرسلين وإذن الإرسال. تبقى المعاملات التي أضفتها والرسائل في تطبيق المراسلة كما هي.</string>
     <string name="sms_send_title">إرسال الرسائل إلى مساعدك؟</string>
-    <string name="sms_send_notice">يرسل UrBudget رسائل المُرسلين الذين اخترتهم إلى %1$s عند قراءتها: عند فتح رسائل البنك، وعند وصولها إن فعّلت ذلك.\n\nيُرسل معها:\n• أسماء حساباتك وفئاتك\n• طريقة تصنيفك للمستفيدين\n• التحويلات التي أجريتها بين حساباتك خلال السنة الأخيرة، مع آخر مبلغ لكل منها\n• رسائل رموز التحقق التي تذكر الغرض من الدفع، مع إخفاء الرمز\n\nلا تُحفظ في محادثات المساعد، وتسري إعدادات البيانات لدى المزوّد.\n\nوحين تسأل مساعدك عن رسائل البنك، يمكنه أيضًا البحث في رسائل المرسلين الذين اخترتهم على هذا الهاتف، ويبقى ما يجده في تلك المحادثة حتى تحذفها.\n\nلا يُضاف شيء إلى ميزانيتك قبل مراجعتك.</string>
-    <string name="sms_send_later">لن يسألك UrBudget مجددًا لهذا المساعد. ليسألك من جديد، افتح «الإرسال إلى مساعدك» في رسائل البنك.</string>
+    <string name="sms_send_notice">"يرسل UrBudget رسائل المُرسلين الذين اخترتهم إلى \u2068%1$s\u2069 عند قراءتها: عند فتح رسائل البنك، وعند وصولها إن فعّلت ذلك.\n\nيُرسل معها:\n• أسماء حساباتك وفئاتك\n• طريقة تصنيفك للمستفيدين\n• التحويلات التي أجريتها بين حساباتك خلال السنة الأخيرة، مع آخر مبلغ لكل منها\n\nلا تُحفظ في محادثات المساعد، وتسري إعدادات البيانات لدى المزوّد.\n\nوحين تسأل مساعدك عن رسائل البنك، يمكنه أيضًا البحث في رسائل المرسلين الذين اخترتهم على هذا الهاتف، ويبقى ما يجده في تلك المحادثة حتى تحذفها.\n\nلا يُضاف شيء إلى ميزانيتك قبل مراجعتك."</string>
+    <string name="sms_send_later">لن يسألك UrBudget مجددًا لهذا المساعد. يمكنك إيقاف هذا من رسائل البنك.</string>
     <string name="sms_send_confirm">إرسال إلى %1$s</string>
     <string name="sms_default_model">نموذجه الافتراضي</string>
     <string name="sms_review_title">مراجعة</string>
@@ -2823,7 +2789,7 @@
     </plurals>
     <string name="sms_from_template">قرأها قالب على هذا الهاتف وراجعها مساعدك.</string>
     <string name="sms_templates_title">الصيغ المتعلَّمة</string>
-    <string name="sms_templates_none">لا شيء بعد: يكتبها مساعدك وهو يقرأ</string>
+    <string name="sms_templates_none">لم تُحفظ أي صيغة بعد</string>
     <plurals name="sms_templates_count">
         <item quantity="zero">لا صيغ</item>
         <item quantity="one">صيغة واحدة</item>
@@ -2834,11 +2800,11 @@
     </plurals>
     <string name="sms_templates_confirmed">مؤكَّدة في المراجعة بنسبة \u2068%1$s%%\u2069</string>
     <string name="sms_templates_forget_title">هل تريد نسيان الصيغ المتعلَّمة؟</string>
-    <string name="sms_templates_forget_detail">سيقرأ مساعدك كل صيغة كاملة من جديد، ويتعلمها مرة أخرى وهو يقرأ.</string>
+    <string name="sms_templates_forget_detail">هل تريد نسيان هذه الصيغ وتعلّمها من الرسائل القادمة؟</string>
     <string name="sms_templates_forget">نسيان</string>
     <string name="sms_templates_forget_one">نسيان هذه الصيغة</string>
     <string name="sms_templates_forget_all">نسيان كل الصيغ</string>
-    <string name="sms_templates_help">صيغ كتبها مساعدك وهو يقرأ. الرسائل التي بها تُقرأ على هذا الهاتف أولًا ويراجعها مساعدك، ولا يقرأ كاملةً إلا الصيغ الجديدة. والصيغ التي يتجاوزها تبقى على هذا الهاتف متى أكّدها بما يكفي.</string>
+    <string name="sms_templates_help">تُتعلَّم من تصحيحاتك ومما يقرؤه مساعدك. تُقرأ الرسائل بهذه الصيغ على هذا الهاتف.</string>
     <string name="sms_templates_drifting">يبدو أن \u2068%1$s\u2069 غيّر طريقة كتابته: كثير من آخر رسائله بصيغ جديدة. يقرؤها مساعدك كاملةً ويتعلّمها.</string>
     <string name="sms_templates_trusted">تبقى على هذا الهاتف</string>
     <string name="sms_templates_unreviewed">لم تُراجَع بعد</string>
@@ -2852,12 +2818,12 @@
     </plurals>
     <string name="sms_template_accuracy">أُكّدت قراءات هذه الصيغة في \u2068%1$s%%\u2069 من المرات.</string>
     <plurals name="sms_kept_on_phone">
-        <item quantity="zero">لم يتم تخطي أي رسالة على هذا الهاتف</item>
-        <item quantity="one">رسالة واحدة تم تخطيها على هذا الهاتف دون إرسالها</item>
-        <item quantity="two">رسالتان تم تخطيهما على هذا الهاتف دون إرسالهما</item>
-        <item quantity="few">\u2068%1$s\u2069 رسائل تم تخطيها على هذا الهاتف دون إرسالها</item>
-        <item quantity="many">\u2068%1$s\u2069 رسالة تم تخطيها على هذا الهاتف دون إرسالها</item>
-        <item quantity="other">\u2068%1$s\u2069 رسالة تم تخطيها على هذا الهاتف دون إرسالها</item>
+        <item quantity="zero">لم تُعالَج أي رسائل على هذا الهاتف</item>
+        <item quantity="one">عُولجت رسالة واحدة على هذا الهاتف</item>
+        <item quantity="two">عُولجت رسالتان على هذا الهاتف</item>
+        <item quantity="few">عُولجت \u2068%1$s\u2069 رسائل على هذا الهاتف</item>
+        <item quantity="many">عُولجت \u2068%1$s\u2069 رسالة على هذا الهاتف</item>
+        <item quantity="other">عُولجت \u2068%1$s\u2069 رسالة على هذا الهاتف</item>
     </plurals>
     <string name="sms_needs_account">اختر حسابًا</string>
     <string name="sms_needs_transfer">اختر الحساب الآخر</string>
@@ -3254,7 +3220,6 @@
         <item quantity="many">صنّف هذه المعاملات (⁨%2$s⁩) من أصل ⁨%1$s⁩ معاملة جديدة في ⁨%3$s⁩.</item>
         <item quantity="other">صنّف هذه المعاملات (⁨%2$s⁩) من أصل ⁨%1$s⁩ معاملة جديدة في ⁨%3$s⁩.</item>
     </plurals>
-    <string name="assistant_cover">التغطية مع المساعد</string>
     <string name="assistant_cover_prompt">غطِّ الفئات التي تجاوزتُ فيها الإنفاق هذا الشهر.</string>
     <plurals name="bank_imported_review">
         <item quantity="zero">لم تُستورد أي معاملات للمراجعة.</item>
@@ -5391,8 +5356,6 @@
     <string name="library_recover_by_tapping">اضغط لاسترداد العمل المحفوظ في نسخة منفصلة.</string>
     <string name="library_review_saved_work">مراجعة العمل المحفوظ</string>
     <string name="no_unfinished_edits">لا توجد تعديلات غير مكتملة.</string>
-    <string name="deposit_accessible_cash">النقد المتاح</string>
-    <string name="deposit_actual_profit_of_each_certificate">الربح الفعلي لكل شهادة</string>
     <string name="deposit_add_each_deposit_your_bank_is_holding_to">أضف كل وديعة لدى البنك لمعرفة موعد استحقاقها وما تحققه من ربح.</string>
     <string name="deposit_add_interest_rate">إضافة معدل الأرباح</string>
     <string name="deposit_add_its_interest_rate_to_see_the_next">أضف معدل الأرباح لمعرفة الدفعة القادمة وما يُتوقع خلال سنة.</string>
@@ -5401,7 +5364,6 @@
     <string name="deposit_amount_isnt_in_a_certificate">غير مسجَّل في شهادة: \u2068%1$s\u2069</string>
     <string name="deposit_amount_locked">مربوط: \u2068%1$s\u2069</string>
     <string name="deposit_amount_moved_here_on_date_isnt_in_a">نُقل إلى هنا \u2068%1$s\u2069 في \u2068%2$s\u2069 ولم يُسجَّل في شهادة بعد.</string>
-    <string name="deposit_amount_not_linked">غير مرتبط بفئة: \u2068%1$s\u2069</string>
     <string name="deposit_amount_on_budget">ضمن الميزانية: \u2068%1$s\u2069</string>
     <string name="deposit_amount_short_of_whats_locked">أقل من المبلغ المربوط بمقدار \u2068%1$s\u2069</string>
     <string name="deposit_amount_to_go_of_target">يتبقى \u2068%1$s\u2069 من \u2068%2$s\u2069</string>
@@ -5415,7 +5377,6 @@
     <string name="deposit_categories_with_locked_money">فئات فيها مال مربوط</string>
     <string name="deposit_certificates">الشهادات</string>
     <string name="deposit_checking_savings_and_cash_accounts">الحسابات الجارية وحسابات التوفير والنقد</string>
-    <string name="deposit_combined_credit">دفعة مجمّعة</string>
     <string name="deposit_coming_up">القادمة</string>
     <string name="deposit_decide_at_maturity">يُحدَّد عند الاستحقاق</string>
     <string name="deposit_deposit_profit">أرباح الودائع</string>
@@ -5444,7 +5405,6 @@
     <string name="deposit_locked_in_certificates">مربوط في شهادات</string>
     <string name="deposit_matures">الاستحقاق</string>
     <string name="deposit_net_earnings">صافي الأرباح</string>
-    <string name="deposit_new_deposits">إيداعات جديدة</string>
     <string name="deposit_next_interest">الأرباح القادمة</string>
     <string name="deposit_next_maturity">الاستحقاق القادم</string>
     <string name="deposit_next_payment_date_about_amount">الدفعة القادمة في \u2068%1$s\u2069: نحو \u2068%2$s\u2069</string>
@@ -5477,7 +5437,6 @@
     <string name="deposit_the_certificates_come_to_amount_more_than">يزيد إجمالي الشهادات على رصيد هذا الحساب بمقدار \u2068%1$s\u2069.</string>
     <string name="deposit_the_rest_of_this_report_covers_investment">يشمل باقي هذا التقرير حسابات الاستثمار فقط.</string>
     <string name="deposit_total_balance">إجمالي الرصيد</string>
-    <string name="deposit_use_existing_balance">من الرصيد الحالي</string>
     <string name="deposit_what_are_you_saving_for">لأي هدف تدّخر؟</string>
     <string name="deposit_interest_and_goals">الأرباح والأهداف</string>
     <string name="deposit_locked">مربوط</string>
@@ -5496,7 +5455,171 @@
     <string name="deposit_savings">المدخرات</string>
     <string name="unfinished_edits">تعديلات غير مكتملة</string>
     <string name="account_status_closed">مغلق</string>
-    <string name="review_title_save">هل تريد حفظ هذا التغيير؟</string>
     <string name="unassigned_covers_all">يكفي كل الأهداف، ويتبقى \u2068%1$s\u2069</string>
     <string name="unassigned_covers_part">يغطي \u2068%1$s\u2069 من \u2068%2$s\u2069 لا تزال مطلوبة</string>
+    <string name="filing_ask">اقترح فئات لهذه المشتريات بناءً على اختياراتي السابقة، ووضّح الاقتراحات غير المؤكدة. لا تعتمد أي معاملة.</string>
+    <string name="filing_price">مبلغ مشابه</string>
+    <string name="filing_suggested">مقترح</string>
+    <string name="categorized_transactions">صُنِّفت \u2068%1$s\u2069.</string>
+    <string name="filing_account">الحساب نفسه</string>
+    <string name="filing_all_done">لكل المشتريات فئة</string>
+    <string name="filing_ask_help">يفتح المساعد مع هذه المشتريات. لا يُرسل شيء حتى تضغط «إرسال».</string>
+    <plurals name="filing_have_suggestion">
+        <item quantity="zero">لا فئات مقترحة لهذه</item>
+        <item quantity="one">لواحدة من هذه فئة مقترحة</item>
+        <item quantity="two">لاثنتين من هذه فئة مقترحة</item>
+        <item quantity="few">لـ \u2068%1$s\u2069 من هذه فئة مقترحة</item>
+        <item quantity="many">لـ \u2068%1$s\u2069 من هذه فئة مقترحة</item>
+        <item quantity="other">لـ \u2068%1$s\u2069 من هذه فئة مقترحة</item>
+    </plurals>
+    <string name="filing_newest">تُعرض أحدث \u2068%1$s\u2069 من أصل \u2068%2$s\u2069.</string>
+    <string name="filing_none">بلا اقتراح</string>
+    <string name="filing_open_detail">اطّلع على ما تقترحه مشترياتك السابقة، واختر الباقي</string>
+    <string name="filing_rule">من قاعدة المستفيد</string>
+    <plurals name="filing_same_times">
+        <item quantity="zero">كما في المرات السابقة</item>
+        <item quantity="one">كما في المرة السابقة</item>
+        <item quantity="two">كما في آخر مرتين</item>
+        <item quantity="few">كما في آخر \u2068%1$s\u2069 مرات</item>
+        <item quantity="many">كما في آخر \u2068%1$s\u2069 مرة</item>
+        <item quantity="other">كما في آخر \u2068%1$s\u2069 مرة</item>
+    </plurals>
+    <plurals name="filing_save">
+        <item quantity="zero">تصنيف المشتريات</item>
+        <item quantity="one">تصنيف عملية شراء واحدة</item>
+        <item quantity="two">تصنيف عمليتي شراء</item>
+        <item quantity="few">تصنيف \u2068%1$s\u2069 عمليات شراء</item>
+        <item quantity="many">تصنيف \u2068%1$s\u2069 عملية شراء</item>
+        <item quantity="other">تصنيف \u2068%1$s\u2069 عملية شراء</item>
+    </plurals>
+    <plurals name="filing_some_times">
+        <item quantity="zero">\u2068%1$s\u2069 من آخر \u2068%2$s\u2069</item>
+        <item quantity="one">\u2068%1$s\u2069 من آخر \u2068%2$s\u2069</item>
+        <item quantity="two">\u2068%1$s\u2069 من آخر \u2068%2$s\u2069</item>
+        <item quantity="few">\u2068%1$s\u2069 من آخر \u2068%2$s\u2069 مرات</item>
+        <item quantity="many">\u2068%1$s\u2069 من آخر \u2068%2$s\u2069 مرة</item>
+        <item quantity="other">\u2068%1$s\u2069 من آخر \u2068%2$s\u2069 مرة</item>
+    </plurals>
+    <string name="filing_suggest">اقتراح الفئات</string>
+    <string name="filing_suggest_help">مما اخترته للمستفيد نفسه من قبل. قواعد المستفيدين لها الأولوية دائمًا.</string>
+    <plurals name="filing_use_more">
+        <item quantity="zero">استخدامها لبقية هذا المستفيد</item>
+        <item quantity="one">استخدامها لمعاملة أخرى من هذا المستفيد</item>
+        <item quantity="two">استخدامها لمعاملتين أخريين من هذا المستفيد</item>
+        <item quantity="few">استخدامها لـ \u2068%1$s\u2069 معاملات أخرى من هذا المستفيد</item>
+        <item quantity="many">استخدامها لـ \u2068%1$s\u2069 معاملة أخرى من هذا المستفيد</item>
+        <item quantity="other">استخدامها لـ \u2068%1$s\u2069 معاملة أخرى من هذا المستفيد</item>
+    </plurals>
+    <string name="filing_last_time">كما في المرة السابقة</string>
+    <string name="sms_read_here">القراءة على هذا الهاتف</string>
+    <string name="sms_read_local">قُرئت على هذا الهاتف ولم تُرسل إلى مساعدك.</string>
+    <string name="sms_reading_local">تُقرأ رسائلك على هذا الهاتف</string>
+    <string name="sms_use_assistant">القراءة بمساعدك</string>
+    <string name="sms_use_assistant_help">يقرأ الصيغ الجديدة ويتحقق من المبالغ غير الواضحة. عند إيقاف هذا، تُقرأ الرسائل على هذا الهاتف ولا يُرسل شيء.</string>
+    <string name="review_title_save">هل تريد حفظ هذا التغيير؟</string>
+    <string name="bank_backfill">التحقق من النشاط السابق</string>
+    <string name="bank_backfill_help">تعود المزامنة التالية إلى هذا اليوم. تُتخطّى المعاملات الموجودة في ميزانيتك.</string>
+    <string name="bank_estimate">الرصيد الافتتاحي التقديري</string>
+    <string name="bank_have_account">حساب لديك</string>
+    <string name="bank_latest">الأحدث: \u2068%1$s\u2069</string>
+    <string name="bank_no_balance">الرصيد غير متاح. أنشئ الحساب يدويًا أو حاول مجددًا.</string>
+    <plurals name="bank_preview_cost">
+        <item quantity="zero">لا يستخدم أي طلب إلى SimpleFIN.</item>
+        <item quantity="one">يستخدم طلبًا واحدًا إلى SimpleFIN.</item>
+        <item quantity="two">يستخدم طلبين إلى SimpleFIN.</item>
+        <item quantity="few">يستخدم \u2068%1$s\u2069 طلبات إلى SimpleFIN.</item>
+        <item quantity="many">يستخدم \u2068%1$s\u2069 طلبًا إلى SimpleFIN.</item>
+        <item quantity="other">يستخدم \u2068%1$s\u2069 طلب إلى SimpleFIN.</item>
+    </plurals>
+    <string name="bank_preview_help">اطّلع على الرصيد الافتتاحي قبل إضافة أي شيء.</string>
+    <string name="bank_resumed">عادت اختياراتك السابقة.</string>
+    <string name="bank_retained">تبقى روابط الحسابات والمعاملات المستوردة في ميزانيتك. أزل البنك من SimpleFIN Bridge لإيقاف وصوله.</string>
+    <string name="bank_unlink_help">يحتفظ حساب الميزانية المرتبط به بالمعاملات التي استُوردت، ولن تجلب التنزيلات بعد الآن معاملات هذا الحساب البنكي.</string>
+    <string name="bank_reverse_help">اعكس الإشارات لبطاقة تصل مشترياتها كأموال واردة.</string>
+    <string name="bank_synced_through">تمت المزامنة حتى \u2068%1$s\u2069؛ ويبدأ التنزيل التالي قبل ذلك بأسبوع.</string>
+    <string name="bank_unlink_title">إلغاء ربط \u2068%1$s\u2069؟</string>
+    <plurals name="needs_counts_as_overspending">
+        <item quantity="zero">يُحتسب \u2068%1$s\u2069 إنفاقًا زائدًا إلى أن تُحدَّد لها فئة.</item>
+        <item quantity="one">يُحتسب \u2068%1$s\u2069 إنفاقًا زائدًا إلى أن تُحدَّد لها فئة.</item>
+        <item quantity="two">يُحتسب \u2068%1$s\u2069 إنفاقًا زائدًا إلى أن تُحدَّد لهما فئة.</item>
+        <item quantity="few">يُحتسب \u2068%1$s\u2069 إنفاقًا زائدًا إلى أن تُحدَّد لها فئة.</item>
+        <item quantity="many">يُحتسب \u2068%1$s\u2069 إنفاقًا زائدًا إلى أن تُحدَّد لها فئة.</item>
+        <item quantity="other">يُحتسب \u2068%1$s\u2069 إنفاقًا زائدًا إلى أن تُحدَّد لها فئة.</item>
+    </plurals>
+    <string name="unassigned_later_months">\u2068%1$s\u2069 مخصَّصة لأشهر لاحقة</string>
+    <string name="needs_to_cover">\u2068%1$s\u2069 تحتاج إلى تغطية</string>
+    <string name="needs_month_short">ينقص \u2068%1$s\u2069 بمقدار \u2068%2$s\u2069</string>
+    <plurals name="bulk_applies">
+        <item quantity="zero">يُطبَّق على \u2068%1$s\u2069 معاملة محددة. يمكنك التراجع عن ذلك.</item>
+        <item quantity="one">يُطبَّق على المعاملة المحددة. يمكنك التراجع عن ذلك.</item>
+        <item quantity="two">يُطبَّق على المعاملتين المحددتين. يمكنك التراجع عن ذلك.</item>
+        <item quantity="few">يُطبَّق على المعاملات الـ\u2068%1$s\u2069 المحددة. يمكنك التراجع عن ذلك.</item>
+        <item quantity="many">يُطبَّق على \u2068%1$s\u2069 معاملة محددة. يمكنك التراجع عن ذلك.</item>
+        <item quantity="other">يُطبَّق على \u2068%1$s\u2069 معاملة محددة. يمكنك التراجع عن ذلك.</item>
+    </plurals>
+    <string name="bulk_approved">اعتُمدت \u2068%1$s\u2069.</string>
+    <string name="bulk_memo_empty">اتركه فارغًا لمسح البيان.</string>
+    <string name="bulk_change_memo">تغيير البيان</string>
+    <string name="bulk_change_payee">تغيير المستفيد</string>
+    <string name="bulk_duplicated">أُنشئت نسخة من \u2068%1$s\u2069.</string>
+    <string name="transactions_approve_all">اعتماد الكل</string>
+    <string name="account_import">استيراد</string>
+    <string name="ynab_add_budget">إضافة كميزانية جديدة</string>
+    <string name="ynab_created">أُنشئت «\u2068%1$s\u2069» من ملف تصدير YNAB وفُتحت.</string>
+    <string name="ynab_replace_message">سيحل تصدير YNAB محل كل ما في هذه الميزانية، ويمكنك التراجع عن ذلك.</string>
+    <string name="ynab_import_named">استيراد «\u2068%1$s\u2069»</string>
+    <string name="ynab_replace_title">استبدال هذه الميزانية؟</string>
+    <string name="ynab_replace_this">استبدال هذه الميزانية…</string>
+    <string name="ynab_replace_with">الاستبدال بـ «\u2068%1$s\u2069»</string>
+    <string name="bill_lead_three">قبل 3 أيام</string>
+    <string name="bill_still_needs">\u2068%1$s\u2069. لا يزال ينقصها \u2068%2$s\u2069.</string>
+    <string name="bill_reminders">تذكيرات الفواتير</string>
+    <plurals name="bills_due_three">
+        <item quantity="zero">لا فواتير بعد 3 أيام</item>
+        <item quantity="one">فاتورة واحدة موعدها بعد 3 أيام</item>
+        <item quantity="two">فاتورتان موعدهما بعد 3 أيام</item>
+        <item quantity="few">\u2068%1$s\u2069 فواتير موعدها بعد 3 أيام</item>
+        <item quantity="many">\u2068%1$s\u2069 فاتورة موعدها بعد 3 أيام</item>
+        <item quantity="other">\u2068%1$s\u2069 فاتورة موعدها بعد 3 أيام</item>
+    </plurals>
+    <plurals name="bills_due_today">
+        <item quantity="zero">لا فواتير اليوم</item>
+        <item quantity="one">فاتورة واحدة موعدها اليوم</item>
+        <item quantity="two">فاتورتان موعدهما اليوم</item>
+        <item quantity="few">\u2068%1$s\u2069 فواتير موعدها اليوم</item>
+        <item quantity="many">\u2068%1$s\u2069 فاتورة موعدها اليوم</item>
+        <item quantity="other">\u2068%1$s\u2069 فاتورة موعدها اليوم</item>
+    </plurals>
+    <plurals name="bills_due_tomorrow">
+        <item quantity="zero">لا فواتير غدًا</item>
+        <item quantity="one">فاتورة واحدة موعدها غدًا</item>
+        <item quantity="two">فاتورتان موعدهما غدًا</item>
+        <item quantity="few">\u2068%1$s\u2069 فواتير موعدها غدًا</item>
+        <item quantity="many">\u2068%1$s\u2069 فاتورة موعدها غدًا</item>
+        <item quantity="other">\u2068%1$s\u2069 فاتورة موعدها غدًا</item>
+    </plurals>
+    <string name="repeating_found">وُجدت في معاملاتك</string>
+    <string name="bill_still_needs_money">لا يزال ينقصها مال.</string>
+    <string name="bill_due_three">\u2068%1$s\u2069: موعدها بعد 3 أيام</string>
+    <string name="bill_due_today">\u2068%1$s\u2069: موعدها اليوم</string>
+    <string name="bill_due_tomorrow">\u2068%1$s\u2069: موعدها غدًا</string>
+    <string name="bills_in_all">\u2068%1$s\u2069. المجموع \u2068%2$s\u2069.</string>
+    <string name="repeating_next">التالية \u2068%1$s\u2069</string>
+    <string name="bill_lead_day">في اليوم نفسه</string>
+    <string name="bill_reminders_help">إشعار واحد في اليوم كحد أقصى، للميزانية المفتوحة.</string>
+    <string name="repeating_found_help">دفعات تتكرر ولم تُجدوَل بعد.</string>
+    <string name="bill_lead_before">قبل يوم</string>
+    <string name="repeating_was">كانت \u2068%1$s\u2069</string>
+    <string name="bill_lead_off">إيقاف</string>
+    <string name="deposit_use_existing_balance">إضافة شهادة موجودة ضمن هذا الرصيد</string>
+    <string name="deposit_amount_not_linked">\u2068%1$s\u2069 ليست في فئة</string>
+    <string name="deposit_accessible_cash">النقد المتاح للإنفاق الآن</string>
+    <string name="forecast_closed_payout">تُصرف \u2068%1$s\u2069 إلى \u2068%2$s\u2069، وهو مغلق، لذا لا يظهر مالها هنا.</string>
+    <string name="deposit_new_certificates">شهادات جديدة</string>
+    <string name="deposit_combined_credit">دفعة واحدة لعدة شهادات</string>
+    <string name="report_known_only">المجدول فقط</string>
+    <string name="deposit_profit_paid_on_each">الربح المدفوع لكل شهادة</string>
+    <string name="bank_reverse_signs">المشتريات تصل كأموال واردة</string>
+    <string name="category_usage_savings_goals">أهداف الادخار</string>
+    <string name="account_type_term_deposit_one">وديعة لأجل</string>
 </resources>

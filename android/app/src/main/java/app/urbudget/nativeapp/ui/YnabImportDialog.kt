@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -97,7 +98,29 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
     val allConflictsChosen by remember(conflicts) { derivedStateOf { conflicts.all { choices[it.text("path")] in listOf("local", "remote") } } }
     val reviewId = result?.text("reviewId").orEmpty()
     if (reviewId.isNotEmpty()) retainEditorDraft(vm, "ynabReview", budget, JSONObject().put("reviewId", reviewId).put("choices", JSONObject(choices.toMap())).put("plan", plan))
-    LazyFormDialog(stringResource(R.string.import_ynab), close, onConfirm = null) {
+    val blank = budget.rows("accounts").isEmpty() && budget.rows("transactions").isEmpty()
+    // The export waiting for a yes before it takes the open budget's place.
+    var replacing by remember(fileContext) { mutableStateOf<JSONObject?>(null) }
+    /** Keeps the budget read from the files: [apart], as one of its own that opens; else in the open one's place, which Undo takes back. */
+    fun take(candidate: JSONObject, apart: Boolean) {
+        loading = true; error = null
+        fileRequests.track(scope.launch {
+            try {
+                // With the formats of the budget that's open.
+                val made = withContext(Dispatchers.Default) { withOpenFormats(candidate, budget) }
+                require(currentFileContext === fileContext && vm.state.value.budget === budget) { Words[R.string.ynab_budget_changed] }
+                if (apart) vm.createFrom(made, said = Words[R.string.ynab_created, candidate.text("name")]) else vm.importBudget(made.toString())
+                close()
+            } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) { error = failure.message; loading = false }
+        })
+    }
+    replacing?.let { candidate ->
+        AlertDialog(onDismissRequest = { replacing = null }, containerColor = ur.surface, title = { Text(stringResource(R.string.ynab_replace_title)) },
+            text = { Text("${stringResource(R.string.ynab_replace_message)} ${stringResource(R.string.ynab_replace_subcategories)}") },
+            confirmButton = { TextButton({ replacing = null; take(candidate, false) }) { Text(stringResource(R.string.ynab_replace_with, Money.own(candidate.text("name"))), color = ur.negative) } },
+            dismissButton = { TextButton({ replacing = null }) { Text(stringResource(R.string.common_cancel)) } })
+    }
+    LazyFormDialog(stringResource(R.string.import_ynab), rememberLeave(choices.isNotEmpty(), close), onConfirm = null) {
         item { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Choice(stringResource(R.string.ynab_method), mode, listOf("api" to stringResource(R.string.ynab_method_account), "files" to stringResource(R.string.ynab_method_files)), { mode = it; error = null })
         // Only a slow step says so, in a line that's always there, so the sheet never moves for it.
@@ -156,7 +179,9 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
             OutlinedButton({ picker.launch(arrayOf("*/*")) }, enabled = !loading) { Text(stringResource(R.string.ynab_choose_files)) }
             fileNames?.let { Text(it) }
             Choice(stringResource(R.string.ynab_date_order), dateOrder, listOf("" to stringResource(R.string.ynab_detect), "mdy" to stringResource(R.string.ynab_mdy), "dmy" to stringResource(R.string.ynab_dmy), "ymd" to stringResource(R.string.ynab_ymd)), { dateOrder = it; filePreview = null })
-            Button({ loading = true; error = null; fileRequests.track(vm.query("importYnabFiles", JSONObject().put("files", selectedFiles).put("dateOrder", dateOrder.ifBlank { null } ?: JSONObject.NULL).put("currency", budget.text("currency")), onError = { if (currentFileContext === fileContext) { loading = false; error = it } }) { if (currentFileContext === fileContext) { filePreview = ScopedResult(fileContext, it); loading = false } }) }, enabled = !loading && selectedFiles != null) { Text(stringResource(R.string.ynab_preview)) }
+            // Read, what to do with it is the next step: this only reads it again.
+            val read = { loading = true; error = null; fileRequests.track(vm.query("importYnabFiles", JSONObject().put("files", selectedFiles).put("dateOrder", dateOrder.ifBlank { null } ?: JSONObject.NULL).put("currency", budget.text("currency")), onError = { if (currentFileContext === fileContext) { loading = false; error = it } }) { if (currentFileContext === fileContext) { filePreview = ScopedResult(fileContext, it); loading = false } }) }
+            if (candidate == null) PrimaryButton(stringResource(R.string.ynab_preview), read, enabled = !loading && selectedFiles != null) else SecondaryButton(stringResource(R.string.ynab_preview), read, enabled = !loading && selectedFiles != null)
             } }
             candidate?.let { candidate ->
                 item {
@@ -166,19 +191,12 @@ internal fun YnabImportDialog(budget: JSONObject, vm: BudgetViewModel, close: ()
                 }
                 items(fileDifferences) { DifferenceRow(it, candidate.text("currency")) }
                 item { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(stringResource(R.string.ynab_replace_note))
-                    Text(stringResource(R.string.ynab_replace_subcategories), style = MaterialTheme.typography.bodySmall)
-                    Button({
-                        loading = true; error = null
-                        fileRequests.track(scope.launch {
-                            try {
-                                // With the formats it takes from the budget it replaces.
-                                val encoded = withContext(Dispatchers.Default) { withOpenFormats(candidate, budget).toString() }
-                                require(currentFileContext === fileContext && vm.state.value.budget === budget) { Words[R.string.ynab_budget_changed] }
-                                vm.importBudget(encoded); close()
-                            } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) { error = failure.message; loading = false }
-                        })
-                    }, enabled = !loading) { Text(stringResource(R.string.ynab_accept_replace)) }
+                    // A budget with nothing in it has nothing to keep apart: the export goes straight into it.
+                    if (blank) PrimaryButton(stringResource(R.string.ynab_import_named, Money.own(candidate.text("name"))), { take(candidate, false) }, Modifier.fillMaxWidth(), enabled = !loading)
+                    else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PrimaryButton(stringResource(R.string.ynab_add_budget), { take(candidate, true) }, Modifier.fillMaxWidth().testTag("ynab-add"), enabled = !loading)
+                        SecondaryButton(stringResource(R.string.ynab_replace_this), { replacing = candidate }, Modifier.fillMaxWidth().testTag("ynab-replace"), enabled = !loading, color = ur.negative)
+                    }
                 } }
             }
         }

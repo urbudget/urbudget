@@ -3,7 +3,7 @@ import { ChevronDown, CircleAlert, Ellipsis, Landmark, Percent, PiggyBank, Plus,
 import { ColumnChart } from "./charts/Charts";
 import { useDepositForm } from "./DepositForm";
 import {
-  accountName, certificateRate, certificateStanding, daysText, frequencyText, outcomeText, savingsRate, unlinked, useDepositAccount, useSavingsAccount, yieldText,
+  accountName, certificateStanding, daysText, frequencyText, outcomeText, savingsRate, unlinked, useDepositAccount, useSavingsAccount, yieldText,
   type Certificate, type DepositMode, type DepositReport, type FormRequest, type SavingsGoal, type SavingsMode, type SavingsReport,
 } from "./deposits";
 import { formatDate, money, plusMoney, tone } from "./format";
@@ -117,10 +117,10 @@ function CertificatesPage({ budget, accountId, transform, views }: AccountProps)
   return (
     <>
       <Shell page={page} views={views} actions={open && <>
-        {active.length > 1 && <button className="secondary" disabled={!ready} onClick={() => act("batch")}>{t("Combined credit")}</button>}
+        {active.length > 1 && <button className="secondary" disabled={!ready} onClick={() => act("batch")}>{t("One payment for several")}</button>}
         <button className={active.length || !account.balance ? "primary" : "secondary"} disabled={!ready} onClick={() => act("open")}><Plus size={14} aria-hidden /> {t("Open certificate")}</button>
         <ActionsMenu label={t("More actions")} disabled={!ready} items={[
-          ...(account.difference > 0 ? [{ label: t("Use existing balance"), onSelect: () => act("existing") }] : []),
+          ...(account.difference > 0 ? [{ label: t("Add one already in this balance"), onSelect: () => act("existing") }] : []),
           account.onBudget
             ? { label: t("Exclude from budget"), onSelect: () => act("excludeBudget") }
             : { label: t("Include in budget"), onSelect: () => act("includeBudget") },
@@ -153,14 +153,14 @@ function Certificates({ budget, data, act, ready }: { budget: Budget; data: Depo
   const ahead = data.upcoming.filter((u) => !u.due);
   const upcoming = ahead.some((u) => !u.maturity) ? ahead : [];
   const flows = ([
-    [t("New Deposits"), totals.placed], [t("Principal Returned"), totals.returned], [t("Profit paid out"), totals.distributed],
+    [t("New certificates"), totals.placed], [t("Principal Returned"), totals.returned], [t("Profit paid out"), totals.distributed],
     [t("Profit kept in"), totals.retained], [t("Fees"), -totals.fees],
   ] as const).filter(([, amount]) => amount);
   return (
     <>
       <Facts label={t("Certificates")}>
         <dl className="loan-facts">
-          <Fact label={tc("money", "Locked")} note={[onBudget ? t("On budget") : t("Off budget"), onBudget && free > 0 && active.length > 1 && t("{amount} not linked", { amount: money(free) })].filter(Boolean).join(" · ")}>{money(totals.principal)}</Fact>
+          <Fact label={tc("money", "Locked")} note={[onBudget ? t("On budget") : t("Off budget"), onBudget && free > 0 && active.length > 1 && t("{amount} not in a category", { amount: money(free) })].filter(Boolean).join(" · ")}>{money(totals.principal)}</Fact>
           <Fact label={t("Next Maturity")} note={nextDue && daysText(nextDue.daysLeft)}>{nextDue ? formatDate(nextDue.maturity) : "—"}</Fact>
           <Fact label={t("Expected Profit")}>{active.some((c) => c.estimatedProfit !== null) ? money(expected) : "—"}</Fact>
         </dl>
@@ -182,7 +182,7 @@ function Certificates({ budget, data, act, ready }: { budget: Budget; data: Depo
               <Issue text={totals.difference > 0
                 ? t("{amount} in this account isn't in a certificate yet.", { amount: money(totals.difference) })
                 : t("The certificates come to {amount} more than this account holds.", { amount: money(-totals.difference) })}>
-                {act && totals.difference > 0 && !data.allocation[0]?.archived && <button className="secondary" disabled={!ready} onClick={() => act("existing")}>{t("Use existing balance")}</button>}
+                {act && totals.difference > 0 && !data.allocation[0]?.archived && <button className="secondary" disabled={!ready} onClick={() => act("existing")}>{t("Add one already in this balance")}</button>}
               </Issue>
             )}
           </ul>
@@ -244,7 +244,7 @@ function CertificateRow({ budget, c, asks, act, ready }: { budget: Budget; c: Ce
   const badge = next?.due || (next?.soon && next.maturity) ? "pending" : "";
   const free = unlinked(c);
   const id = { id: c.id };
-  const rate = c.rate !== null && c.rate > 0 && certificateRate(c.rate);
+  const rate = c.ratePpm !== null && c.ratePpm > 0 && savingsRate(c.ratePpm);
   const outcome = outcomeText(c, accountName(budget, c.destination));
   return (
     <li>
@@ -307,7 +307,7 @@ function CertificateRow({ budget, c, asks, act, ready }: { budget: Budget; c: Ce
             ) : <span key={l.id} className="deposit-chip">{chip}</span>;
           })}
           {act && free > 0 && <button className="link-button" disabled={!ready} onClick={() => act("link", id)}><Plus size={13} aria-hidden /> {t("Link category")}</button>}
-          {free > 0 && <small className="muted">{t("{amount} not linked", { amount: money(free) })}</small>}
+          {free > 0 && <small className="muted">{t("{amount} not in a category", { amount: money(free) })}</small>}
         </div>
       )}
     </li>

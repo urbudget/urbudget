@@ -83,6 +83,7 @@ struct MoveMoneySheet: View {
     @State private var error: String?
     @State private var title: String
     @State private var saving = false
+    @State private var edits = FormEdits()
     /// The overspending this sheet covers, or 0 when it isn't covering one.
     @State private var overspent: Int64
     /// The amount the sheet last put in: while it's still there, a new source puts in its own.
@@ -151,10 +152,9 @@ struct MoveMoneySheet: View {
                     }
                 }
             }
-            .interactiveDismissDisabled(saving)
             .navigationTitle(title)
             .inlineTitle()
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } } }
             .navigationDestination(for: MoveEnd.self) { end in
                 // A card's payment category is a place money moves to and from, as its own sheet's
                 // Move money starts one (workflows.rs moveMoney). Unassigned is offered while the
@@ -174,10 +174,11 @@ struct MoveMoneySheet: View {
             }
             .animation(.snappy(duration: 0.25), value: keypad)
         }
+        .asksBeforeDiscarding(edits, saving: saving)
         .sheetDetents([.large])
         // The amount is the draft's own to read: read here, every key would work the sheet out again.
         .retainingEditorDraft("moveMoney", values: ["from": .string(from), "to": .string(to), "month": .string(store.month)],
-                              amount: "amountExpression", on: pad)
+                              amount: "amountExpression", on: pad, edits: edits)
         .onChange(of: from) { _, source in
             guard overspent > 0, pad.cents == suggested else { return }
             let next = covered(source)

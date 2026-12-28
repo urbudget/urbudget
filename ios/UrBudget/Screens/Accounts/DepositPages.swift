@@ -69,8 +69,8 @@ struct DepositPageView: View {
             Button { act?(DepositAsk(command: .certificate, mode: mode)) } label: { Label(title, systemImage: symbol) }
         }
         return Menu {
-            if Deposits.active(report).count > 1 { step("Combined credit", "square.stack.3d.up", "batch") }
-            if held.long("difference") > 0 { step("Use existing balance", "tray.and.arrow.down", "existing") }
+            if Deposits.active(report).count > 1 { step("One payment for several", "square.stack.3d.up", "batch") }
+            if held.long("difference") > 0 { step("Add one already in this balance", "tray.and.arrow.down", "existing") }
             if held.flag("onBudget") {
                 step("Exclude from budget", "minus.circle", "excludeBudget")
             } else {
@@ -225,7 +225,7 @@ private struct CertificatesStart: View {
             VStack(alignment: .leading, spacing: 16) {
                 DepositFigures(figures: [
                     DepositFigure(label: Deposits.locked, value: money(report["totals"].long("principal"), currency),
-                                  note: free > 0 && active.count > 1 ? "\(place) · \(String(localized: "\(loose) not linked"))" : place),
+                                  note: free > 0 && active.count > 1 ? "\(place) · \(String(localized: "\(loose) not in a category"))" : place),
                 ], large: true)
                 // A lone certificate's card says the rest itself.
                 if active.count > 1 {
@@ -301,8 +301,8 @@ private struct CertificateCard: View {
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 8)
-                if c.long("rate") > 0 {
-                    Text(Deposits.certificateRate(c.long("rate"))).font(.footnote.weight(.semibold)).monospacedDigit()
+                if let rate = Deposits.certificateRate(c) {
+                    Text(rate).font(.footnote.weight(.semibold)).monospacedDigit()
                         .padding(.horizontal, 9).padding(.vertical, 4)
                         .background(Color.insetBackground, in: Capsule())
                         .padding(.top, act == nil ? 0 : 6)
@@ -384,7 +384,7 @@ private struct CertificateCard: View {
             }
             if free > 0 {
                 let amount = money(free, currency)
-                Text(amounts: String(localized: "\(amount) not linked")).font(.footnote).foregroundStyle(Color.secondary)
+                Text(amounts: String(localized: "\(amount) not in a category")).font(.footnote).foregroundStyle(Color.secondary)
             }
         }
     }
@@ -415,7 +415,7 @@ private struct CertificatesEnd: View {
         let past = report.rows("certificates").filter { !$0["closed"].isNull }.sorted { $0.text("closed") > $1.text("closed") }
         let totals = report["totals"]
         let flows: [(String, Int64)] = [
-            (String(localized: "New Deposits"), totals.long("placed")), (String(localized: "Principal Returned"), totals.long("returned")),
+            (String(localized: "New certificates"), totals.long("placed")), (String(localized: "Principal Returned"), totals.long("returned")),
             (String(localized: "Profit paid out"), totals.long("distributed")), (String(localized: "Profit kept in"), totals.long("retained")),
             (String(localized: "Fees"), -totals.long("fees")),
         ].filter { $0.1 != 0 }

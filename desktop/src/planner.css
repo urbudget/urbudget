@@ -44,6 +44,10 @@
   align-items: center;
   gap: 6px;
 }
+/* The calendar's, in the title's row. */
+.calendar-back {
+  align-self: center;
+}
 .planner-title {
   flex: 1;
   min-width: 220px;
@@ -96,10 +100,11 @@
   gap: 16px;
 }
 
-/* Figures at the top: hairline-separated, as the budget's month figures. */
+/* Figures at the top: hairline-separated, as the budget's month figures. The five share a row, or
+   go three and two where that would cut their names, never one left on its own. */
 .plan-figures {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   margin: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -108,6 +113,7 @@
 }
 /* Hairlines between figures, across and down when they wrap; the outer ones fall under the edge. */
 .plan-figures > div {
+  flex: 1 1 clamp(18%, (860px - 100%) * 999, 30%);
   padding: 12px 16px;
   border-inline-start: 1px solid var(--border);
   border-top: 1px solid var(--border);
@@ -149,23 +155,35 @@
   color: var(--negative);
 }
 
+/* How the category stands, in the calendar's line over its squares. */
 .plan-notice {
   margin: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  padding: 12px 14px;
+  gap: 8px 10px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--zero-soft);
+  background: var(--surface);
 }
-.plan-notice.short {
-  background: var(--warning-soft);
-  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+.plan-notice > svg {
+  flex: none;
 }
-.plan-notice.fine {
-  background: var(--positive-soft);
+.plan-notice > span:not(.plan-notice-actions) {
+  flex: 1 1 260px;
+  color: var(--text-2);
+}
+.plan-notice strong {
+  font-weight: 600;
+  color: var(--text);
+}
+.plan-notice.short > svg {
+  color: var(--negative);
+}
+.plan-notice.fine > svg {
+  color: var(--positive);
 }
 .plan-notice-actions {
   display: flex;
@@ -234,6 +252,7 @@
 }
 .plan-table thead th {
   text-align: end;
+  padding-inline: 8px;
 }
 .plan-table tbody tr + tr > * {
   border-top: 1px solid var(--border);
@@ -266,6 +285,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.plan-calendar .plan-name,
+.plan-table .plan-name {
+  padding-inline: 14px 10px;
+}
+/* A group's row and its categories' are one height. */
+.plan-calendar tbody tr > * {
+  height: 36px;
+}
 /* The corner over the months' row as it slides: above the row's own pinned cells (z-index 1). */
 .plan-calendar thead th.plan-name,
 .plan-table thead th.plan-name {
@@ -293,8 +320,9 @@
   color: var(--muted);
 }
 .plan-name .link-button {
+  padding-inline: 0;
   color: var(--text);
-  font-weight: 500;
+  font-weight: 450;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -337,20 +365,16 @@
 }
 .plan-calendar td.num,
 .plan-table td.num {
-  text-align: end;
   font-variant-numeric: tabular-nums;
 }
-/* Later months, planned: in italics on a light hatch, as the calendar's squares are. */
-td.planned {
-  font-style: italic;
-  color: var(--text-2);
-  background-image: var(--hatch-line);
+.plan-table td.num {
+  min-width: 104px;
+  padding-inline: 14px;
+  text-align: end;
 }
-.plan-calendar,
-.plan-table,
-.plan-legend {
-  --hatch-line: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--text) 6%, transparent) 5px 6.5px);
-  --hatch-square: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--surface) 50%, transparent) 5px 7px);
+/* Later months, planned: quieter than what happened. */
+td.planned {
+  color: var(--text-2);
 }
 td.negative,
 td.negative .cell-edit {
@@ -433,7 +457,9 @@ td.negative .cell-edit {
   outline: 2px solid var(--accent);
 }
 .change-mark {
-  display: inline-block;
+  position: absolute;
+  inset-inline-start: 7px;
+  top: calc(50% - 3px);
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -471,35 +497,92 @@ td.negative .cell-edit {
   font-size: 12px;
   color: var(--muted);
 }
-/* What the squares show, said first and a little stronger than how to use them; it fades in anew at each switch. */
-.calendar-shows {
-  display: inline;
-  font-weight: 500;
-  color: var(--text-2);
-  animation: plan-fade-in 0.25s var(--ease);
-}
 @keyframes plan-fade-in {
   from {
     opacity: 0;
   }
 }
-.plan-group > * {
-  padding-top: 12px;
+/* How the months ahead stand, in one line over the squares, in the Budget page's card. */
+.calendar-outlook {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  animation: plan-fade-in 0.2s var(--ease);
+}
+.calendar-outlook > svg {
+  flex: none;
+}
+.calendar-outlook.fine > svg {
+  color: var(--positive);
+}
+.calendar-outlook.short > svg {
+  color: var(--negative);
+}
+.calendar-outlook strong {
+  font-weight: 600;
+}
+.calendar-outlook-names {
+  flex: 1 1 200px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.calendar-outlook-names button {
+  max-width: 100%;
+  height: 26px;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.calendar-outlook-names button:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+.calendar-outlook-names small {
+  margin-inline-start: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* A group: its name and totals on the Budget page's group row. */
+.plan-group > * {
+  background: var(--group-row);
+}
+.plan-calendar {
+  --group-row: color-mix(in srgb, var(--text) 4%, var(--surface));
 }
 .plan-group th {
-  font-size: 11.5px;
+  color: var(--text);
+  font-size: 13px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
 }
 .group-toggle {
   all: unset;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  max-width: 100%;
+}
+.group-toggle > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.group-toggle svg {
+  flex: none;
+  color: var(--muted);
 }
 .group-toggle:focus-visible {
   outline: 2px solid var(--accent);
@@ -533,9 +616,9 @@ td.negative .cell-edit {
   justify-content: center;
   width: 100%;
   min-width: 40px;
-  height: 24px;
+  height: 28px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 0 6px;
   cursor: pointer;
   background: var(--zero-soft);
@@ -586,39 +669,41 @@ td.negative .cell-edit {
 .group-bar:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none) {
   background: var(--cell);
 }
+/* A later month, planned: the same colour as an outline on a lighter tint of it. */
 .plan-cell.planned:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none),
 .group-bar.planned:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none) {
-  background: var(--hatch-square), color-mix(in srgb, var(--cell) 40%, var(--surface));
+  background: color-mix(in srgb, var(--cell) 35%, var(--surface));
 }
-/* A later month with no target: its grey is pale already, so it's mixed less, or it's barely there. */
-.plan-cell.planned.none,
-.group-bar.planned.none {
-  background: var(--hatch-square), color-mix(in srgb, var(--cell) 75%, var(--surface));
-}
-/* With figures: a soft tint for the state, the figure on it. */
+/* With figures: a soft tint for the state, the figure in its middle. */
 .plan-cell.figure {
   color: var(--text);
   min-width: 64px;
-  justify-content: flex-end;
 }
-/* In Arabic a figure keeps to the right, as the totals under it do (`[dir="rtl"] .num`). */
-[dir="rtl"] .plan-cell.figure {
-  direction: ltr;
-}
-/* The state's colour as an edge on a tint of it: the same colours as the squares with no figures
-   and the legend, quiet enough to read the figure on. */
 .plan-cell.figure:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none) {
-  background: color-mix(in srgb, var(--cell) 14%, var(--surface));
-  border-inline-start: 3px solid var(--cell);
+  --edge-color: transparent;
+  background: color-mix(in srgb, var(--cell) 20%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--edge-color);
+}
+.plan-cell.figure.planned:is(.funded, .underfunded, .overspent, .overfunded, .snoozed) {
+  --edge-color: color-mix(in srgb, var(--cell) 26%, var(--surface));
+  background: color-mix(in srgb, var(--cell) 7%, var(--surface));
 }
 .plan-cell.figure.none {
-  background: var(--zero-soft);
+  background: transparent;
+  color: var(--muted);
 }
-/* Right to left the edge is on the right, where the squares' months begin (the figure inside
-   reads left to right, so its own start is the left). */
-[dir="rtl"] .plan-cell.figure:is(.funded, .underfunded, .overspent, .overfunded, .snoozed, .none) {
-  border-inline-start: 0;
-  border-right: 3px solid var(--cell);
+/* No target: a dash; under the pointer, where one can be added, a plus. */
+.cell-nothing::before {
+  content: "–";
+}
+.plan-cell:is(:hover, :focus-visible) > .cell-nothing.adds::before {
+  content: "+";
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--accent);
+}
+.plan-cell.figure.none:not(:disabled):hover {
+  background: var(--hover);
 }
 .plan-cell.figure.overspent {
   color: var(--negative);
@@ -640,15 +725,9 @@ td.negative .cell-edit {
   align-items: center;
   gap: 5px;
   color: var(--snooze);
-  font-style: normal;
 }
-.plan-cell.figure.planned {
-  font-style: italic;
+.plan-cell.figure.planned:not(.overspent, .none) {
   color: var(--text-2);
-  background-image: var(--hatch-square);
-}
-.plan-cell.figure.planned.none {
-  background-image: var(--hatch-line);
 }
 .plan-calendar tfoot th,
 .plan-calendar tfoot td {
@@ -656,9 +735,6 @@ td.negative .cell-edit {
   color: var(--text-2);
   padding-block: 6px;
   font-size: 12px;
-}
-.plan-calendar tfoot td {
-  padding-inline-end: 12px;
 }
 .plan-calendar tfoot tr:first-child > * {
   border-top-color: var(--border-strong);
@@ -693,10 +769,10 @@ td.negative .cell-edit {
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
-/* Planned: the hatch the squares have, on a grey that shows it. */
+/* Planned: the outline the squares have, on a grey that shows it. */
 .plan-legend .plan-cell.planned {
-  background: var(--hatch-square), color-mix(in srgb, var(--text) 28%, var(--surface));
-  box-shadow: none;
+  background: color-mix(in srgb, var(--text) 9%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 34%, var(--surface));
 }
 
 /* A target cell's editor. */
@@ -794,7 +870,7 @@ td.negative .cell-edit {
 }
 .plan-list li {
   display: grid;
-  grid-template-columns: minmax(130px, auto) minmax(0, 1fr) auto;
+  grid-template-columns: 170px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   padding: 8px 14px;
@@ -811,12 +887,6 @@ td.negative .cell-edit {
 }
 .plan-list .num {
   font-variant-numeric: tabular-nums;
-}
-.plan-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
 }
 
 /* What's not applied yet, pinned to the bottom of the page. */
@@ -1109,18 +1179,13 @@ td.negative .cell-edit {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* A category's name opens its plan: underlined lightly and its arrow shown, before any hover. */
-.plan-open > span {
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--text) 25%, transparent);
-  text-underline-offset: 3px;
-}
 .plan-open:hover > span {
-  text-decoration-color: currentColor;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .plan-open svg {
   flex: none;
-  opacity: 0.4;
+  opacity: 0;
   transform: translateX(-3px);
   transition:
     opacity 0.15s var(--ease),
@@ -1138,27 +1203,22 @@ tr:hover .plan-open svg,
 [dir="rtl"] .plan-open:focus-visible svg {
   transform: scaleX(-1);
 }
-/* What the squares show on a line kept to one, so switching it never moves the grid; how to use
-   them under it, the same in every view. */
 .calendar-how {
-  margin: -4px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.calendar-how p {
   margin: 0;
-}
-.calendar-how .calendar-shows {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* The Plan page's target cells: plainly something to click. */
+.plan-table .target-row td {
+  padding: 5px;
+}
 .plan-table .target-row .cell-edit {
+  position: relative;
+  box-sizing: border-box;
+  justify-content: flex-end;
+  width: 100%;
+  min-height: 28px;
   margin: 0;
-  padding: 3px 7px;
+  padding: 3px 8px;
   border: 1px solid var(--border-strong);
   background: var(--surface);
   user-select: none;
@@ -1179,15 +1239,6 @@ tr:hover .plan-open svg,
 .plan-table .target-row .cell-edit.marked {
   border-color: var(--text);
   box-shadow: 0 0 0 1px var(--text);
-}
-.cell-pencil {
-  opacity: 0.4;
-  transition: opacity 0.12s var(--ease);
-}
-.cell-edit:hover .cell-pencil,
-.cell-edit:focus-visible .cell-pencil {
-  opacity: 1;
-  color: var(--accent);
 }
 .plan-table tbody tr:hover > * {
   box-shadow: inset 0 0 0 100vmax var(--cross);
@@ -1257,7 +1308,7 @@ tr:hover .plan-open svg,
 
 /* A month's (or months') target, changed where it's clicked. */
 .popover.month-editor {
-  max-height: min(560px, calc(100vh - 16px));
+  max-height: min(660px, calc(100vh - 16px));
   transform-origin: top center;
   animation: plan-editor-in 0.16s var(--ease);
 }
@@ -1378,14 +1429,90 @@ tr:hover .plan-open svg,
   font-size: 12px;
   color: var(--muted);
 }
-/* Snoozing the month or months open: a thing of its own, apart from changing their target. */
-.editor-snooze {
+/* What kind of target it is and when it's due: one row, its fields opening under it. */
+.editor-kind {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.editor-kind-toggle {
   display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 12px;
+  border: none;
+  border-radius: inherit;
+  background: none;
+  color: var(--text);
+  text-align: start;
+}
+.editor-kind-toggle:hover:not(:disabled) {
+  background: var(--hover);
+}
+.editor-kind-toggle > span {
+  flex: 1;
+  min-width: 0;
+}
+.editor-kind-toggle > svg {
+  flex: none;
+  color: var(--muted);
+}
+.editor-kind-chevron {
+  transition: transform 0.15s var(--ease);
+}
+.editor-kind.open .editor-kind-chevron {
+  transform: rotate(180deg);
+}
+.editor-fields {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border-top: 1px solid var(--border);
+  animation: plan-open-down 0.18s var(--ease);
+}
+.editor-fields label {
+  display: grid;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.editor-fields :is(select, input) {
+  width: 100%;
+}
+.editor-fields .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.editor-fields .form-grid > label:only-child {
+  grid-column: 1 / -1;
+}
+.editor-fields .form-grid > label {
+  align-content: end;
+}
+.editor-fields .link-button.danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  padding-inline: 0;
+}
+.editor-outcome > .secondary {
+  justify-self: stretch;
+  margin-top: 6px;
+}
+/* What else there is to do with the month: snooze it, open its plan, take its change away. The
+   buttons fill each line they're on, so both ends line up with what's over them. */
+.editor-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
-.editor-snooze button {
-  flex: 1;
+.editor-tools button {
+  flex: 1 1 auto;
   justify-content: center;
 }
 .stepper {
@@ -1399,8 +1526,12 @@ tr:hover .plan-open svg,
   height: 34px;
   font-size: 16px;
   font-weight: 600;
-  text-align: end;
+  text-align: center;
   font-variant-numeric: tabular-nums;
+}
+/* Centred between its buttons right to left too, where fields otherwise keep to the right. */
+[dir="rtl"] .stepper input[inputmode="decimal"] {
+  text-align: center;
 }
 .stepper .icon-button.bordered {
   width: 34px;
@@ -1464,6 +1595,14 @@ tr:hover .plan-open svg,
     background-color 0.25s var(--ease),
     color 0.25s var(--ease);
 }
+.editor-outcome:empty {
+  display: none;
+}
+.editor-outcome:not(.on) {
+  min-height: 0;
+  padding: 0;
+  background: none;
+}
 .editor-outcome.on {
   color: var(--text);
   background: var(--accent-soft);
@@ -1509,16 +1648,6 @@ tr:hover .plan-open svg,
     opacity: 0.45;
   }
 }
-.editor-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-inline-end: auto;
-}
-.plan-popover-actions .editor-links .link-button {
-  margin-inline-end: 0;
-}
-
 /* The changes not applied yet come up from the bottom; the day view opens down. */
 .draft-dock {
   animation: plan-dock-in 0.24s var(--ease);

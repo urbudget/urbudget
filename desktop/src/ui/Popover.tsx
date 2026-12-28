@@ -18,7 +18,8 @@ export const startEdge = (rect: DOMRect) => (getDirection() === "rtl" ? rect.rig
 
 /**
  * A floating panel attached to an anchor. It stays inside the window, flips above the
- * anchor when there is no room below, and closes on Escape or a click outside. A menu also
+ * anchor when there is no room below (and beside it, when there's none above either, so what it
+ * was opened from still shows), and closes on Escape or a click outside. A menu also
  * closes on a second press of its button, and when the window loses focus.
  */
 export function Popover({
@@ -28,6 +29,7 @@ export function Popover({
   placement = "bottom-start",
   matchWidth = false,
   focus = true,
+  focusNow = false,
   className = "",
   role = "dialog",
   modal = role === "menu",
@@ -42,6 +44,8 @@ export function Popover({
   matchWidth?: boolean;
   /** Move focus into the panel when it opens, and back when it closes. */
   focus?: boolean;
+  /** To its `data-autofocus` field at once, where typing opened it and goes on. */
+  focusNow?: boolean;
   className?: string;
   role?: string;
   /**
@@ -63,13 +67,14 @@ export function Popover({
   const [position, setPosition] = useState<{ left: number; top: number; minWidth?: number } | null>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  /** It went above its anchor this time it opened. */
+  /** It went above its anchor, or beside it, this time it opened. */
   const above = useRef(false);
+  const beside = useRef(false);
 
   useLayoutEffect(() => {
     if (!open) {
       setPosition(null);
-      above.current = false;
+      above.current = beside.current = false;
       return;
     }
     const place = () => {
@@ -103,6 +108,17 @@ export function Popover({
       if (top + h > innerHeight - margin || stays) top = Math.max(margin, rect.top - h - gap);
       if (top < margin) top = margin;
       above.current = top < rect.top;
+      // Taller than the room above and below: beside it, on the side it reads to if that has room.
+      const covers = top < rect.bottom && top + h > rect.top;
+      if (isRef(anchor) && !matchWidth && placement !== "right-start" && (covers || beside.current)) {
+        const after = rect.right + gap, before = rect.left - gap - w;
+        const side = (rtl ? [before, after] : [after, before]).find((x) => x >= margin && x + w <= innerWidth - margin);
+        beside.current = side !== undefined;
+        if (side !== undefined) {
+          left = side;
+          top = Math.max(margin, Math.min(rect.top, innerHeight - margin - h));
+        }
+      }
       left = Math.min(Math.max(margin, left), innerWidth - w - margin);
       setPosition({ left, top, minWidth: matchWidth ? rect.width : undefined });
     };
@@ -119,6 +135,12 @@ export function Popover({
       removeEventListener("scroll", place, true);
     };
   }, [open, anchor, placement, matchWidth]);
+
+  // Opened by typing (`focusNow`): its field has focus before the next key, rather than a frame later.
+  const placed = open && position !== null;
+  useLayoutEffect(() => {
+    if (placed && focusNow) ref.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
+  }, [placed, focusNow]);
 
   useEffect(() => {
     if (!open) return;

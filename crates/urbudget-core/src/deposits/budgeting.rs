@@ -290,12 +290,35 @@ pub(crate) fn category_usage(b: &Budget, id: &str) -> usize {
         .count()
 }
 
+/// The replacement rule's own step (`category_replace`). An earlier version doing the same leaves
+/// out what it can't read, a rate finer than a basis point, so this does too: the two must end up
+/// the same. `move_finer_rates` has moved those before.
 pub(crate) fn replace_category(
     b: &mut Budget,
     id: &str,
     replacement: Option<&str>,
 ) -> Result<(), String> {
     let mut rows = terms(b)?;
+    rows.iter_mut().for_each(|t| t.rate_ppm = None);
+    relink(&mut rows, id, replacement)?;
+    save(b, &rows);
+    Ok(())
+}
+/// Where a certificate has a finer rate, the category's certificates move here, rates and all, and
+/// the rule above finds none left to change. Whether there were any.
+pub(crate) fn move_finer_rates(b: &mut Budget, id: &str, replacement: Option<&str>) -> Result<bool, String> {
+    if category_usage(b, id) == 0 {
+        return Ok(false);
+    }
+    let mut rows = terms(b)?;
+    if rows.iter().all(|t| t.rate_ppm.is_none()) {
+        return Ok(false);
+    }
+    relink(&mut rows, id, replacement)?;
+    save(b, &rows);
+    Ok(true)
+}
+fn relink(rows: &mut [Term], id: &str, replacement: Option<&str>) -> Result<(), String> {
     for t in rows.iter_mut().filter(|t| t.pending()) {
         if t.category_id.as_deref() == Some(id) {
             t.category_id = replacement.map(str::to_owned);
@@ -319,6 +342,5 @@ pub(crate) fn replace_category(
         }
         validate_links(t)?;
     }
-    save(b, &rows);
     Ok(())
 }

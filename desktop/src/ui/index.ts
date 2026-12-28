@@ -18,7 +18,7 @@ export { ToastProvider, useToast, type ToastInput } from "./Toast";
 export { Tabs } from "./Tabs";
 export { TooltipLayer } from "./Tooltip";
 export { useVirtualRows } from "./virtual";
-export { usePinned } from "./pinned";
+export { usePinned, usePinnedBars } from "./pinned";
 export { HeaderSlot, HeaderSlotElements } from "./headerSlot";
 export { backShortcut, isBackKey, useBack } from "./back";
 export { Reveal, moving, useExit } from "./Reveal";

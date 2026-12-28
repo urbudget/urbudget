@@ -16,7 +16,8 @@ export type Patch = {
     upsert: Assignment[];
     delete: { month: string; categoryId: string }[];
   };
-  extras?: { set: Record<string, unknown>; delete: string[] };
+  /** `append`: a list that only grows, by its new rows after the first `from` (edit_history.rs). */
+  extras?: { set: Record<string, unknown>; delete: string[]; append?: Record<string, { from: number; rows: unknown[] }> };
 };
 const core = new Set([
   "schemaVersion",
@@ -150,6 +151,8 @@ export function apply(budget: Budget, patch: Patch): Budget {
   if (patch.extras) {
     for (const key of patch.extras.delete) delete next[key];
     Object.assign(next, patch.extras.set);
+    for (const [key, { from, rows }] of Object.entries(patch.extras.append ?? {}))
+      next[key] = [...((next[key] as unknown[] | undefined) ?? []).slice(0, from), ...rows];
   }
   return next;
 }

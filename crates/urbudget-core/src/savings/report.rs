@@ -127,7 +127,8 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
             credits.push(json!({"accountId":id,"name":a.name,"id":c.id,"date":c.date,"amount":c.amount,"destination":c.destination,"transactionId":c.transaction_id}));
         }
         for g in &plan.goals {
-            let cat = b.categories.iter().find(|c| c.id == g.id);
+            // A goal an earlier version left behind when its category was deleted.
+            let Some(cat) = b.categories.iter().find(|c| c.id == g.id) else { continue };
             let status = summary
                 .as_ref()
                 .and_then(|v| v.categories.iter().find(|c| c.id == g.id));
@@ -136,7 +137,7 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
                 .target
                 .or_else(|| status.map(|c| c.month_target).filter(|n| *n > 0));
             s.linked += available.max(0);
-            goals.push(json!({"accountId":id,"account":a.name,"categoryId":g.id,"category":cat.map_or(g.id.as_str(),|c|&c.name),
+            goals.push(json!({"accountId":id,"account":a.name,"categoryId":g.id,"category":cat.name,
                 "available":available,"target":target,"remaining":target.map(|n|(n-available).max(0)),
                 "progress":target.map(|n|((i128::from(available.max(0))*100/i128::from(n)).min(100)) as u32)}))
         }

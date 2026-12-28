@@ -597,3 +597,170 @@ fn says_plainly_when_simplefin_refuses() {
     assert_eq!(e, "SimpleFIN couldn't send your transactions (HTTP 302). Try again later.");
     assert_eq!(moved.seen.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn compact_bank_review_uses_approved_spending_and_imports_one_decision() {
+    let mut b = linked(budget(), "cash", json!({"id":"ACT-checking","from":"2026-10-01"}));
+    for day in 1..=5 {
+        let mut t = urbudget_core::test_support::purchase();
+        t.id = format!("past{day}");
+        t.date = format!("2025-02-{day:02}");
+        t.payee = "Grocery store".into();
+        b.transactions.push(t);
+    }
+    let review = reviews_compact(&b, &demo(), at("2026-10-18T12:00:00Z"), &utc());
+    let mut row = review[0].rows.iter().find(|r|r.row.amount == -4000).unwrap().row.clone();
+    let s = row.filing.as_ref().unwrap().suggestion.as_ref().unwrap();
+    assert!(s.automatic);
+    assert_eq!(s.matches, 5);
+    assert!(review[0].rows.iter().filter(|r|r.row.amount>0).all(|r|r.row.filing.is_none()));
+    row.reviewed_filing = serde_json::from_value(json!({"source":"history","categoryId":s.category_id})).unwrap();
+    let changed = apply(b, "cash", vec![Choice{row,action:"new".into(),match_id:None}]).unwrap();
+    let added = changed.transactions.iter().find(|t|t.amount == -4000).unwrap();
+    assert_eq!(added.splits[0].category_id.as_deref(),Some("food"));
+    assert_eq!(added.extra.get("approved"),Some(&json!(false)));
+}
+#[test]
+fn incomplete_account_must_not_be_marked_up_to_date() {
+    let b = linked(budget(), "cash", json!({"id":"A","from":"2026-09-01"}));
+    let data = set(json!({
+        "errlist":[{"code":"act.missingdata","msg":"Some transactions are missing.","account_id":"A"}],
+        "accounts":[{"id":"A","name":"Checking","currency":"USD","balance":"1240","transactions":[]}]
+    }));
+    let now = at("2026-10-18T12:00:00Z");
+    assert_eq!(messages(&data).len(), 1);
+    let r = reviews_compact(&b, &data, now, &utc());
+    let quiet = r[0].error.is_none() && r[0].rows.iter().all(|row| row.row.duplicate);
+    let updated = if quiet {
+        bank_import::synced_through(apply(b, "cash", vec![]).unwrap(), "cash", "2026-10-18").unwrap()
+    } else {
+        b
+    };
+    let next = plan(&updated, at("2026-10-19T12:00:00Z"), &utc()).unwrap()[0].0;
+    assert_eq!(next, at("2026-09-01T00:00:00Z"));
+    assert!(!quiet);
+}
+
+#[test]
+fn window_missing_at_end_must_not_look_complete() {
+    let fake = serve(|request, _| {
+        let start: i64 = query(request)["start-date"].parse().unwrap();
+        let accounts = if start < at("2026-10-01T00:00:00Z") {
+            json!([{"id":"A","name":"Checking","currency":"USD","balance":"100","transactions":[]}])
+        } else {
+            json!([])
+        };
+        (200, json!({"accounts":accounts}).to_string())
+    });
+    let access = Access::parse(&fake.url.replace("http://", "http://demo:secret@")).unwrap();
+    let now = at("2026-10-18T12:00:00Z");
+    let split = at("2026-10-01T00:00:00Z");
+    let d = run(download(
+        &http().unwrap(),
+        &access,
+        &[(at("2026-09-01T00:00:00Z"), split), (split, now)],
+    ))
+    .unwrap();
+    assert_eq!(fake.seen.lock().unwrap().len(), 2);
+    let b = linked(budget(), "cash", json!({"id":"A","from":"2026-09-01"}));
+    let r = reviews_compact(&b, &d, now, &utc());
+    assert!(r[0].error.is_some());
+}
+
+#[test]
+fn second_sync_respects_explicit_first_day() {
+    let b = linked(budget(), "cash", json!({"id":"ACT-checking","from":"2026-10-15"}));
+    let first = reviews_compact(&b, &demo(), at("2026-10-18T12:00:00Z"), &utc());
+    assert_eq!(first[0].rows.len(), 0);
+    let b = bank_import::synced_through(b, "cash", "2026-10-18").unwrap();
+    let next = reviews_compact(&b, &demo(), at("2026-10-19T12:00:00Z"), &utc());
+    assert_eq!(next[0].rows.len(), 0);
+}
+
+#[test]
+fn revised_amount_must_be_reviewed() {
+    let b = linked(budget(), "cash", json!({"id":"ACT-checking","from":"2026-10-01"}));
+    let now = at("2026-10-14T12:00:00Z");
+    let first = reviews(&b, &demo(), now, &utc());
+    let choices = first[0]
+        .rows
+        .iter()
+        .map(|row| Choice {
+            row: row.clone(),
+            action: "new".into(),
+            match_id: None,
+        })
+        .collect();
+    let b = bank_import::synced_through(apply(b, "cash", choices).unwrap(), "cash", "2026-10-14").unwrap();
+    let mut changed = demo();
+    changed.accounts[0].transactions[0].amount = "-48.00".into();
+    let next = reviews_compact(&b, &changed, now + 86400, &utc());
+    assert!(!next[0].rows.iter().all(|r| r.row.duplicate) || next[0].error.is_some());
+}
+
+#[test]
+fn generic_processor_with_clear_merchant_description() {
+    let mut b = linked(budget(), "cash", json!({"id":"ACT-checking","from":"2026-10-01"}));
+    for day in 1..=5 {
+        let mut t = urbudget_core::test_support::purchase();
+        t.id = format!("past{day}");
+        t.date = format!("2025-02-{day:02}");
+        t.payee = "Grocery store".into();
+        b.transactions.push(t);
+    }
+    let now = at("2026-10-18T12:00:00Z");
+    let score = |d: &AccountSet| {
+        let r = reviews_compact(&b, d, now, &utc());
+        let row = &r[0].rows[0].row;
+        row.category_id.is_some() || row.filing.as_ref().and_then(|f| f.suggestion.as_ref()).is_some()
+    };
+    let mut d = demo();
+    assert!(score(&d));
+    d.accounts[0].transactions[0].payee = Some("PayPal".into());
+    assert!(score(&d));
+    let r = reviews_compact(&b, &d, now, &utc());
+    let row = &r[0].rows[0].row;
+    assert_eq!(row.memo, "Grocery store\nLOCAL GROCER STORE #1133");
+    let filing = row.filing.as_ref().unwrap();
+    assert!(filing.group.is_none());
+    assert!(!filing.suggestion.as_ref().unwrap().automatic);
+    d.accounts[0].transactions[0].description = "Another merchant".into();
+    assert!(!score(&d));
+}
+
+#[test]
+fn opening_estimate_uses_the_balance_timestamp_and_never_acknowledges_gaps() {
+    let mut data = set(json!({"accounts":[{"id":"A","currency":"USD","balance":"90.00","balance-date":at("2026-10-03T12:00:00Z"),
+            "transactions":[{"id":"1","posted":at("2026-10-02T08:00:00Z"),"amount":"-10","description":"Pantry"},
+            {"id":"2","posted":at("2026-10-02T13:00:00Z"),"amount":"42","pending":true},
+            {"id":"3","posted":at("2026-10-04T13:00:00Z"),"amount":"5","description":"Return"}]},
+            {"id":"B","currency":"USD","balance":"21.00"}],
+        "errlist":[{"code":"act.missingdata","account_id":"B","msg":"Missing data"}],
+        "errors":["Missing data"]}));
+    let mut l: Link = serde_json::from_value(json!({"id":"A","from":"2026-10-01"})).unwrap();
+    let result = |l: &Link, set: &AccountSet| preview_of(&budget(), l, set, at("2026-10-05T12:00:00Z"), &utc());
+    let p = result(&l,&data).unwrap();
+    assert_eq!(p["openingBalance"],10000);
+    assert_eq!(p["count"],2);
+    assert_eq!(p["amount"],500);
+    l.flip_signs = true;
+    assert_eq!(result(&l,&data).unwrap()["openingBalance"],-10000);
+    data.accounts[0].balance_date = 0;
+    assert!(result(&l,&data).unwrap()["openingBalance"].is_null());
+    l.id = "B".into();
+    assert!(result(&l,&data).is_err());
+}
+
+#[test]
+fn quota_reminders_do_not_mask_connection_or_legacy_failures() {
+    let mut set = set(json!({
+        "accounts":[{"id":"a","conn_id":"first"},{"id":"b","conn_id":"second"}],
+        "errlist":[{"code":"gen.api","msg":"You're nearing your daily request limit."},
+            {"code":"conn.error","msg":"Login expired","conn_id":"second"}],
+        "errors":["Login expired","You're nearing your daily request limit."]
+    }));
+    assert!(incomplete(&set,&set.accounts[0],0).is_none());
+    assert_eq!(incomplete(&set,&set.accounts[1],0).as_deref(),Some("Login expired"));
+    set.errors.push(json!("Some transactions are missing"));
+    assert!(incomplete(&set,&set.accounts[0],0).is_some());
+}

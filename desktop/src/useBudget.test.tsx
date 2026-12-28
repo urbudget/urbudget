@@ -19,6 +19,7 @@ const mocked = vi.hoisted(() => ({
   libraryAction: vi.fn(),
   backup: vi.fn(),
   restoreBackup: vi.fn(),
+  restoreBackupFile: vi.fn(),
   editBudget: vi.fn(),
   undoBudget: vi.fn(),
   redoBudget: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 import { useBudget } from "./useBudget";
+import { setPref } from "./prefs";
 import { ReviewDeclined } from "./EditReview";
 import { SubcategoryManager, useAddSubcategory } from "./SubcategoryManager";
 import { AddSubcategoryField } from "./SubcategoryRows";
@@ -536,6 +538,16 @@ describe("autosave, conflicts and recovery", () => {
     expect(result.current.canUndo).toBe(true);
     expect(result.current.dirty()).toBe(false);
   });
+  it("restores one of the budget's own backups by its path, as one change Undo takes back", async () => {
+    const { result } = await start();
+    const path = "/test/backups/budget-20261019-100000-000000000.sqlite3";
+    const back = { ...budget, name: "As it was" };
+    mocked.restoreBackupFile.mockResolvedValue({ ...status, token: "2:1", budget: back, isNew: false, undoAvailable: true, redoAvailable: false });
+    await act(async () => result.current.restoreBackup(path));
+    expect(mocked.restoreBackupFile).toHaveBeenCalledWith(path, "0:1");
+    expect(result.current.budget).toEqual(back);
+    expect(result.current.canUndo).toBe(true);
+  });
   it("keeps the current budget when native restore rejects a stale or invalid backup", async () => {
     const { result } = await start();
     mocked.restoreBackup.mockRejectedValue(new Error("Invalid backup"));
@@ -879,6 +891,25 @@ describe("posting scheduled transactions", () => {
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     await settle();
     expect(posted()).toHaveLength(3);
+  });
+
+  it("enters nothing by itself when that's switched off, and what's due once it's on again", async () => {
+    localStorage.setItem("lb:prefs", JSON.stringify({ enterDue: false }));
+    const later = due("later", "2999-01-01").transaction;
+    engine.budget = { ...structuredClone(budget), transactions: [later], schedules: [due("rent", "2020-01-01")] };
+    engine.methods.saveTransaction = (b) => ({ ...b, transactions: [] });
+    engine.methods.applySchedules = (b) => ({ ...b, schedules: b.schedules!.map((s) => ({ ...s, nextDate: null })) });
+    const { result } = await start();
+    await settle();
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await settle();
+    expect(posted()).toHaveLength(0);
+    // One dated ahead still moves to Scheduled: that enters nothing.
+    expect(sent()).toEqual([[{ method: "saveTransaction", params: { transaction: later, through: "2026-10-20" } }]]);
+    act(() => setPref("enterDue", true));
+    await settle();
+    expect(posted()).toHaveLength(1);
+    expect(result.current.budget?.schedules?.[0].nextDate).toBeNull();
   });
 
   it("waits while Redo is available, so posting never takes it away", async () => {

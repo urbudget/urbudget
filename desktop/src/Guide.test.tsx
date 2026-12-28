@@ -630,3 +630,22 @@ it("a check-in step brings you back to the check-in once what it opened is put a
   act(() => checkinReturn.done());
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("uses Turkish casing in the glossary on an English system", async () => {
+  const { setPref, getPref } = await import("./prefs"); const initial = getPref("language");
+  setPref("language", "tr");
+  try {
+    vi.mocked(api.guideLearn).mockResolvedValueOnce({
+      ...learnContent,
+      glossary: [{...learnContent.glossary[0], term: "İşlem", text: "Hesap"}],
+    });
+    render(withActions(actions(), <LearnPage budget={budget} focus="glossary" toBudget={vi.fn()} />));
+    const input = await screen.findByRole("searchbox");
+    expect(screen.getByText("İşlem")).toBeTruthy();
+    fireEvent.change(input, {target: {value:"işlem"}});
+    expect(screen.getByText("İşlem")).toBeTruthy();
+  } finally {
+    cleanup();
+    setPref("language", initial);
+  }
+});

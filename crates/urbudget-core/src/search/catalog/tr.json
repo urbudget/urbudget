@@ -76,6 +76,18 @@
       "kazanılan faiz",
       "yatırım geliri"
     ],
+    "report.savings.balances": [
+      "birikim",
+      "birikim raporu",
+      "birikim hesapları",
+      "kazanılan birikim faizi",
+      "vadeli mevduatlar"
+    ],
+    "report.savings.liquidity": [
+      "likidite",
+      "şimdi harcayabileceğim para",
+      "mevduatta bloke para"
+    ],
     "report.forecast.forecast": [
       "tahmin",
       "yaklaşanlar",

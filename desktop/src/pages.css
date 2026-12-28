@@ -161,6 +161,18 @@
 .payee-recent .data-table td:last-child {
   padding-inline-end: 0;
 }
+/* A row opens its transaction, anywhere on it; the date is the button the keyboard has. */
+.payee-recent tr.opens {
+  cursor: pointer;
+}
+.payee-recent tr.opens:hover td {
+  background: var(--hover);
+}
+.payee-recent tr.opens .link-button {
+  margin-inline-start: -4px;
+  color: inherit;
+  font-weight: inherit;
+}
 @container (max-width: 440px) {
   .payee-recent .payee-account {
     display: none;

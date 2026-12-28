@@ -3,7 +3,7 @@ import { ChevronDown, Check, Link2, MoreHorizontal, Plus, UserPlus, Users } from
 import { engineCall } from "./engineCall";
 import { errorText } from "./format";
 import { Modal } from "./forms";
-import { t } from "./i18n";
+import { getLanguage, t } from "./i18n";
 import { QrImage, type Qr } from "./QrImage";
 import { BusySpinner, Menu, SlowSpinner, useToast, usePageData, type MenuItem } from "./ui";
 
@@ -221,7 +221,11 @@ export function Household({ email, unlocked, passAt, budgetId, sharingId, open, 
             <small>{[budget.info, budget.summary].filter(Boolean).join(" · ")}</small>
             {budget.about && <small>{budget.about}</small>}
             {budget.note && <small className="warning-text">{budget.note}</small>}
-            {budget.needsPlan && <button className="link-button" onClick={() => document.querySelector('[data-search-anchor="settings.billing"]')?.scrollIntoView({block: "center"})}>{t("View Sync plans")}</button>}
+            {budget.needsPlan && (
+              <button type="button" className="link-button" onClick={() => document.querySelector('[data-search-anchor="settings.billing"]')?.scrollIntoView({ block: "center" })}>
+                {t("View Sync plans")}
+              </button>
+            )}
           </span>
           <span className="sync-actions">
             {!mine && open && budget.id && budget.id !== budgetId && (
@@ -335,7 +339,7 @@ export function Household({ email, unlocked, passAt, budgetId, sharingId, open, 
       {step?.kind === "answer" && (
         <Modal title={t("{person} invited you", { person: step.preview.title })} close={() => { if (!busy) close(); }}>
           <p><strong>{step.preview.info}</strong><br />{step.preview.about}</p>
-          <p className="help" style={{whiteSpace:"pre-line",overflowWrap:"anywhere"}}>{step.preview.note}</p>
+          <p className="help household-note">{step.preview.note}</p>
           {failed}
           <div className="modal-actions">
             {[...step.preview.actions].reverse().map((a) => (
@@ -351,7 +355,7 @@ export function Household({ email, unlocked, passAt, budgetId, sharingId, open, 
 }
 
 function Avatar({ name }: { name: string }) {
-  return <span className="household-avatar" aria-hidden="true">{[...name.trim()][0]?.toUpperCase()}</span>;
+  return <span className="household-avatar" aria-hidden="true">{[...name.trim()][0]?.toLocaleUpperCase(getLanguage())}</span>;
 }
 
 function PersonRow({ person, busy, working, role, show, more }: {

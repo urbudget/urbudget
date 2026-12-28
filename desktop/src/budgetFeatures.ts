@@ -1,7 +1,15 @@
 import type { Budget } from "./types";
 
-// The engine enforces the same floor when an edit is committed. This keeps
-// unavailable editors out of menus but leaves upgraded budgets fully usable.
-type Format = Pick<Budget, "schemaVersion">;
-export const supportsPlans = (b?: Format | null) => (b?.schemaVersion ?? 2) >= 3;
-export const supportsDeposits = (b?: Format | null) => (b?.schemaVersion ?? 2) >= 5;
+// Per-window policy, never a field of the saved budget. A symbol survives
+// shallow patch copies but is invisible to JSON, exports and sync.
+const limit = Symbol("authoringLimit");
+type Format = Pick<Budget, "schemaVersion"> & { [limit]?: number };
+export function setAuthoringLimit(b: Format | null, reply: unknown, base?: Format) {
+  if (!b) return;
+  const r = reply as { authoringLimit?: unknown; snapshot?: { authoringLimit?: unknown } };
+  const value = r?.authoringLimit ?? r?.snapshot?.authoringLimit ?? base?.[limit];
+  if (typeof value === "number" && b[limit] !== value) b[limit] = value;
+}
+const writable = (b?: Format | null) => Math.max(b?.schemaVersion ?? 2, b?.[limit] ?? 0);
+export const supportsPlans = (b?: Format | null) => writable(b) >= 3;
+export const supportsDeposits = (b?: Format | null) => writable(b) >= 5;

@@ -112,6 +112,31 @@ it("can hide bars and target text independently without losing the available ind
   expect(document.querySelector(".budget-head .row-status")?.textContent).toBe("Target");
 });
 
+it("folds a group from the place its name keeps at the top without losing it", () => {
+  setup();
+  const name = screen.getByRole("rowheader", { name: /Essentials/ });
+  const band = name.closest<HTMLElement>(".group-row")!;
+  const card = band.parentElement!;
+  const page = card.closest<HTMLElement>(".budget-main")!;
+  const scrollBy = vi.fn();
+  page.scrollBy = scrollBy as typeof page.scrollBy;
+  const at = (el: HTMLElement, top: number) => (el.getBoundingClientRect = () => ({ top }) as DOMRect);
+  // Its name where its card starts: nothing to go back to.
+  at(card, 300);
+  at(band, 300);
+  fireEvent.click(within(band).getByRole("button", { name: /^Essentials/ }));
+  expect(band.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(within(band).getByRole("button", { name: /^Essentials/ }));
+  expect(scrollBy).not.toHaveBeenCalled();
+  // 120px of its categories have passed under its name.
+  at(card, 180);
+  fireEvent.click(within(band).getByRole("button", { name: /^Essentials/ }));
+  expect(scrollBy).toHaveBeenCalledWith(0, -120);
+  expect(band.getAttribute("aria-expanded")).toBe("false");
+  // What's folded is remembered: open again for the tests after this one.
+  fireEvent.click(within(band).getByRole("button", { name: /^Essentials/ }));
+});
+
 it("filters the plan to underfunded or overspent categories", () => {
   setup();
   const grid = screen.getByRole("grid", { name: "Monthly plan" });
@@ -432,6 +457,53 @@ it("creates, changes and removes a target from the inspector", async () => {
   expect(coffee().goal).toBeUndefined();
 });
 
+it("asks before another selection loses what was typed in the target editor", async () => {
+  setup();
+  const named = (name: string) => screen.getAllByRole("button").find((b) => b.textContent?.startsWith(name))!;
+  const inspector = screen.getByRole("complementary", { name: "Details" });
+  const amount = () => within(inspector).queryByLabelText("Amount") as HTMLInputElement | null;
+  const question = () => screen.queryByRole("dialog", { name: "Discard your changes?" });
+  const answer = (name: string) => fireEvent.click(within(question()!).getByRole("button", { name }));
+  const open = () => {
+    fireEvent.click(named("Coffee"));
+    fireEvent.click(within(inspector).getByRole("button", { name: /^(Edit|Create) target$/ }));
+  };
+  // Nothing typed: the click goes straight on, and the editor is closed.
+  open();
+  fireEvent.click(named("Groceries"));
+  expect(question()).toBeNull();
+  expect(within(inspector).getByRole("heading", { name: "Groceries" })).toBeTruthy();
+  expect(amount()).toBeNull();
+  open();
+  expect(amount()).toBeTruthy();
+  fireEvent.change(amount()!, { target: { value: "777" } });
+  const ways = [
+    () => fireEvent.click(named("Groceries")),
+    () => fireEvent.click(screen.getByRole("checkbox", { name: "Select Groceries" })),
+    () => fireEvent.click(screen.getByRole("checkbox", { name: "Select all categories" })),
+    () => fireEvent.click(within(inspector).getByRole("button", { name: "Clear selection" })),
+    () => fireEvent.keyDown(document.body, { key: "Escape" }),
+    () => fireEvent.click(screen.getByRole("button", { name: "Calendar" })),
+  ];
+  for (const leave of ways) {
+    leave();
+    answer("Keep editing");
+    expect(question()).toBeNull();
+    expect(within(inspector).getByRole("heading", { name: /^Coffee/ })).toBeTruthy();
+    expect(amount()!.value).toBe("777");
+  }
+  // The category it's open on: nothing to leave.
+  fireEvent.click(named("Coffee"));
+  expect(question()).toBeNull();
+  ways[0]();
+  answer("Discard");
+  expect(question()).toBeNull();
+  expect(within(inspector).getByRole("heading", { name: "Groceries" })).toBeTruthy();
+  // What was typed is gone, and its editor with it.
+  fireEvent.click(named("Coffee"));
+  expect(amount()).toBeNull();
+});
+
 it("shows this month's spending with no category as YNAB's Uncategorized row, overspent", () => {
   const { onOpenRegister } = setup(demoBudget(), { uncategorized: -2500, uncategorizedCredit: 0 });
   const row = screen.getByText("Uncategorized").closest('[role="row"]') as HTMLElement;
@@ -500,10 +572,10 @@ it("says how much spending needs a category, as the engine's one set counts it, 
   vi.mocked(api.needsCategory).mockResolvedValueOnce({ asOfDate: day, count: 2, amount: 9000, byAccount: { checking: 2 }, transactions: [] });
   const { onOpenRegister } = setup(demoBudget());
   expect(vi.mocked(api.needsCategory).mock.calls.at(-1)?.[1]).toBe(day);
-  const notice = await screen.findByRole("status");
-  await vi.waitFor(() => expect(notice.querySelector("strong")!.textContent).toBe("2 transactions need a category"));
-  expect(notice.textContent).toContain(`${money(9000, { symbol: true })} counts as overspending until they have one.`);
-  fireEvent.click(within(notice).getByRole("button", { name: "Review" }));
+  const card = screen.getByRole("region", { name: "Needs you" });
+  await within(card).findByText("2 transactions need a category");
+  expect(card.textContent).toContain(`${money(9000, { symbol: true })} counts as overspending until they have one.`);
+  fireEvent.click(within(card).getByRole("button", { name: "Review" }));
   expect(onOpenRegister).toHaveBeenCalledWith({ accountId: "all", needsCategoryOn: day });
 });
 
@@ -541,16 +613,54 @@ it("says there's no money in yet, not that it's all assigned, before any account
   expect(screen.getByText("All of it is assigned")).toBeTruthy();
 });
 
-it("leaves the note about future months to the Assigned ahead tip while it shows, but not a month that's short", async () => {
-  localStorage.clear();
-  vi.mocked(api.guideTip).mockResolvedValue({ id: "ahead", title: "Assigned ahead", text: "You've started on next month.", action: { kind: "learn", label: "Getting a month ahead" }, amounts: [], months: [] });
-  setup(demoBudget(), { futureAssigned: 5000, futureReadyToAssign: 0 });
-  expect(await screen.findByRole("region", { name: "Assigned ahead" })).toBeTruthy();
-  await vi.waitFor(() => expect(screen.queryByText(/Assigned to future months/)).toBeNull());
+it("lists what needs the person in one card, a row each, and has no card with nothing to say", async () => {
+  // Rent is 5.00 overspent (setup); two later months are short.
+  setup(demoBudget(), { futureShortfalls: [{ month: "2027-01", amount: 5000 }, { month: "2027-03", amount: 12000 }] });
+  const card = screen.getByRole("region", { name: "Needs you" });
+  expect([...card.querySelectorAll(".needs-row p")].map((p) => p.textContent)).toEqual([
+    `1 overspent category${money(500, { symbol: true })} to cover`,
+    `January 2027 is short by ${money(5000, { symbol: true })}Move money back from a future month.`,
+    `March 2027 is short by ${money(12000, { symbol: true })}Move money back from a future month.`,
+  ]);
+  // Its button opens the Overspent view.
+  fireEvent.click(within(card).getByRole("button", { name: "Show" }));
+  expect(screen.getByRole("tab", { name: /Overspent/ }).getAttribute("aria-selected")).toBe("true");
   cleanup();
-  setup(demoBudget(), { futureAssigned: 5000, futureReadyToAssign: -5000, futureShortfalls: [{ month: "2027-01", amount: 5000 }] });
-  await screen.findByRole("region", { name: "Assigned ahead" });
-  expect(screen.getByText(/is short by/)).toBeTruthy();
+  setup(demoBudget(), { categories: [] });
+  expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+});
+
+it("goes to the month that's short from its row", () => {
+  const onMonth = vi.fn();
+  render(
+    <ToastProvider>
+      <BudgetPage budget={demoBudget()} summary={engineSummary({ futureShortfalls: [{ month: "2027-02", amount: 100 }] })} month={month}
+        edit={vi.fn()} transform={vi.fn()} onEditorChange={vi.fn()} onEditCategory={vi.fn()} onMonth={onMonth} />
+    </ToastProvider>,
+  );
+  fireEvent.click(within(screen.getByRole("region", { name: "Needs you" })).getByRole("button", { name: "Show" }));
+  expect(onMonth).toHaveBeenCalledWith("2027-02");
+});
+
+it("says what's held for later months in Unassigned's own line, and leaves out the tip that says the same", async () => {
+  localStorage.clear();
+  const tip = (id: string, title: string) => ({ id, title, text: "Said once.", action: { kind: "learn" as const, label: "Learn more" }, amounts: [], months: [] });
+  vi.mocked(api.guideTip).mockResolvedValue(tip("ahead", "Assigned ahead"));
+  setup(demoBudget(), { futureAssigned: 5000, futureReadyToAssign: 0 });
+  await act(async () => {});
+  expect(screen.getByText(`${money(5000, { symbol: true })} is set aside for later months`).closest(".rta")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Assigned ahead" })).toBeNull();
+  cleanup();
+  // Rent is overspent: its row says it, so the tip about it waits, not put away for good.
+  vi.mocked(api.guideTip).mockResolvedValue(tip("overspendCarried", "Last month's overspending"));
+  setup();
+  await act(async () => {});
+  expect(screen.queryByRole("region", { name: "Last month's overspending" })).toBeNull();
+  expect(guideList("seen")).toEqual([]);
+  cleanup();
+  // With nothing overspent, it's a tip as any other.
+  setup(demoBudget(), { categories: [] });
+  expect(await screen.findByRole("region", { name: "Last month's overspending" })).toBeTruthy();
   vi.mocked(api.guideTip).mockResolvedValue(null);
 });
 

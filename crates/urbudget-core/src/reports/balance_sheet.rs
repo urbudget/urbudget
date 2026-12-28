@@ -457,7 +457,7 @@ pub fn read(b: &Budget, f: &Filter, today: Option<&str>) -> Result<BalanceSheet,
         broker,
         other: liquid - budget_cash - broker,
         show_broker: broker != 0 || portfolio.is_some(),
-        covered: coverage(budget_cash, report.spending, report.months.len().max(1) as i64),
+        covered: coverage(budget_cash, report.spending, report.figures.average_months.max(1) as i64),
     };
 
     let tracked: Vec<&AccountSpan> = portfolio.iter().flat_map(|p| &p.accounts).collect();

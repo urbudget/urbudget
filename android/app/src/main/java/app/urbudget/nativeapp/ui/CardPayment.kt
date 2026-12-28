@@ -77,6 +77,7 @@ internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONO
         if (quote != null && picked == null && quote.owed == 0L && quote.aside == 0L) keypad = true
     }
     retainEditorDraft(vm, "cardPayment", openedBudget, JSONObject().put("cardId", cardId).put("paymentId", paymentId).put("from", from).put("choice", choice).put("expression", pad.text).put("date", date).put("memo", memo))
+    val edited = changed(picked, selected, pad.text, date, memo)
     if (card == null) { close(); return }
     val pay = {
         runCatching {
@@ -93,8 +94,9 @@ internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONO
             toast(Words[R.string.card_paid_toast, money(amount, currency), card.text("name")], true)
         }.onSuccess { close() }.onFailure { error = it.message }
     }
-    UrSheet(close) {
-        SheetHeader(stringResource(R.string.loan_pay_title, card.text("name")), close, null, null, cancelFirst = true)
+    val leave = rememberLeave(edited, close)
+    UrSheet(leave) {
+        SheetHeader(stringResource(R.string.loan_pay_title, card.text("name")), leave, null, null, cancelFirst = true)
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ListCard {
                 @Composable

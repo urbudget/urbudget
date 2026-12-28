@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BankReviewRow
 import app.urbudget.nativeapp.BankReviewSummary
 import app.urbudget.nativeapp.R
@@ -83,14 +84,15 @@ internal fun LazyListScope.suggestedTransfers(rows: List<BankReviewRow>, decisio
 }
 
 /** Each row of a bank review, a card of its own: what the bank says, and what to do with it (add, match, skip). */
-internal fun LazyListScope.bankReviewRows(rows: List<BankReviewRow>, decisions: Map<Int, String>, enabled: Boolean, choose: (Int, String) -> Unit) {
+internal fun LazyListScope.bankReviewRows(rows: List<BankReviewRow>, decisions: Map<Int, String>, enabled: Boolean, filing: FilingEditor? = null, choose: (Int, String) -> Unit) {
+    if (filing?.available == true) item(key = "review:suggest") { SuggestCategories(filing.preference, pageItem(), enabled) }
     itemsIndexed(rows, key = { _, row -> "review:${row.key}" }, contentType = { _, _ -> "review-row" }) { index, row ->
-        BankReviewItem(row, row.decision(decisions[index]), enabled, pageItem().cardSegment(0, 1, cardFill()), false) { choose(index, it) }
+        BankReviewItem(row, row.decision(decisions[index]), enabled, pageItem().cardSegment(0, 1, cardFill()), false, filing, index, decisions) { choose(index, it) }
     }
 }
 
 @Composable
-internal fun BankReviewItem(row: BankReviewRow, decision: String, enabled: Boolean, modifier: Modifier, divider: Boolean, choose: (String) -> Unit) {
+internal fun BankReviewItem(row: BankReviewRow, decision: String, enabled: Boolean, modifier: Modifier, divider: Boolean, filing: FilingEditor? = null, index: Int = 0, decisions: Map<Int, String> = emptyMap(), choose: (String) -> Unit) {
     // Its choice stands out from the card it sits on, as a field in a ListCard does.
     CompositionLocalProvider(LocalFieldFill provides if (LocalSheet.current) ur.surface else ur.surface2) { Column(modifier) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -98,7 +100,7 @@ internal fun BankReviewItem(row: BankReviewRow, decision: String, enabled: Boole
                 Text(row.payee, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
                     color = if (row.locked) ur.muted else ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(row.amountText, Modifier.padding(start = 10.dp).spokenAmounts(row.amountText), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
-                    color = if (row.locked) ur.muted else if (row.amount > 0) ur.positive else ur.text, maxLines = 1)
+                    color = if (row.locked) ur.muted else if (row.amount > 0 && !AmountPrivacy.hidden) ur.positive else ur.text, maxLines = 1)
             }
             row.bankText?.let { Text(stringResource(R.string.bank_row_bank, it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             // Imported, a refund takes its purchase's category when it has none.
@@ -117,6 +119,10 @@ internal fun BankReviewItem(row: BankReviewRow, decision: String, enabled: Boole
                 val because = bankSuggestedBecause(row.reason)?.takeIf { row.suggested == "match" && decision == row.initial }
                 if (because != null) Text(stringResource(because), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 Box(Modifier.padding(top = 4.dp)) { Choice(stringResource(R.string.bank_what_to_do), decision, row.options) { if (enabled) choose(it) } }
+                // What a new purchase needs next: its category.
+                if (filing != null && row.source.has("filing")) AnimatedVisibility(decision == "new", enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    FilingRow(filing, index, decisions, enabled)
+                }
             }
         }
         if (divider) Hairline(start = 16.dp)

@@ -77,6 +77,20 @@ final class LoanMathTests: XCTestCase {
         Money.configure(budget: ["currency": "USD"])
     }
 
+    /// The Add account form's loan details: none typed saves none, and a rate alone asks for the payment.
+    func testANewLoansDetailsAreSavedOnlyWhenTyped() throws {
+        var draft = LoanDraft()
+        XCTAssertNil(try draft.newTerms(accountId: "car"))
+        draft.payment = "  "
+        draft.category = "transport"
+        XCTAssertNil(try draft.newTerms(accountId: "car"), "A category alone is no loan detail")
+        draft.rate = "6.5"
+        XCTAssertThrowsError(try draft.newTerms(accountId: "car")) { XCTAssertEqual($0.localizedDescription, "Enter the loan's monthly payment as a positive amount.") }
+        draft.payment = "300"
+        XCTAssertEqual(try draft.newTerms(accountId: "car"),
+                       ["categoryId": "transport", "annualRateBasisPoints": 650, "monthlyPayment": 30_000, "monthlyFees": 0, "rateHistory": []])
+    }
+
     func testRatesReadAndWriteAsTyped() throws {
         XCTAssertEqual(LoanMath.rateText(5125), "5.125")
         XCTAssertEqual(LoanMath.rateText(5000), "5")
@@ -379,6 +393,23 @@ final class LoanPaymentTests: XCTestCase {
         let record = try draft.terms(accountId: "car", saved: nil, requireCategory: false)
         snapshot = try await repository.command("loanSavePlan", ["accountId": "car", "terms": LoanDraft.termsEdit(record)])
         XCTAssertEqual(snapshot.budget?.rows("loans").first { $0.text("accountId") == "car" }?.long("monthlyPayment"), 50_000)
+    }
+
+    /// The Add account form's loan: the account and its details are one change.
+    func testANewLoanAccountIsSavedWithItsDetails() async throws {
+        let repository = try await TestLibrary.repository()
+        var snapshot = try await repository.create(name: "New loan", currency: "USD", sample: false)
+        var draft = LoanDraft()
+        draft.rate = "6.5"
+        draft.payment = "300"
+        let terms = try XCTUnwrap(try draft.newTerms(accountId: "car"))
+        snapshot = try await repository.commands([
+            ("accountCreate", ["id": "car", "name": "Car loan", "accountType": "autoLoan", "balance": 900_000, "balanceMode": "owed"]),
+            ("loanSavePlan", ["accountId": "car", "terms": terms]),
+        ])
+        let loan = try XCTUnwrap(snapshot.budget?.rows("loans").first { $0.text("accountId") == "car" })
+        XCTAssertEqual([loan.long("annualRateBasisPoints"), loan.long("monthlyPayment")], [650, 30_000])
+        XCTAssertEqual(snapshot.budget?.row("accounts", id: "car")?.long("openingBalance"), -900_000)
     }
 }
 

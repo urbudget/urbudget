@@ -102,11 +102,10 @@ function open(focus: { categoryId?: string; month?: string; origin?: "calendar" 
   const onSaved = vi.fn();
   const onFocus = vi.fn();
   const onClose = vi.fn();
-  const onEditTarget = vi.fn();
   // The month's rows carry each category's changes as the engine reads them; these are well formed.
   const summaries = new Map(b.categories.map((c) => [c.id, engineRow({ id: c.id, targetVersions: c.targetChanges })]));
-  render(<Planner budget={b} summaries={summaries} transform={transform} onSaved={onSaved} focus={focus} onFocus={onFocus} onClose={onClose} onEditTarget={onEditTarget} />);
-  return { transform, onSaved, onFocus, onClose, onEditTarget };
+  render(<Planner budget={b} summaries={summaries} transform={transform} onSaved={onSaved} focus={focus} onFocus={onFocus} onClose={onClose} />);
+  return { transform, onSaved, onFocus, onClose };
 }
 const bar = () => screen.findByRole("region", { name: "Changes not applied yet" });
 /**
@@ -430,7 +429,7 @@ it("moves between squares with the arrows, and Shift with them marks months to c
   expect((await screen.findByRole("dialog")).textContent).toContain("2 months");
 });
 
-it("moves a target by a sensible step with the arrows, and opens the past read-only", async () => {
+it("moves a target by a sensible step with the arrows", async () => {
   expect([stepFor(15000), stepFor(100000), stepFor(350000), stepFor(0)]).toEqual([1000, 5000, 20000, 1000]);
   expect([stepped(15000, true), stepped(15000, false), stepped(15500, true), stepped(500, false)]).toEqual([16000, 14000, 16000, 0]);
   open({});
@@ -441,20 +440,26 @@ it("moves a target by a sensible step with the arrows, and opens the past read-o
   expect((field as HTMLInputElement).value).toBe("160.00");
   fireEvent.keyDown(field, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: new RegExp(`^Insurance, ${monthName(at(0))}:`) }));
+});
+
+it("opens a month that's over read-only, and says from when its target can change", async () => {
+  api.budgetPlan.mockImplementation(async () => ({ ...PLAN, months: [month(-1, 0), ...PLAN.months] }));
+  open({});
+  await screen.findByRole("table");
+  fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: new RegExp(`^Insurance, ${monthName(at(-1))}:`) }));
   const past = await screen.findByRole("dialog");
   expect(within(past).queryByRole("textbox")).toBeNull();
-  expect(past.textContent).toContain(`Targets can change from ${monthName(at(1))}`);
+  expect(past.textContent).toContain(`This month is over. Its target can change from ${monthName(NOW)}.`);
 });
 
 it("sets a span's target, changes inside it too, and puts the target back after", () => {
   const changed = { ...insurance, targetChanges: [{ from: at(2), target: 30000, goal: null }] } as Category;
-  expect(setTarget(changed, at(1), at(3), 20000).map((d) => ("set" in d ? [d.set.from, d.set.target] : null))).toEqual([
+  expect(setTarget(changed, at(1), at(3), 20000, NOW).map((d) => ("set" in d ? [d.set.from, d.set.target] : null))).toEqual([
     [at(1), 20000],
     [at(2), 20000],
     [at(4), 30000],
   ]);
-  expect(setTarget(insurance, at(1), null, 20000)).toHaveLength(1);
+  expect(setTarget(insurance, at(1), null, 20000, NOW)).toHaveLength(1);
 });
 
 it("shows covering a shortfall in the plan while the pointer is over it", async () => {
@@ -601,6 +606,11 @@ it("goes back to where a plan was opened from: the calendar, or the Budget page"
   fireEvent.click(await screen.findByRole("button", { name: "Budget" }));
   expect(onClose).toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: "Back to the budget" })).toBeNull();
+  cleanup();
+  // The calendar's one way out, beside its title.
+  const calendar = open({});
+  fireEvent.click(await screen.findByRole("button", { name: "Back to the budget" }));
+  expect(calendar.onClose).toHaveBeenCalled();
 });
 
 it("shows a card's payment category's Activity, and leaves it out of the months' spending", async () => {
@@ -649,7 +659,7 @@ it("offers a filter only while it has categories, and says why months before the
 
 it("opens a plan at its top, and the calendar again where it was left", async () => {
   const at = (focus: { categoryId?: string }) => (
-    <Planner budget={budget} summaries={new Map()} transform={vi.fn()} onSaved={vi.fn()} focus={focus} onFocus={vi.fn()} onClose={vi.fn()} onEditTarget={vi.fn()} />
+    <Planner budget={budget} summaries={new Map()} transform={vi.fn()} onSaved={vi.fn()} focus={focus} onFocus={vi.fn()} onClose={vi.fn()} />
   );
   const { rerender, container } = render(at({}));
   await screen.findByRole("table");
@@ -660,16 +670,6 @@ it("opens a plan at its top, and the calendar again where it was left", async ()
   expect(page.scrollTop).toBe(0);
   rerender(at({}));
   expect(page.scrollTop).toBe(300);
-});
-
-it("opens this month's target on the Budget page from the month editor", async () => {
-  const { onEditTarget } = open({});
-  await screen.findByRole("table");
-  fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: new RegExp(`^Insurance, ${monthName(NOW)}:`) }));
-  const editor = await screen.findByRole("dialog");
-  fireEvent.click(within(editor).getByRole("button", { name: "Edit target" }));
-  expect(onEditTarget).toHaveBeenCalledWith("ins", NOW);
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 // Which entries count is the engine's (forecast_past.rs); the day view adds up its days.

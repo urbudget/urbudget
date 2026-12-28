@@ -90,7 +90,7 @@ internal fun SavedViewsSheet(ui: SavedViewsUi, budget: JSONObject, state: SavedV
     }
     naming?.let { mode ->
         var name by remember(mode) { mutableStateOf(if (mode == "rename") open?.name.orEmpty() else "") }
-        FormDialog(stringResource(if (mode == "rename") R.string.views_rename_title else R.string.views_save_title), { naming = null },
+        FormDialog(stringResource(if (mode == "rename") R.string.views_rename_title else R.string.views_save_title), rememberLeave(changed(name)) { naming = null },
             confirm = stringResource(if (mode == "rename") R.string.views_rename_confirm else R.string.common_save), enabled = name.isNotBlank(), onConfirm = {
                 if (mode == "rename" && open != null) SavedViews.rename(ui.store, scope, open.id, name)
                 else setCurrent(SavedViews.save(ui.store, scope, name.take(80), state, names).id)

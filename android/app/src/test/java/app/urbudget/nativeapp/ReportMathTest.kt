@@ -546,6 +546,20 @@ class ReportMathTest {
         assertTrue(view.wholeBudget)
     }
 
+    @Test fun theForecastSaysWhatItLeavesOutAndWhy() {
+        fun view(more: String) = forecastView(parseForecast(JSONObject("""{"balances":{"b1":100000},"recentSpending":0,"events":[]$more}""")),
+            parseReportBudget(budget(), today), 3, today)
+        fun missing(more: String) = view(more).missing.map { line -> line.filterNot { it in '\u2066'..'\u2069' } }
+        assertEquals(emptyList<String>(), missing(""))
+        assertNull(view("").incomplete)
+        // A certificate that pays into a closed account: its money arrives nowhere the forecast can count.
+        assertEquals(listOf("Certificate 3 pays into Old savings, which is closed, so its money is missing here."),
+            missing(""","closedPayouts":[{"name":"Certificate 3","destination":"Old savings"}]"""))
+        // A loan that couldn't be projected is said apart, with what's due.
+        val both = view(""","incomplete":true,"closedPayouts":[{"name":"Certificate 3","destination":"Old savings"}]""")
+        assertEquals("A planned loan couldn't be projected, so its payments are missing here." to 1, both.incomplete to both.missing.size)
+    }
+
     @Test fun scheduledSpendingWithNoCategoryNeedsOneAndMoneyInAndOutOfUnassignedIsItsOwn() {
         // The gym has no category: it needs one. The salary and a payment taken from Unassigned are Unassigned's.
         val data = parseForecast(JSONObject("""{"balances":{"b1":100000},"recentSpending":30000,"events":[
@@ -557,6 +571,15 @@ class ReportMathTest {
         val rows = forecastView(data, parseReportBudget(budget(), today), 3, today).rows
         assertEquals(listOf(true, false, false), rows.map { it.detail.endsWith(Words[R.string.category_needed]) })
         assertEquals(listOf(false, true, true), rows.map { it.detail.endsWith(Words[R.string.category_unassigned]) })
+    }
+
+    @Test fun moneyThatHasNotArrivedIsExpectedNotEntered() {
+        // Savings interest to come and a payment dated ahead: neither is a schedule's, and only one is entered.
+        val data = parseForecast(JSONObject("""{"balances":{"b1":100000},"recentSpending":0,"events":[
+            {"date":"2026-10-22","amount":900,"payee":"Estimated savings interest","accountId":"b1","expected":true},
+            {"date":"2026-10-23","amount":-6000,"payee":"Gym","accountId":"b1","categoryId":"c1"}],
+            "comingUp":[{"date":"2026-10-22","amount":900,"event":0,"balance":100900},{"date":"2026-10-23","amount":-6000,"event":1,"balance":94900}]}"""))
+        assertEquals(listOf("Estimated savings interest · expected", "Gym · entered"), forecastView(data, parseReportBudget(budget(), today), 3, today).rows.map { it.title })
     }
 
     /** Review 6 (A6-F51): a scheduled transfer with no payee is named as the register names it, in Coming up and Due now alike. */
@@ -590,6 +613,16 @@ class ReportMathTest {
         val typed = data.copy(ahead = data.ahead.copy(everyday = 100, everydayTyped = true))
         val edited = forecastView(typed, parseReportBudget(budget(), today), 3, today)
         assertEquals("Use the suggested 290.00" to "Typed by you, and kept with the budget.", edited.suggestion to edited.help)
+    }
+
+    @Test fun anAverageSaysHowManyMonthsItsOverOnlyWhenTheReportShowsMore() {
+        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"))), today)
+        fun report(over: Int) = data(listOf("2026-08", "2026-09", "2026-10").map { month(it, spending = 30000, categories = mapOf("c1" to 30000L), groups = mapOf("Food" to 30000L)) },
+            figures = ReportFigures(spendingPerMonth = 45000, averageMonths = over, averages = ReportAverages(groups = mapOf("Food" to 45000L))))
+        assertEquals("450.00 a month · over 2 months", incomeExpenseView(report(2), ctx, someCategories = false).tiles[1].note)
+        assertEquals("450.00 a month", incomeExpenseView(report(3), ctx, someCategories = false).tiles[1].note)
+        assertEquals("over 2 months", categoryView(report(2), ctx, null, today).tiles[1].note)
+        assertNull(categoryView(report(3), ctx, null, today).tiles[1].note)
     }
 
     @Test fun incomeAgainstExpenseMatchesTheDesktopTiles() {

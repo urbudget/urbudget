@@ -330,7 +330,7 @@ internal fun AddSubcategoryDialog(category: JSONObject, budget: JSONObject, vm: 
     // A new one's id, allocated once per name: a retry after a failure is the same subcategory, never a second.
     var pending by remember { mutableStateOf("" to newSubcategoryId()) }
     var sending by remember { mutableStateOf(false) }
-    FormDialog(stringResource(R.string.subcategory_new), close, stringResource(R.string.common_add), enabled = name.isNotBlank() && !sending, onConfirm = {
+    FormDialog(stringResource(R.string.subcategory_new), rememberLeave(changed(name), close), stringResource(R.string.common_add), enabled = name.isNotBlank() && !sending, onConfirm = {
         val trimmed = name.trim()
         if (trimmed.isNotEmpty() && !sending) {
             if (pending.first != trimmed) pending = trimmed to newSubcategoryId()

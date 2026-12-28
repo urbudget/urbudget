@@ -1,3 +1,4 @@
+import { SuggestedNotice } from "./BankCategories";
 import { supportsDeposits } from "./budgetFeatures";
 import {
   cloneElement,
@@ -15,7 +16,7 @@ import {
 import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronDown, ChevronRight, CircleCheck, Copy, CornerDownLeft, CreditCard, HandCoins, Info, Landmark, Pause, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
 import { transferView, type TransferView } from "./transfers";
 import { api } from "./bridge";
-import { schedulesStep, step, transactionStep, workflow, type Step } from "./steps";
+import { enterDueStep, schedulesStep, step, transactionStep, workflow, type Step } from "./steps";
 import type { Transform } from "./useBudget";
 import { errorText, exactMoney, formatDate, money, tone } from "./format";
 import { Menu, SlowSpinner, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
@@ -52,7 +53,8 @@ import {
   type EditorField,
 } from "./TransactionRow";
 import { FlagNamesDialog } from "./FlagNames";
-import { ScheduleDialog } from "./forms";
+import { ScheduleDialog, type ScheduleStart } from "./forms";
+import { RepeatingPayments } from "./Repeating";
 import { SchedulesModal, useScheduledFigures } from "./SchedulesModal";
 import { withoutHint } from "./payeeChoice";
 import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
@@ -202,19 +204,21 @@ export function saveTransaction(t: Transaction, repeat?: string, original?: Tran
 }
 /**
  * Saves a schedule (ScheduleDialog). One that's due, dated today or earlier, is entered at
- * once, as the app would within the minute; a one-time one is then done.
+ * once, on its own dates; a one-time one is then done.
  */
 export function saveSchedule(s: Schedule): Step[] {
   const saved = workflow({ type: "saveSchedule", schedule: s });
   if (s.paused || !s.nextDate || s.nextDate > today()) return [saved];
-  return [saved, schedulesStep(today(), null, false)];
+  return [saved, enterDueStep(s.id)];
 }
 /** A scheduled transaction's toast: when it's entered, and how often (`repeat`). */
 const scheduledFor = (date: string, repeat?: string) => {
   const often = repeat && t(frequencies[repeat] ?? repeat).toLowerCase();
   return often
     ? t("Scheduled {often} from {date}.", { often, date: formatDate(date) })
-    : t("Scheduled for {date}. It's entered on that day.", { date: formatDate(date) });
+    : getPref("enterDue")
+      ? t("Scheduled for {date}. It's entered on that day.", { date: formatDate(date) })
+      : t("Scheduled for {date}.", { date: formatDate(date) });
 };
 /** What saving `tx` scheduled, for its toast; empty when it was simply saved. */
 export function scheduledMessage(tx: Transaction, repeat?: string) {
@@ -427,6 +431,7 @@ export function TransactionsPage({
   onEditorChange?: (open: boolean) => void;
   /** Opens the assistant with these transactions attached. */
   onAsk?: (ids: string[]) => void;
+  onNeedsCategory?: () => void;
   views?: ViewScope | null;
   onOpenView?: (accountId: string, filter: RegisterFilter) => void;
 }) {
@@ -629,6 +634,7 @@ export function Register({
   available,
   undo,
   onAsk,
+  onNeedsCategory,
   lead,
   onOpenTransfer,
   views,
@@ -639,6 +645,8 @@ export function Register({
   edit: Edit;
   transform: Transform;
   onAsk?: (ids: string[]) => void;
+  /** Opens the purchases that need a category, to file them together. */
+  onNeedsCategory?: () => void;
   /** Opens the full dialog for a transaction the row editor can't handle. */
   onEdit: (t: Transaction) => void;
   /** Opens the full dialog for a new transaction, with its draft and repeat choice. */
@@ -677,7 +685,7 @@ export function Register({
   // The Scheduled button's list, and the editor for one schedule (`schedule` left out: a new one).
   const [schedulesOpen, setSchedulesOpen] = useState(false);
   const { readOnly, canManage } = useBudgetAccess();
-  const [scheduleEditor, setScheduleEditor] = useState<{ schedule?: Schedule } | null>(null);
+  const [scheduleEditor, setScheduleEditor] = useState<{ schedule?: Schedule; start?: ScheduleStart } | null>(null);
   const onEditSchedule = (schedule?: Schedule) => { if (!readOnly) setScheduleEditor({ schedule }); };
   const [namingFlags, setNamingFlags] = useState(false);
   // The expense whose Reimburse dialog is open, and a row's right-click menu.
@@ -1085,16 +1093,25 @@ export function Register({
   const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
   const undoable = (message: string) =>
     toast({ message, action: undo ? { label: t("Undo"), onClick: undo } : undefined });
-  const run = async (operation: string, value: string | null, message: string, subcategoryId?: string | null) => {
+  const run = async (operation: string, value: string | null, message: string, subcategoryId?: string | null, on = chosen) => {
     if (readOnly) return;
     try {
-      await transform([workflow({ type: "bulk", ids: chosen, operation, value, accountId, ...(subcategoryId ? { subcategoryId } : {}) })]);
+      await transform([workflow({ type: "bulk", ids: on, operation, value, accountId, ...(subcategoryId ? { subcategoryId } : {}) })]);
       undoable(message);
       if (operation === "duplicate") setSelected(new Set());
     } catch (e) {
       fail(e);
     }
   };
+  // While Needs approval lists what's waiting: all of it, not only the rows chosen.
+  const waiting = useMemo(
+    () => (!readOnly && filters.terms.some((term) => term.field === "approval") ? ids.filter((id) => existing.get(id)?.approved === false) : []),
+    [readOnly, filters.terms, ids, existing],
+  );
+  const approveAll = () =>
+    void run("approve", "", t("Approved {transactions}.", {
+      transactions: tn(waiting.length, "{count} transaction", "{count} transactions", { count: formatCount(waiting.length) }),
+    }), null, waiting);
   const exportListed = async () => {
     if (!canManage) return;
     if (stale) return;
@@ -1688,6 +1705,7 @@ export function Register({
           onSync={onSync}
           onExport={() => void exportListed()}
           upcoming={upcoming.length}
+          onApproveAll={waiting.length ? approveAll : undefined}
           onSchedules={() => setSchedulesOpen(true)}
           showUpcoming={showUpcoming}
           onShowUpcoming={setShowUpcoming}
@@ -1716,6 +1734,9 @@ export function Register({
             />
           )}
         />
+        {onNeedsCategory && (
+          <SuggestedNotice budget={budget} wanted={all && !readOnly && filters.terms.some((term) => term.field === "categorization")} onOpen={onNeedsCategory} />
+        )}
       </div>
       {/* The scroll area runs from the top of the page to the window's edge, under the pinned
           balances and toolbar, so its scrollbar runs the page's full height outside the table. */}
@@ -2139,12 +2160,14 @@ export function Register({
           onSkip={(u) => void schedule(u, true)}
           onPause={pauseSchedule}
           onDelete={deleteSchedule}
+          found={!readOnly && <RepeatingPayments budget={budget} accountId={all ? undefined : accountId} onSchedule={(start) => setScheduleEditor({ start })} />}
         />
       )}
       {scheduleEditor && (
         <ScheduleDialog
           budget={budget}
           schedule={scheduleEditor.schedule}
+          start={scheduleEditor.start}
           defaultAccount={all ? undefined : accountId}
           save={(s) => storeSchedule(s, !scheduleEditor.schedule)}
           close={() => setScheduleEditor(null)}

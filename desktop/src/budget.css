@@ -1,8 +1,9 @@
 /* Budget page. Imported by BudgetPage.tsx. */
 /* ---------- Budget ---------- */
 /* The budget column scrolls as one, so its scrollbar runs the column's full height beside the
-   inspector. The summary and view tabs stay pinned at its top (like YNAB), and the table's
-   header and total stick while the rows scroll between them. */
+   inspector. Two bars, the summary and the toolbar, stay at its top (like YNAB), and the table's
+   header and total stick, while what's between them scrolls: the cards of what needs the person
+   too, so the bars never take the room the categories need. */
 .budget-layout {
   position: relative;
   display: grid;
@@ -20,41 +21,79 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  /* With the scrollbar, the gap on the right equals the margin on the left. */
-  padding-block: 0 var(--gutter);
+  /* With the scrollbar, the gap on the right equals the margin on the left. The bars and the
+     total keep their own distance from its top and bottom. */
+  --page-end: var(--gutter);
   padding-inline: var(--gutter) calc(var(--gutter) - var(--scrollbar-size));
   overflow: auto;
   /* Always there, so the margins hold on a Mac too (see .page-scroll). */
   overflow-y: scroll;
   container-type: inline-size;
 }
-/* When the budget column is narrow (a small window or a wide sidebar), the view tabs get their
-   own row instead of being squeezed. */
-@container (max-width: 780px) {
-  .budget-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .budget-toolbar .tabs {
-    grid-column: 1 / -1;
-    justify-self: start;
-  }
-}
 .budget-main > * {
   flex: none;
 }
-/* Painted with the page's background, so rows scrolling up pass under it unseen. */
-.budget-pinned {
-  position: sticky;
-  top: 0;
-  z-index: 3;
+/* All of the page: as wide as the column, or as the table where even its least width is wider and
+   the page scrolls sideways. The bars can only stay put within what holds them, so it's this. */
+.budget-sheet {
   display: flex;
   flex-direction: column;
-  padding-top: var(--gutter);
-  background: var(--bg);
+  min-width: max(100%, var(--table-width));
+  /* The table's columns, and the least they come to: the name (with its target), the three amounts,
+     and the same edge at both ends. A row's own box is set in from its card's sides (--inset), its
+     name starts an edge into it and its Available pill stops an edge before its end. What a row
+     offers on hover sits in the middle of the edges: its box in one, its menu in the other. An
+     amount's column is its widest amount (BudgetPage measures them) and the room its cell needs
+     around it: padding, and the Assigned history button or the Available mark. */
+  --inset: 4px;
+  --edge: 32px;
+  --name-min: 150px;
+  --cell-pad: 10px;
+  --assigned-room: 44px;
+  --activity-room: 24px;
+  --available-room: 50px;
+  --assigned-min: 116px;
+  --activity-min: 104px;
+  --available-min: 116px;
+  --assigned-column: max(var(--assigned-min), var(--assigned-width, 0px) + var(--assigned-room));
+  --activity-column: max(var(--activity-min), var(--activity-width, 0px) + var(--activity-room));
+  --available-column: max(var(--available-min), var(--available-width, 0px) + var(--available-room));
+  --budget-columns: var(--edge) minmax(var(--name-min), 1fr) var(--assigned-column) var(--activity-column) var(--available-column) var(--edge);
+  --table-width: calc(2 * (var(--inset) + var(--edge)) + var(--name-min) + var(--assigned-column) + var(--activity-column) + var(--available-column));
 }
-.budget-pinned > .notice,
-.budget-pinned > .reveal > div > .notice {
-  margin: 0 0 10px;
+.budget-sheet > * {
+  flex: none;
+}
+/* What's above the table is as wide as the column shows, however wide the table is, and stays
+   there while the page scrolls sideways. */
+.budget-bar,
+.budget-notices {
+  position: sticky;
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  width: 100cqi;
+}
+/* A bar also stays at the top, under those before it (usePinnedBars). */
+.budget-bar {
+  top: var(--bar-top, 0px);
+  z-index: 3;
+}
+/* What scrolls up passes under a bar unseen: the page's background, over the column's margins too,
+   where a table wider than the page shows. It starts 2px up, as a bar can land between pixels. In
+   the space under a bar's cards it fades, rather than being cut where there's nothing to see; the
+   toolbar's own background fills that space once it's up against them. */
+.budget-bar::before {
+  --bar-fade: 10px;
+  position: absolute;
+  inset-block: -2px 0;
+  inset-inline: calc(-1 * var(--gutter)) calc(var(--scrollbar-size) - var(--gutter));
+  z-index: -1;
+  background: linear-gradient(var(--bg) calc(100% - var(--bar-fade)), transparent);
+  content: "";
+}
+.budget-toolbar::before {
+  --bar-fade: 0px;
+  inset-block-start: -10px;
 }
 /* A category's Available pill fades to another month's colour. */
 .available {
@@ -67,8 +106,72 @@
     transition: none;
   }
 }
-/* Spending that needs a category (uncategorized.ts): the attention colour the register's labels
-   use, as a faint wash with a hairline of it, the count, what it costs, and the way to them. */
+/* What needs the person, under Unassigned (NeedsYou.tsx): one card as the others are, a line each,
+   with a hairline between them. Only a row's mark has its colour. */
+.needs-you {
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+/* A row comes and goes in its own reveal, or stands alone where nothing moves. */
+.needs-you > * + * {
+  border-top: 1px solid var(--border);
+}
+.needs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding-block: 5px;
+  padding-inline: 12px 8px;
+}
+.needs-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+.needs-icon.negative {
+  background: var(--negative-soft);
+  color: var(--negative);
+}
+.needs-icon.attention {
+  background: color-mix(in srgb, var(--attention) 18%, var(--surface));
+  color: var(--attention-ink);
+}
+.needs-icon.warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+/* The detail sits beside the title, or under it where they don't both fit. */
+.needs-row > p {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+  margin: 0;
+}
+.needs-row strong {
+  font-weight: 600;
+}
+.needs-row > p > span {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.needs-row > .link-button {
+  flex: none;
+  gap: 1px;
+}
+[dir="rtl"] .needs-row > .link-button > svg {
+  transform: scaleX(-1);
+}
+/* Over the register's list of what needs a category (SuggestedNotice): the attention colour its
+   labels use, as a faint wash with a hairline of it, how many, and the way to them. */
 .needs-banner {
   display: flex;
   align-items: center;
@@ -123,26 +226,35 @@
   outline: 2px solid var(--attention-ink);
   outline-offset: 2px;
 }
+/* The month at a glance: what's unassigned, and its figures in a card beside it that ends where the
+   table does. Where they don't fit one line, each takes one of its own. */
 .summary-strip {
+  /* Over the toolbar, which can pass a pixel under it. */
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 24px;
-  margin-bottom: 14px;
+  gap: 10px;
+  padding-block: var(--gutter) 12px;
 }
+/* A bar only where the page is narrow (below). */
+.rta-bar {
+  display: contents;
+}
+/* The hint goes under the figure, or to the far end where the button has a line to itself. */
 .rta {
-  border: none;
-  color: inherit;
-  text-align: start;
-  cursor: pointer;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 200px;
+  flex: 1 0 200px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1px 12px;
   padding: 10px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--zero-soft);
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
   transition:
     box-shadow 0.12s var(--ease),
     transform 0.06s var(--ease);
@@ -150,13 +262,23 @@
 .rta:active {
   transform: translateY(1px);
 }
-.rta > span {
+.rta-figure {
+  display: flex;
+  flex: 1 0 150px;
+  flex-direction: column;
+  gap: 1px;
+}
+.rta-figure > span {
   color: var(--text-2);
 }
 .rta strong {
   font-size: 20px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+}
+.rta .rta-hint {
+  color: var(--text-2);
+  font-size: 11.5px;
 }
 .rta.positive {
   border-color: color-mix(in srgb, var(--positive) 22%, transparent);
@@ -172,76 +294,175 @@
 .rta.negative strong {
   color: var(--negative);
 }
-/* The month's figures, separated by hairlines. Each has its line before it, and the first of a row
-   has its own cut off with the 21px it takes, so a row they wrap to starts level with the one above. */
+/* The month's figures share the card evenly, a hairline between them. Each has its line before it,
+   and the first of a row has its own cut off with the pixel it takes. */
 .stats {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
+  flex: 999 0 0;
+  align-items: center;
+  min-width: max-content;
   margin: 0;
-  margin-inline-start: -21px;
-  clip-path: inset(-4px -4px -4px 21px);
-}
-.stats:dir(rtl) {
-  clip-path: inset(-4px 21px -4px -4px);
+  padding: 6px 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 .stats div {
-  padding-inline-start: 20px;
-  border-inline-start: 1px solid var(--border);
   display: flex;
+  flex: 1 0 auto;
   flex-direction: column;
+  margin-inline-start: -1px;
+  padding: 4px 14px;
+  border-inline-start: 1px solid var(--border);
 }
 .stats dd {
   /* The widest of the month's figures (BudgetPage), so a figure gaining a digit moves nothing. */
   min-width: var(--stat-width, 0px);
   margin: 2px 0 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.rta .rta-hint {
-  color: var(--text-2);
-  font-size: 11.5px;
-}
+/* Beside the month in the page header, giving way to what's around it. */
 .month-note {
-  width: 100%;
+  flex: 0 1 240px;
+  width: 240px;
+  min-width: 72px;
 }
-/* One grid for the header, groups, categories and Total: a gutter for the selection box (or a
-   group's chevron), the name (with its target meter and status on the same line), the three money
-   columns, and the row's menu. Every amount ends 14px from its column's right edge, fields and
-   pills included, so no column lines are needed. The gutter and the menu column are as narrow as what they hold
-   (the owner found the room before names and after the pills too wide, 18 Dec 2026), and the name
-   column gives way before the table spills: with the inspector open, wider amounts (large text,
-   long currencies) pushed the menu past the table's edge just above the narrow layout's width. */
+/* One grid for the header, groups, categories and Total: an edge, the name (with what its target
+   asks for), the three money columns, and the same edge again. Each group is a card of its own,
+   and its name stays under the header while its categories pass. Every amount ends at the same
+   distance from its column's end, fields and pills included, so no column lines are needed. */
 .budget-table {
   /* The register shares --row, so the budget's rows get their own height. */
-  --budget-row: 36px;
+  --budget-row: 38px;
+  --head-height: 30px;
   --budget-line: color-mix(in srgb, var(--border) 70%, transparent);
-  --budget-gutter: 28px;
-  --assigned-min: 124px;
-  --activity-min: 112px;
-  --available-min: 128px;
-  --budget-columns: var(--budget-gutter) minmax(180px, 1fr) max(var(--assigned-min), var(--assigned-width, 0px)) max(var(--activity-min), var(--activity-width, 0px)) max(var(--available-min), var(--available-width, 0px)) 28px;
-  /* Never narrower than its columns' least widths (and its 1px sides): if the page is too narrow
-     even so, the whole table scrolls sideways instead of its last column spilling past the border.
-     Not min-content, which sizes the name column to its longest line unwrapped ("$45.00 more
-     needed by the 31st" and all), so the table spilled while names could still wrap. */
-  min-width: calc(var(--budget-gutter) + 180px + max(var(--assigned-min), var(--assigned-width, 0px)) + max(var(--activity-min), var(--activity-width, 0px)) + max(var(--available-min), var(--available-width, 0px)) + 28px + 2px);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  /* The sticky header and total draw the top and bottom edges, so they stay put while the rows
-     scroll under them. */
-  border-top: none;
-  border-bottom: none;
-  border-radius: var(--radius-lg);
+  padding-bottom: var(--page-end);
 }
-/* A budget column too narrow for those columns (a small window, the assistant open, or just above
-   the width where the inspector starts to float) gets slimmer ones. */
+.budget-group,
+.budget-table .uncategorized-row,
+.budget-table > .group-row,
+.budget-table > .empty-state,
+.budget-total {
+  margin: 0 0 10px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.budget-table .uncategorized-row,
+.budget-table > .empty-state,
+.budget-total {
+  border: 1px solid var(--border);
+}
+/* A card's line is drawn over it, so its name can run to its very sides. */
+.budget-group {
+  position: relative;
+  overflow: clip;
+}
+.budget-group::after {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--border);
+  border-radius: inherit;
+  pointer-events: none;
+  content: "";
+}
+/* The rows keep as far from the name over them and the card's end as from its sides. */
+.budget-group:has(> .group-row:not(:last-child)) {
+  padding-bottom: var(--inset);
+}
+.budget-group > .group-row:not(:last-child) {
+  margin-bottom: var(--inset);
+}
+.budget-table > .empty-state {
+  max-width: none;
+}
+/* In a small window Unassigned is a bar of one line, and the month's figures scroll away with the
+   rest: the room is the categories'. */
+@container (max-width: 800px) {
+  .summary-strip {
+    display: contents;
+  }
+  .summary-strip > .stats {
+    flex: none;
+    flex-wrap: wrap;
+    min-width: 0;
+    margin-bottom: 12px;
+  }
+  .rta-bar {
+    z-index: 4;
+    display: block;
+    padding-block: 14px 10px;
+  }
+  .rta {
+    width: 100%;
+    padding-block: 7px;
+  }
+  .rta-figure {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+  }
+  .rta strong {
+    font-size: 18px;
+  }
+}
+/* A budget column too narrow for those columns (a small window with the assistant open) gets slimmer
+   ones, and no target meters: each pill's mark and colour say as much. */
 @container (max-width: 700px) {
-  .budget-table {
-    --assigned-min: 108px;
-    --activity-min: 100px;
-    --available-min: 112px;
+  .budget-sheet {
+    --assigned-min: 100px;
+    --activity-min: 90px;
+    --available-min: 100px;
+  }
+  .target-bars-toggle {
+    display: none;
+  }
+}
+/* Narrower still (the assistant open in a small window), it's the phone's page. The table does
+   without Activity, which a category's own panel has, and keeps to the column. */
+@container (max-width: 560px) {
+  .budget-sheet {
+    --inset: 3px;
+    --edge: 24px;
+    --name-min: 104px;
+    --cell-pad: 8px;
+    --assigned-room: 18px;
+    --available-room: 28px;
+    --assigned-min: 76px;
+    --available-min: 80px;
+    --activity-column: 0px;
+    --budget-columns: var(--edge) minmax(var(--name-min), 1fr) var(--assigned-column) var(--available-column) var(--edge);
+  }
+  .rta-figure {
+    justify-content: space-between;
+  }
+  .rta .rta-hint {
+    display: none;
+  }
+  .budget-table .activity-cell,
+  .budget-table .moves-button {
+    display: none;
+  }
+  /* Names get what's left: a pill's colour says what its mark does, and a group's own menu has
+     Add category. */
+  .budget-row .available-indicator,
+  .budget-table .group-add,
+  .budget-table .group-count {
+    display: none;
+  }
+  /* A subcategory has only its Activity, which takes Available's place, and its name takes
+     Assigned's. */
+  .budget-table .budget-subrow > .activity-cell {
+    display: flex;
+    padding-inline-end: 4px;
+  }
+  .budget-table .budget-subrow > div:empty:not(.row-gutter, .row-actions) {
+    display: none;
+  }
+  .budget-table .budget-subrow > .category-cell {
+    grid-column: 2 / 4;
   }
 }
 .budget-head,
@@ -253,6 +474,15 @@
   align-items: center;
   padding: 0;
 }
+/* These have a row's columns without its inset. */
+.budget-head,
+.group-row {
+  padding-inline: var(--inset);
+}
+.budget-table .uncategorized-row,
+.budget-total {
+  padding-inline: calc(var(--inset) - 1px);
+}
 .budget-head > *,
 .budget-row > *,
 .group-row > *,
@@ -261,7 +491,7 @@
   align-items: center;
   align-self: stretch;
   min-width: 0;
-  padding: 0 14px;
+  padding: 0 var(--cell-pad);
 }
 .budget-head > .num,
 .budget-row > .num,
@@ -269,20 +499,20 @@
 .budget-total > .num {
   justify-content: flex-end;
 }
-/* The header and total overlap the table's sides, so their rounded corners are the table's. */
+/* Available's pill, 8px around its digits, stops where the edge starts, as the names do. */
+.budget-table [role="row"] > .num:nth-last-child(2) {
+  padding-inline-end: 8px;
+}
+/* The columns' names, on the page itself just under the bars (usePinnedBars measures them). */
 .budget-head {
   position: sticky;
-  /* Just under the pinned summary and toolbar (usePinned measures them). */
   top: var(--pinned, 0px);
   z-index: 2;
-  height: 32px;
-  margin: 0 -1px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-bottom-color: var(--border-strong);
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  /* --pinned is a whole number of pixels, so a stuck header can sit a fraction below the pinned
-     area; this keeps the rows from showing through the hairline between them. */
+  height: var(--head-height);
+  margin-bottom: 2px;
+  background: var(--bg);
+  /* --pinned is a whole number of pixels, so a stuck header can sit a fraction below the bars;
+     this keeps the rows from showing through the hairline between them. */
   box-shadow: 0 -2px 0 var(--bg);
   color: var(--muted);
   font-size: 11px;
@@ -297,19 +527,33 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A group's name and totals head its card, and stay under the columns' names until its last
+   category has passed: scrolled anywhere, the table says which group this is. The band is drawn
+   behind the row, on the page's background, so what passes under it is never seen past its round
+   corners and the card always looks whole. */
 .group-row {
-  height: 34px;
-  border-top: 1px solid var(--border-strong);
-  background: var(--surface-2);
+  position: sticky;
+  top: calc(var(--pinned, 0px) + var(--head-height));
+  z-index: 1;
+  height: 38px;
+  background: linear-gradient(var(--bg), var(--bg)) top / 100% var(--radius-lg) no-repeat;
   color: var(--text);
 }
-/* The header's own line is enough above the first group. */
-.budget-head + .group-row,
-.budget-head + .budget-group > .group-row {
-  border-top: none;
+.group-row::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--surface-2);
+  content: "";
+}
+.group-row:last-child::before,
+.budget-table > .group-row::before {
+  border-radius: var(--radius-lg);
 }
 /* A tint over the band, so a hovered group stays a band. */
-.group-row:hover {
+.budget-main:not([data-scrolling]) .group-row:hover::before {
   background-image: linear-gradient(var(--hover), var(--hover));
 }
 /* Group totals are a step quieter than the amounts in the rows beneath them. */
@@ -319,33 +563,57 @@
   font-weight: 500;
 }
 /* Every row is this tall, except one whose status needs more than its line (.row-status): that
-   row grows to show it whole (A6-F12). Its one track has the height (less the line above it),
-   so its cells fill it. */
+   row grows to show it whole (A6-F12). Its one track has the height, so its cells fill it. A row
+   under the pointer, or selected, is a rounded box of its own inside the card, as far from the
+   card on every side. */
 .budget-row {
-  grid-template-rows: minmax(calc(var(--budget-row) - 1px), auto);
-  border-top: 1px solid var(--budget-line);
+  position: relative;
+  grid-template-rows: minmax(var(--budget-row), auto);
+  margin-inline: var(--inset);
+  border-radius: 7px;
+  /* The line over it runs from its name to the end of its pill. */
+  background: linear-gradient(var(--budget-line), var(--budget-line)) top / calc(100% - 2 * var(--edge)) 1px no-repeat;
+  transition: background-color 0.1s var(--ease);
 }
-.budget-row:hover {
-  background: var(--hover);
+.budget-main:not([data-scrolling]) .budget-row:not(.adding):hover {
+  background-color: var(--hover);
 }
 .budget-row.selected {
-  background: var(--accent-soft);
-  box-shadow: inset 2px 0 0 var(--accent);
+  background-color: var(--accent-soft);
 }
-[dir="rtl"] .budget-row.selected {
-  box-shadow: inset -2px 0 0 var(--accent);
+.budget-main:not([data-scrolling]) .budget-row.selected:not(.adding):hover {
+  background-color: color-mix(in srgb, var(--accent) 7%, var(--accent-soft));
+}
+/* No line over a group's first row, nor along a box: over it, or over the row after it. */
+.group-row + div > .budget-row,
+.budget-table .uncategorized-row,
+.budget-row.selected,
+.budget-main:not([data-scrolling]) .budget-row:hover,
+.budget-group > div:has(.budget-row.selected:last-child) + div > .budget-row,
+.budget-main:not([data-scrolling]) .budget-group > div:has(.budget-row:last-child:hover) + div > .budget-row {
+  background-image: none;
+}
+/* Selected rows that follow each other are one box. */
+.budget-group > div:has(> .budget-row.selected:last-child) + div > .budget-row.selected {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+.budget-group > div:has(+ div > .budget-row.selected) > .budget-row.selected:last-child {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
 }
 /* A zero is there to be read past: muted, which still reads at 4.5:1 on every row. Assigned
    keeps its full colour while it's being edited. */
 .budget-table .num.zero,
-.budget-row:not(:hover) .assigned-cell.zero .amount-input:not(:focus) {
+.budget-row .assigned-cell.zero:not(:hover) .amount-input:not(:focus) {
   color: var(--muted);
 }
-/* The target meter fills the name column's spare width, the same length on every row. Short is
-   amber, funded a quiet green, overspent red. */
+/* The target meter, the same length on every row. Short is amber, funded a quiet green, overspent
+   red. */
 .target-bar {
   display: block;
-  height: 4px;
+  flex: none;
+  height: 3px;
   overflow: hidden;
   border-radius: 2px;
   background: color-mix(in srgb, var(--text) 8%, transparent);
@@ -422,9 +690,9 @@
 .target-bar.over i {
   background: var(--negative);
 }
-/* The field sits 7px inside its cell, so its digits end 14px from the edge like every amount. */
+/* The field's own edge and padding take 7px, so its digits end where every amount does. */
 .budget-table .assigned-cell {
-  padding: 0 7px;
+  padding: 0 calc(var(--cell-pad) - 7px);
 }
 .amount-input {
   width: 100%;
@@ -435,9 +703,19 @@
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
-.budget-row:hover .amount-input {
+/* A hovered row's amount shows it's a field with a faint fill the pill's size, and a line of its
+   own only under the pointer. */
+.budget-row .amount-input {
+  height: 24px;
+  transition:
+    background-color 0.1s var(--ease),
+    border-color 0.1s var(--ease);
+}
+.budget-main:not([data-scrolling]) .budget-row:hover .amount-input:not(:focus) {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.budget-main:not([data-scrolling]) .budget-row .amount-input:hover:not(:focus) {
   border-color: var(--border-strong);
-  background: var(--bg);
 }
 .amount-input:focus {
   background: var(--surface);
@@ -494,69 +772,20 @@
   color: var(--bg);
   font-weight: 650;
 }
-/* The total sticks at the scroll area's bottom padding, a margin above the window's edge. */
+/* The month's totals end the table. The bar over it has the same figures, so nothing needs to cover
+   the last rows in view. */
 .budget-total {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  height: 38px;
-  margin: 0 -1px;
+  height: 40px;
+  margin-bottom: 0;
   background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-top-color: var(--border-strong);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   font-weight: 650;
 }
 .budget-total > .category-cell {
-  padding-block: 0;
-  padding-inline: 4px 14px;
   font-weight: 600;
 }
-/* That margin is covered in the page's background (table edges too), so rows scrolling down
-   pass under it unseen and can't be clicked there. The cover starts on the bottom border, which
-   it draws again between the corners: a sticky total can land between pixels, and a cover that
-   only met its edge would leave a hairline of rows showing. */
-.budget-total::after {
-  position: absolute;
-  top: 100%;
-  /* Overlapping the corners' cover by a pixel, so no seam shows between them. */
-  inset-inline-end: calc(var(--radius-lg) - 1px);
-  inset-inline-start: calc(var(--radius-lg) - 1px);
-  height: var(--gutter);
-  border-top: 1px solid var(--border);
-  background: var(--bg);
-  content: "";
-}
-/* Rows scrolling under the stuck header or total would show past their rounded corners, so the
-   page's background is painted outside the curves (and, under the total, down the margin's
-   sides). */
-.budget-head::before,
-.budget-total::before {
-  position: absolute;
-  inset-inline-end: -1px;
-  inset-inline-start: -1px;
-  pointer-events: none;
-  content: "";
-}
-.budget-head::before {
-  top: -1px;
-  height: var(--radius-lg);
-  background:
-    radial-gradient(circle at 100% 100%, transparent var(--radius-lg), var(--bg) calc(var(--radius-lg) + 1px)) left /
-      var(--radius-lg) 100% no-repeat,
-    radial-gradient(circle at 0 100%, transparent var(--radius-lg), var(--bg) calc(var(--radius-lg) + 1px)) right /
-      var(--radius-lg) 100% no-repeat;
-}
-.budget-total::before {
-  top: calc(100% + 1px - var(--radius-lg));
-  height: calc(var(--radius-lg) + var(--gutter));
-  background:
-    radial-gradient(circle at 100% 0, transparent var(--radius-lg), var(--bg) calc(var(--radius-lg) + 1px)) left top /
-      var(--radius-lg) var(--radius-lg) no-repeat,
-    radial-gradient(circle at 0 0, transparent var(--radius-lg), var(--bg) calc(var(--radius-lg) + 1px)) right top /
-      var(--radius-lg) var(--radius-lg) no-repeat,
-    linear-gradient(var(--bg), var(--bg)) left bottom / calc(var(--radius-lg) + 1px) var(--gutter) no-repeat,
-    linear-gradient(var(--bg), var(--bg)) right bottom / calc(var(--radius-lg) + 1px) var(--gutter) no-repeat;
+/* What takes the keyboard comes clear of the bars and its group's name. */
+.budget-table :is([data-row-focus], .amount-input, .available, .activity-button) {
+  scroll-margin-block: calc(var(--pinned, 0px) + 82px) calc(12px + var(--page-end));
 }
 .inspector {
   display: flex;
@@ -627,6 +856,43 @@
 }
 .target-card .target-status {
   margin: 0;
+}
+/* The way to its months ahead, as the card's last line. */
+.plan-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px -12px -12px;
+  padding: 9px 12px;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background: none;
+  color: var(--text-2);
+  text-align: start;
+}
+.plan-row > span {
+  flex: 1;
+}
+.plan-row > svg {
+  flex: none;
+  color: var(--muted);
+}
+.plan-row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.target-card.bare > .plan-row {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+[dir="rtl"] .plan-row > svg:last-child {
+  transform: scaleX(-1);
+}
+/* A link starts and ends with the lines around it. */
+.inspector .link-button {
+  padding-inline: 0;
 }
 .target-buttons {
   display: flex;
@@ -721,25 +987,27 @@
 .rta:hover {
   box-shadow: var(--shadow-md);
 }
+/* The tabs and the buttons, at the ends of one line; where the words don't fit it, the buttons go
+   under the tabs, which scroll only when they're wider than the page. */
 .budget-toolbar {
-  display: grid;
-  /* The tabs shrink (and scroll) before the note and buttons do. */
-  grid-template-columns: minmax(0, max-content) minmax(140px, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  padding-bottom: 10px;
 }
 .toolbar-buttons {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 6px;
 }
 
-/* Gutter: a selection box (categories, and Select all in the header) or the chevron (groups),
-   centred in its 28px as the menu is in the last column, so the rows look the same at both ends.
-   There's no grip (the owner found it no use on a desktop, Request 63): a row still drags by the
-   gutter and by its name. */
-.budget-table .row-gutter {
+/* The edges: a selection box in the first (categories, and Select all in the header), the row's menu
+   in the last. There's no grip (the owner found it no use on a desktop, Request 63): a row still
+   drags by its edge and by its name. */
+.budget-table :is(.row-gutter, .row-actions) {
   justify-content: center;
   padding: 0;
 }
@@ -765,25 +1033,36 @@
 .budget-table .row-select:indeterminate::before {
   height: 2px;
 }
-.budget-row:hover .row-select,
+.budget-main:not([data-scrolling]) .budget-row:hover .row-select,
 .budget-row.selected .row-select,
 .budget-row:has(.category-name:focus-visible) .row-select,
 .budget-head:hover .row-select:not(:disabled),
 .row-select:is(:checked, :indeterminate, :focus-visible) {
   opacity: 1;
 }
-.group-chevron {
-  display: grid;
+/* What folds is said after the name, for a group and for a category with subcategories alike, so
+   every name starts at the same edge. */
+.group-chevron,
+.subcategory-toggle > svg {
   flex: none;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  color: var(--text-2);
-  cursor: pointer;
+  color: var(--muted);
+  transition: transform 0.18s var(--ease);
+}
+:is(.group-row, .subcategory-toggle)[aria-expanded="false"] :is(.group-chevron, svg):not(.icon-button svg) {
+  transform: rotate(-90deg);
+}
+[dir="rtl"] :is(.group-row, .subcategory-toggle)[aria-expanded="false"] :is(.group-chevron, svg):not(.icon-button svg) {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .group-chevron,
+  .subcategory-toggle > svg {
+    transition: none;
+  }
 }
 
-/* Name cell: the name, the target meter and the status, on one line. The name's slot is the
-   same width on every row, so the meters all start and end at the same x. */
+/* Name cell: the name, then what its target asks for over how far along it is. The target has the
+   same width on every row, so its words and its meter line up down the table. */
 .category-cell,
 .group-cell {
   display: flex;
@@ -792,60 +1071,71 @@
   height: 100%;
 }
 .budget-table .category-cell {
+  flex-wrap: wrap;
+  align-content: center;
   padding: 0;
   container-type: inline-size;
 }
-.category-name {
-  display: grid;
-  flex: 1;
-  /* The status grows to fit a deadline ("1,093.00 more needed by the 31st") as the name does, and
-     the meter takes the rest. Neither depends on the row's text, so meters line up; a longer
-     status wraps in its column. */
-  grid-template-columns: minmax(96px, 200px) minmax(48px, 1fr) minmax(112px, 200px);
-  column-gap: 14px;
+.name-slot {
+  display: flex;
+  flex: 1 1 0;
   align-items: center;
+  gap: 2px;
   min-width: 0;
-  height: 100%;
-  /* Keeps a wrapped status off the row's lines; one line stays well inside the row. */
-  padding-block: 4px;
-  padding-inline: 4px 14px;
+}
+.category-name {
+  min-width: 0;
+  padding: 4px 0;
   border: none;
   background: transparent;
+  color: var(--text);
   text-align: start;
 }
+/* A long name takes a second line rather than being cut. Two lines at most. */
 .category-name .name {
-  min-width: 0;
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: 1.3;
+  overflow-wrap: break-word;
 }
-/* Without a target meter, the name can use its otherwise empty space. */
-.category-name:has(> .target-bar.none) > .name {
-  grid-column: 1 / 3;
+/* The meter and its words share the row's one line, so a row reads straight across. */
+.target-cell {
+  display: flex;
+  flex: none;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  /* Over half the cell, so the words keep to one line for as long as they can. */
+  width: clamp(150px, 62cqi, 236px);
+  padding-block: 4px;
+  padding-inline-start: 14px;
 }
-.category-name > .target-bar.none {
+.target-cell > .target-bar {
+  width: 36px;
+  height: 4px;
+}
+.target-cell > .target-bar.none {
   display: none;
 }
-/* When the text is hidden, give its column back to the meter. At smaller
-   widths the meter already sits under the name and takes the entire row. */
-@container (width > 400px) {
-  .category-name:has(> .row-status:empty) > .target-bar {
-    grid-column: 2 / -1;
-  }
+.target-bar.none,
+.row-status:empty {
+  display: none;
 }
-/* What's left to do sits beside the Assigned amount it's about, right-aligned: the amount in
-   colour, the word quiet. It reads whole, date and all: one too long for its column wraps onto
-   another line (lines of even length) and its row grows, rather than cutting it off with "…"
-   ("$230.00 more needed, past due since November 28th", A6-F12). */
+/* What's left to do, the amount in colour and the word quiet. It reads whole, date and all: one too
+   long for its column wraps onto another line (lines of even length) and its row grows, rather
+   than cutting it off with "…" ("$230.00 more needed, past due since November 28th", A6-F12). */
 .row-status {
   min-width: 0;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  line-height: 1.3;
-  text-align: end;
-  text-wrap: balance;
+  line-height: 1.25;
   overflow-wrap: break-word;
+  text-wrap: balance;
 }
 .row-status b {
   color: var(--warning);
@@ -857,91 +1147,89 @@
 .row-status.later b {
   color: var(--text);
 }
-.category-name .snoozed {
+.target-cell .snoozed {
   display: inline-flex;
-  flex: none;
   align-items: center;
-  gap: 3px;
-  padding: 0 6px;
-  border-radius: 8px;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
   background: var(--snooze-soft);
   color: var(--snooze);
   font-size: 11px;
-  justify-self: end;
 }
-/* A narrow name column: the meter goes under the name, and the status stays on the name's line.
-   (A 1440px window with the inspector beside the table keeps one line: 418px.) */
-@container (max-width: 400px) {
-  /* The name takes what it needs, up to 55%, and the status the rest: a long one wraps there, as
-     at any width. */
-  .category-name {
-    grid-template-columns: fit-content(55%) minmax(0, 1fr);
-    align-content: center;
-    gap: 4px 8px;
-    padding-inline-end: 12px;
+@container (min-width: 600px) {
+  .target-cell {
+    width: 280px;
   }
-  /* A long name takes a second line rather than being cut beside a long status ("Student &
-     Personal Loans" at 1360px with the inspector open). Two lines at most. */
-  .category-name > .name {
-    grid-area: 1 / 1;
-    min-width: min(5em, 100%);
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    white-space: normal;
-    overflow-wrap: break-word;
-  }
-  .category-name:has(> .target-bar.none) > .name {
-    grid-column: 1;
-  }
-  .category-name > :is(.row-status, .snoozed) {
-    grid-area: 1 / 2;
-  }
-  .category-name > .target-bar {
-    grid-area: 2 / 1 / 3 / 3;
-    height: 3px;
-  }
-  .category-name > .target-bar.none,
-  .budget-head .category-name > :not(.name) {
-    display: none;
-  }
-}
-/* Too narrow for the status at all: the pill's colour, its tooltip and the inspector still say
-   what's needed. */
-@container (max-width: 200px) {
-  .category-name > :is(.row-status, .snoozed) {
-    display: none;
-  }
-  .category-name > .name,
-  .category-name:has(> .target-bar.none) > .name {
-    grid-column: 1 / -1;
+  .target-cell > .target-bar {
+    width: 72px;
   }
 }
 @container (max-width: 400px) {
-  .category-name:has(> .row-status:empty) > .name {
-    grid-column: 1 / -1;
+  .target-cell {
+    gap: 8px;
+    padding-inline-start: 10px;
+  }
+  .target-cell > .target-bar {
+    width: 24px;
   }
 }
-/* Rows with neither a meter nor a status can use the entire name cell at any width. */
-.category-name:has(> .target-bar.none):has(> .row-status:empty) > .name {
-  grid-column: 1 / -1;
+/* Too narrow for a column of its own: the target goes under the name, a short meter before its
+   words. */
+@container (max-width: 290px) {
+  .target-cell {
+    flex: 1 0 100%;
+    flex-direction: row-reverse;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0 0 6px;
+  }
+  .name-slot {
+    flex-basis: 100%;
+    padding-block: 3px 0;
+  }
+  .budget-head .name-slot {
+    padding-block: 0;
+  }
+  .target-cell:not(:has(> :not(:empty, .none))) {
+    display: none;
+  }
+  .category-cell:not(:has(.target-cell > :not(:empty, .none))) > .name-slot {
+    padding-block: 0;
+  }
+  .row-status {
+    font-size: 11.5px;
+  }
+  .target-cell > .target-bar {
+    width: 36px;
+  }
+  .budget-head .target-cell {
+    display: none;
+  }
 }
-.category-name > .row-status:empty {
-  display: none;
+/* Too narrow for the words too: the pill's colour, its tooltip and the inspector still say what's
+   needed. */
+@container (max-width: 190px) {
+  .budget-table .target-cell {
+    display: none;
+  }
+  .category-cell > .name-slot.name-slot {
+    padding-block: 0;
+  }
 }
 
-/* Group rows: a section header with the count as a chip, and "+" after it on hover. */
+/* Group rows: the count as a chip and the chevron after the name, and "+" after them on hover. */
 .budget-table .group-cell {
   gap: 4px;
-  padding-block: 0;
-  padding-inline: 4px 14px;
+  padding: 0;
 }
 .group-name {
   display: flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   height: 100%;
   padding: 0;
@@ -977,14 +1265,10 @@
   margin-inline-end: 0;
 }
 
-/* Row tools: the group's "+", and each row's menu in the last column. They show on hover, or
-   when they have the keyboard. */
-.budget-table .row-actions {
-  justify-content: center;
-  padding: 0;
-}
+/* Row tools: the group's "+", and each row's menu in the last edge. They show on hover, or when
+   they have the keyboard. */
 .budget-table :is(.row-actions, .group-cell) .icon-button {
-  width: 24px;
+  width: 20px;
   height: 24px;
   color: var(--muted);
   opacity: 0;
@@ -1000,52 +1284,35 @@
 .budget-table :is(.row-actions, .group-cell) .icon-button:active:not(:disabled) {
   background: color-mix(in srgb, var(--text) 14%, transparent);
 }
-.budget-table :is(.budget-row, .group-row):hover :is(.row-actions, .group-cell) .icon-button,
+.budget-main:not([data-scrolling]) :is(.budget-row, .group-row):hover :is(.row-actions, .group-cell) .icon-button,
 .budget-table :is(.row-actions, .group-cell) .icon-button:focus-visible {
   opacity: 1;
 }
 .budget-row.adding,
-.group-row.adding {
+.group-row.adding::before {
   background: var(--accent-soft);
 }
 .group-empty {
-  padding-block: 6px;
-  padding-inline: calc(var(--budget-gutter) + 4px) 12px;
-  border-top: 1px solid var(--budget-line);
+  padding-block: 4px;
+  padding-inline: calc(var(--inset) + var(--edge));
 }
 
-/* Subcategory rows (Request 35). A category with subcategories has a chevron before its name,
-   drawn like a group's. While any category has one, every name cell keeps its room (the header,
-   Uncategorized and Total too), so names, meters and statuses still line up, and the chevron sits
-   in that room rather than in the cell's content, so the name column measures the same on every
-   row. */
-.budget-table.has-subcategories {
-  --subcategory-slot: 18px;
-}
-.budget-table.has-subcategories :is(.budget-head, .budget-row, .budget-total) > .category-cell {
-  position: relative;
-  padding-inline-start: var(--subcategory-slot);
-}
+/* Subcategory rows (Request 35). A category with subcategories has a chevron after its name, as a
+   group does. */
 .subcategory-toggle {
-  position: absolute;
-  top: 50%;
-  /* Filling the name cell's room for it, just past the gutter's box. */
-  inset-inline-start: 0;
   display: grid;
+  flex: none;
   place-items: center;
-  width: 18px;
+  width: 20px;
   height: 20px;
-  margin-top: -10px;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
-  color: var(--text-2);
   cursor: pointer;
 }
 .subcategory-toggle:hover {
   background: color-mix(in srgb, var(--text) 9%, transparent);
-  color: var(--text);
 }
 /* "Dining Out · 2": a closed category's count, quieter than its name. Scoped to the name: CSS is
    global, and Reports' subcategory rows have a count column of their own (reports.css). */
@@ -1058,12 +1325,12 @@
    Reports' .subcategory-row: that one's gap (12px between every cell) made these rows 60px wider
    than the table, so their menu stuck out past its edge in a narrow window. */
 .budget-row.budget-subrow {
-  --subcategory-indent: 22px;
-  grid-template-rows: minmax(29px, auto);
+  grid-template-rows: minmax(30px, auto);
+  background-image: none;
   cursor: pointer;
 }
 .budget-table .budget-row.budget-subrow > .category-cell {
-  padding-inline-start: calc(var(--subcategory-slot, 18px) + var(--subcategory-indent));
+  padding-inline-start: 16px;
 }
 .subcategory-row-name {
   display: flex;
@@ -1072,7 +1339,7 @@
   min-width: 0;
   height: 100%;
   padding-block: 4px;
-  padding-inline: 4px 14px;
+  padding-inline: 0 14px;
   border: none;
   background: transparent;
   color: var(--text-2);
@@ -1096,7 +1363,7 @@
 .budget-row.subcategory-add {
   cursor: default;
 }
-.budget-row.subcategory-add:not(.adding):hover {
+.budget-main:not([data-scrolling]) .budget-row.subcategory-add:not(.adding):hover {
   background: none;
 }
 .subcategory-add > .category-cell {
@@ -1104,6 +1371,7 @@
 }
 .subcategory-add-button {
   height: 100%;
+  padding-inline: 0;
   font-size: 12.5px;
 }
 .subcategory-add > .category-cell > .name-input {
@@ -1143,11 +1411,7 @@ button.available:hover {
 .group-row.dragging {
   opacity: 0.45;
 }
-.budget-row,
-.group-row {
-  position: relative;
-}
-.drop-before::before,
+:not(.group-row).drop-before::before,
 .drop-after::after {
   position: absolute;
   inset-inline-end: 8px;
@@ -1158,20 +1422,34 @@ button.available:hover {
   background: var(--accent);
   content: "";
 }
-/* In the budget, the line starts where the names do. */
-:is(.budget-row, .group-row).drop-before::before,
-:is(.budget-row, .group-row).drop-after::after {
-  inset-inline-start: var(--budget-gutter);
+/* In the budget, the line runs from the names to the pills' end. A group's name has its band behind
+   it, so the line before it is its first cell's. */
+.budget-row.drop-before::before,
+.budget-row.drop-after::after {
+  inset-inline: var(--edge);
 }
-.drop-before::before {
-  top: -1px;
+.group-row.drop-before > .row-gutter::before,
+.group-row.drop-after::after {
+  position: absolute;
+  inset-inline: calc(var(--inset) + var(--edge));
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  content: "";
+}
+.group-row.drop-before > .row-gutter::before {
+  top: 0;
+}
+:not(.group-row).drop-before::before {
+  top: 0;
 }
 .drop-after::after {
-  bottom: -1px;
+  bottom: 0;
 }
-.group-row.drop-into {
+.group-row.drop-into::before {
+  border-color: var(--accent);
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 2px var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 /* Inspector: summary, quick assign, recent changes, subcategories (A6-F80) */
@@ -1315,44 +1593,49 @@ button.available:hover {
 }
 .quick-group {
   display: grid;
-  gap: 1px;
 }
 .quick-group + .quick-group {
-  margin-top: 8px;
+  margin-top: 14px;
 }
-/* In line with the names of its rows (their 1px border and 8px padding). */
 .quick-group h4 {
-  margin: 0 0 2px;
-  padding: 0 9px;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 500;
+  margin: 0 0 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
 }
+/* A group's ways to assign are one card, a line between them, each a button across it. */
 .quick-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 14px;
   grid-template-areas:
     "label chevron"
-    "amount amount"
+    "amount chevron"
     "what what";
   align-items: center;
   column-gap: 6px;
   row-gap: 1px;
   width: 100%;
   min-height: 30px;
-  padding-block: 5px;
-  padding-inline: 8px 4px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 0;
   background: transparent;
   color: var(--text);
   text-align: start;
-  transition:
-    background-color 0.12s var(--ease),
-    border-color 0.12s var(--ease);
+  transition: background-color 0.12s var(--ease);
+}
+.quick-row + .quick-row {
+  border-top: none;
+}
+.quick-row:first-of-type {
+  border-start-start-radius: var(--radius-lg);
+  border-start-end-radius: var(--radius-lg);
+}
+.quick-row:last-of-type {
+  border-end-start-radius: var(--radius-lg);
+  border-end-end-radius: var(--radius-lg);
 }
 .quick-row:hover:not(:disabled) {
-  border-color: var(--border);
   background: var(--hover);
 }
 .quick-label {
@@ -1380,12 +1663,9 @@ button.available:hover {
 .quick-chevron {
   grid-area: chevron;
   color: var(--muted);
-  opacity: 0;
-  transition: opacity 0.12s var(--ease);
 }
-.quick-row:hover:not(:disabled) .quick-chevron,
-.quick-row:focus-visible .quick-chevron {
-  opacity: 1;
+.quick-row:disabled .quick-chevron {
+  visibility: hidden;
 }
 /* Nothing to change: dimmed text rather than a faded button. */
 .quick-row:disabled {
@@ -1796,7 +2076,8 @@ button.available:hover {
 
 /* ---------- Moves ---------- */
 /* The Assigned field offers the month's moves through a history button at its left end: always
-   shown (in the accent) when money moved between this and another category, otherwise on hover. */
+   shown (in the accent) when money moved between this and another category, otherwise under the
+   pointer. */
 .assigned-cell {
   position: relative;
 }
@@ -1830,7 +2111,7 @@ button.available:hover {
   color: var(--accent);
 }
 .assigned-cell.moved .moves-button,
-.budget-row:hover .moves-button,
+.budget-main:not([data-scrolling]) .assigned-cell:hover .moves-button,
 .moves-button:focus-visible {
   opacity: 1;
   pointer-events: auto;
@@ -2224,4 +2505,60 @@ button.available:hover {
 .fold-body .quick-assign {
   display: grid;
   gap: 0;
+}
+
+/* When the budget column is narrow (a small window, or beside the inspector), the two buttons whose
+   marks say it keep only those (their names are still read out), so the tabs and the buttons stay
+   on one line and leave the room to the categories. */
+@container (max-width: 860px) {
+  .toolbar-buttons .toolbar-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .toolbar-buttons > .secondary:has(.toolbar-label) {
+    position: relative;
+    justify-content: center;
+    width: 30px;
+    padding: 0;
+  }
+  .budget-toolbar .tabs button {
+    padding-inline: 8px;
+  }
+  .stats div {
+    padding-inline: 9px;
+  }
+  .rta {
+    flex-basis: 176px;
+    padding-inline: 14px;
+  }
+}
+/* The narrowest window's column, with every view's tab but Snoozed. */
+@container (max-width: 712px) {
+  .budget-toolbar .tabs button {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .toolbar-buttons {
+    gap: 4px;
+  }
+}
+/* A short window: the same things, closer together, so more of the categories show at once. */
+@media (max-height: 780px) {
+  .budget-main {
+    --page-end: 14px;
+  }
+  .summary-strip {
+    padding-block: 14px 10px;
+  }
+  .rta {
+    padding-block: 6px;
+  }
+  .needs-row {
+    min-height: 34px;
+    padding-block: 3px;
+  }
 }

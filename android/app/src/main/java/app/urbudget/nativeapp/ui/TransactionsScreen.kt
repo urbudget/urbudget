@@ -53,6 +53,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -250,14 +253,14 @@ private fun withoutApproved(lines: List<RegisterLine>?, gone: Set<String>): List
 /**
  * The notice counting transactions to approve. The card stays put as they're approved, so it never
  * blinks: its words roll with the count (up as it falls, down as it rises), and once none are left it
- * turns green with a tick and lets its Review go, before the list folds it away.
+ * turns green with a tick and lets its action go, before the list folds it away.
  */
 @Composable
-private fun ApprovalNotice(count: Int, review: () -> Unit, modifier: Modifier) {
+private fun ApprovalNotice(count: Int, action: String, act: () -> Unit, modifier: Modifier) {
     val done = count == 0
     val fill by animateColorAsState(if (done) ur.positiveSoft else ur.accentSoft, tween(280), label = "to approve fill")
     val ink by animateColorAsState(if (done) ur.positive else ur.accent, tween(280), label = "to approve ink")
-    // As tall with its Review as without, so turning to the tick doesn't move what's under it.
+    // As tall with its action as without, so turning to the tick doesn't move what's under it.
     Row(modifier.fillMaxWidth().defaultMinSize(minHeight = 60.dp).clip(RoundedCornerShape(18.dp)).background(fill)
         .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Crossfade(done, animationSpec = tween(220), label = "to approve icon") { finished ->
@@ -273,7 +276,7 @@ private fun ApprovalNotice(count: Int, review: () -> Unit, modifier: Modifier) {
                 Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = ur.text)
         }
         AnimatedVisibility(!done, enter = fadeIn(tween(180)) + expandHorizontally(tween(220)), exit = fadeOut(tween(120)) + shrinkHorizontally(tween(220))) {
-            TextButton(review) { Text(stringResource(R.string.common_review), color = ink, fontWeight = FontWeight.Bold) }
+            TextButton(act) { Text(action, color = ink, fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -414,7 +417,7 @@ private val datePresets = listOf("thisMonth" to R.string.range_this_month, "last
 internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accountFilter: String, categoryFilter: String, subcategoryFilter: String = "", onBack: (() -> Unit)?,
                                 budgetIdentity: String?, revision: String, savedProfile: String?, viewOnly: Boolean,
                                 edit: (JSONObject) -> Unit, add: () -> Unit, editAccount: (JSONObject) -> Unit,
-                                reconcile: (JSONObject) -> Unit, editSchedule: (JSONObject?) -> Unit, vm: BudgetViewModel,
+                                reconcile: (JSONObject) -> Unit, importFile: (JSONObject) -> Unit, editSchedule: (JSONObject?) -> Unit, vm: BudgetViewModel,
                                 bar: @Composable RowScope.() -> Unit, setDockHidden: (Boolean) -> Unit,
                                 initialFrom: String = "", initialThrough: String = "", initialSearch: String = "", payCard: (String) -> Unit = {}, openAccount: (String) -> Unit = {},
                                 openId: String? = null, showing: Showing? = null, addAccount: () -> Unit = {}, handoff: RegisterHandoff? = null) {
@@ -466,7 +469,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // Transactions approved here that the lines don't show approved yet. They're shown approved from the
     // tap (the row, the count and the notice change with it, not a save later); a save that fails puts them back.
     var approving by remember { mutableStateOf(setOf<String>()) }
-    var bulk by remember { mutableStateOf<String?>(null) }
+    var bulk by remember { mutableStateOf(false) }
     var bulkCategory by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     // A planned loan's estimated charge, chosen alone to delete: the engine says what removing it takes (brief 06).
@@ -661,16 +664,37 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         }
     }
     fun chosen(): Set<String> = selection.ids
+    val toast = LocalToast.current
+    /** Approves [ids], shown so from the tap and said once it's saved, with Undo. */
+    fun approve(ids: Set<String>) = withCurrentBudget(budget, vm) {
+        approving = approving + ids
+        vm.runCommand("workflow", bulkAction(ids, "approve", "", accountFilter), onFailure = { approving = approving - ids }) {
+            toast(Words[R.string.bulk_approved, Words.count(R.plurals.report_transactions_count, ids.size.toLong())], true)
+        }
+    }
     val lastSelection = remember { LastSelection() }
     val allSelected = selection.all
     val selectedTotal = selection.total
     val anyUnapproved = selection.unapproved
-    val toApprove = ((page.value?.awaiting ?: 0) - ahead.size).coerceAtLeast(0)
+    // Among the ones to approve, it's those the list shows, which Approve all is for.
+    val reviewing = status == "approval"
+    val listed = remember(lines, reviewing) { if (reviewing) lines?.mapNotNullTo(LinkedHashSet()) { line -> (line as? Receipt)?.takeIf { !it.approved }?.id }.orEmpty() else emptySet() }
+    val toApprove = if (reviewing) listed.size else ((page.value?.awaiting ?: 0) - ahead.size).coerceAtLeast(0)
     // Approving the last one here shows the tick from the tap; the lines' own count then holds it a moment.
     val approvedHere = (approvedIn != null && said !== approvedIn || ahead.isNotEmpty()) && lines != null
     // The notice (or the bands a selection put away) coming back while the list is at its top shows there,
     // rather than landing above the screen's edge as the list holds its first line in place.
-    val noticeShown = (toApprove > 0 || approvedHere) && status != "approval" && selected.isEmpty()
+    // Among the ones that need a category (Budget's notice leads here), how many past purchases or a rule can file.
+    val needing = category == "__none" && accountFilter.isBlank() && !viewOnly
+    // A loan payment's estimate is removed with what it stands for; anything else is asked about first.
+    val askToDelete = {
+        val estimate = chosen().singleOrNull()?.let { budget.row("transactions", it) }?.takeIf { LoanQuote.isEstimate(budget, it) }
+        if (estimate != null) removingEstimate = estimate else confirmDelete = true
+    }
+    val filable = rememberFilingCounts(vm, budget, needing).suggested
+    var filing by remember { mutableStateOf(false) }
+    val approvalShown = toApprove > 0 || approvedHere && !reviewing
+    val noticeShown = (approvalShown || filable > 0) && selected.isEmpty()
     KeepAtTop(registerList, Triple(viewOnly, noticeShown, selected.isEmpty()))
     val schedules = remember(budget, accountFilter, category) {
         if (category.isNotBlank()) emptyList() else budget.rows("schedules").filter { schedule ->
@@ -777,7 +801,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 }
                 if (account != null && summary != null) item(key = "summary", contentType = "summary") {
                     AccountSummaryCard(account, summary.rows("accounts").firstOrNull { it.text("id") == accountFilter }, currency,
-                        { reconcile(account) }, { editAccount(account) }, if (accountsView?.get(accountFilter)?.cardDestination == true) ({ payCard(account.text("id")) }) else null,
+                        { reconcile(account) }, { importFile(account) }, { editAccount(account) }, if (accountsView?.get(accountFilter)?.cardDestination == true) ({ payCard(account.text("id")) }) else null,
                         pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
                 // What a savings or certificate account earns and what's next for it (DepositPages.kt).
@@ -795,9 +819,15 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 if (brokerPrompt && !selecting) item(key = "broker-prompt", contentType = "holdings") {
                     IbkrPrompt(accountFilter, pageItem().padding(horizontal = cardInset).padding(bottom = 14.dp))
                 }
-                if ((toApprove > 0 || approvedHere) && status != "approval" && !selecting) item(key = "approve", contentType = "notice") {
+                if (approvalShown && !selecting) item(key = "approve", contentType = "notice") {
                     // The card stays put while its count rolls; the last one turns it to a tick before it goes.
-                    ApprovalNotice(toApprove, { status = "approval"; searching = true }, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp))
+                    // One thing to do at a time: Review first, and Approve all once they're the ones on screen.
+                    ApprovalNotice(toApprove, stringResource(if (reviewing) R.string.transactions_approve_all else R.string.common_review),
+                        { if (reviewing) approve(listed) else { status = "approval"; searching = true } }, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp))
+                }
+                if (filable > 0 && !selecting) item(key = "filable", contentType = "notice") {
+                    Notice(countText(R.plurals.filing_have_suggestion, filable), pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp), tone = "info",
+                        action = stringResource(R.string.common_review), onAction = { filing = true }, icon = Icons.Outlined.Category)
                 }
                 if (scheduledShown) {
                     item(key = "scheduled", contentType = "band") {
@@ -919,22 +949,12 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         AnimatedVisibility(selecting, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
             // Acts on the selection among the lines as they are: not while they're being replaced.
             SelectionDock(
-                approve = if (anyUnapproved) ({
-                    withCurrentBudget(budget, vm) {
-                        val ids = chosen()
-                        approving = approving + ids
-                        vm.runCommand("workflow", bulkAction(ids, "approve", "", accountFilter), onFailure = { approving = approving - ids })
-                        selected = emptySet()
-                    }
-                }) else null,
+                approve = if (anyUnapproved) ({ approve(chosen()); selected = emptySet() }) else null,
                 category = { bulkCategory = true },
                 cleared = { withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "status", "cleared", accountFilter)); selected = emptySet() } },
                 flag = { value -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "flag", value, accountFilter)); selected = emptySet() } },
-                delete = {
-                    val estimate = chosen().singleOrNull()?.let { budget.row("transactions", it) }?.takeIf { LoanQuote.isEstimate(budget, it) }
-                    if (estimate != null) removingEstimate = estimate else confirmDelete = true
-                },
-                more = { bulk = "payee" }, flags = flags, modifier = Modifier.heldBack(page))
+                delete = askToDelete,
+                more = { bulk = true }, flags = flags, modifier = Modifier.heldBack(page))
         }
     } })
     if (filtersOpen) FiltersSheet(budget, status, { status = it }, flagFilter, { flagFilter = it }, minimum, { minimum = it }, maximum, { maximum = it },
@@ -942,10 +962,20 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     if (datesOpen) DatesSheet(datePreset, from, through, { p, f, t -> datePreset = p; from = f; through = t }) { datesOpen = false }
     // A list of ids from search isn't a rule to keep: Save view says why rather than saving it.
     val refusal = if (handoff?.ids != null) stringResource(R.string.search_register_not_savable) else null
+    if (filing) NeedsCategorySheet(budget, vm) { filing = false }
     if (viewsOpen) SavedViewsSheet(savedViews, budget, viewState(), currentView, { currentView = it }, savable = refusal == null && (minimum.isBlank() || minimumAmount != null) && (maximum.isBlank() || maximumAmount != null),
         apply = ::applyView, refusal = refusal, names = categories, asking = asking) { viewsOpen = false }
-    bulk?.let { operation -> BulkTransactionDialog(chosen(), accountFilter, budget, vm, operation, { bulk = null },
-        reimburse = { id -> reimbursing = id; bulk = null; selected = emptySet() }) { bulk = null; selected = emptySet() } }
+    if (bulk) BulkActionsSheet(chosen(), budget, vm, anyUnapproved, close = { bulk = false },
+        run = { operation, value ->
+            val ids = chosen()
+            if (operation == "approve") approve(ids) else withCurrentBudget(budget, vm) {
+                vm.runCommand("workflow", bulkAction(ids, operation, value, accountFilter)) {
+                    if (operation == "duplicate") toast(Words[R.string.bulk_duplicated, Words.count(R.plurals.report_transactions_count, ids.size.toLong())], true)
+                }
+            }
+            bulk = false; selected = emptySet()
+        },
+        reimburse = { id -> reimbursing = id; bulk = false; selected = emptySet() }, delete = { bulk = false; askToDelete() }) { bulk = false; selected = emptySet() }
     reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }
     if (bulkCategory) CategoryPickerSheet(budget, summary, LocalDate.now().toString().take(7), "", stringResource(R.string.bulk_categorize, "${selected.size}"), includeUnassigned = true, includePayment = false,
         onPick = { id -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "category", id, accountFilter)); selected = emptySet() }; bulkCategory = false },
@@ -1173,7 +1203,7 @@ private fun ScheduleLine(schedule: JSONObject, budget: JSONObject, categories: M
 
 /** An account's balances above its transactions: working balance, cleared and uncleared, and its actions. */
 @Composable
-private fun AccountSummaryCard(account: JSONObject, total: JSONObject?, currency: String, reconcile: () -> Unit, edit: () -> Unit, pay: (() -> Unit)?,
+private fun AccountSummaryCard(account: JSONObject, total: JSONObject?, currency: String, reconcile: () -> Unit, importFile: () -> Unit, edit: () -> Unit, pay: (() -> Unit)?,
                                modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.account_working_balance), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
@@ -1187,10 +1217,25 @@ private fun AccountSummaryCard(account: JSONObject, total: JSONObject?, currency
             if (total != null && !total.isNull("creditLeft")) Figure(stringResource(R.string.account_credit_left), money(total.optLong("creditLeft"), currency))
         }
         if (pay != null && !account.optBoolean("archived")) PrimaryButton(stringResource(R.string.card_make_payment), pay, Modifier.fillMaxWidth(), icon = Icons.Outlined.CreditCard)
-        // Side by side while each fits on one line; at the largest text each on its own line.
-        EvenOrStacked {
-            SecondaryButton(stringResource(R.string.reconcile_action), reconcile, enabled = total != null && !account.optBoolean("archived"), icon = Icons.Outlined.Lock)
-            SecondaryButton(stringResource(R.string.account_edit), edit, icon = Icons.Outlined.Edit)
+        // Side by side while each fits on one line, with their symbols where there's room for them too; at
+        // the largest text each on its own line.
+        BoxWithConstraints {
+            val open = !account.optBoolean("archived")
+            val names = listOf(stringResource(R.string.reconcile_action), stringResource(R.string.account_import), stringResource(R.string.common_edit))
+            val measurer = rememberTextMeasurer()
+            val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+            val gap = 8.dp
+            val sides = 10.dp
+            val density = LocalDensity.current
+            val widest = remember(names, style, density) { with(density) { names.maxOf { measurer.measure(it, style).size.width }.toDp() } }
+            val room = (maxWidth - gap * 2) / 3 - sides * 2 - 1.dp
+            val symbols = widest + ButtonSymbolRoom <= room || widest > room
+            EvenOrStacked(gap = gap) {
+                SecondaryButton(names[0], reconcile, enabled = total != null && open, icon = Icons.Outlined.Lock.takeIf { symbols }, sides = sides)
+                SecondaryButton(names[1], importFile, enabled = open, icon = Icons.Outlined.FileDownload.takeIf { symbols }, sides = sides)
+                val editName = stringResource(R.string.account_edit)
+                SecondaryButton(names[2], edit, Modifier.semantics { contentDescription = editName }, icon = Icons.Outlined.Edit.takeIf { symbols }, sides = sides)
+            }
         }
     }
 }
@@ -1341,7 +1386,9 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                                fresh: Boolean = original == null,
                                /** Whether the category list offers subcategories. A bank text's review keeps the form parent-only and puts its
                                 * own choice in [extraFields] ([SubcategoryReviewPicker]); a saved line's own child stays while its category does. */
-                               allowSubcategories: Boolean = true) {
+                               allowSubcategories: Boolean = true,
+                               /** Whether the [extraFields] hold a change of their own, asked about with the form's when it's left. */
+                               changedOutside: Boolean = false) {
     val placed = host ?: if (wideWindow()) FormHost.SideWindow else FormHost.Screen
     val formTour = rememberFormTour(FormTours.TRANSACTION, fromGuide, isPracticeBudget(budget))
     val pane = (placed as? FormHost.Beside)?.pane
@@ -1349,7 +1396,6 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val openedBudget = remember { budget }
     val openedIdentity = remember { vm.state.value.budgetIdentity }
     val checkpoint = remember { EditorCheckpoint(openedIdentity, "transaction", original ?: JSONObject(), vm::notifyError) }
-    val cancel = { checkpoint.discard(); close() }
     val saved = { checkpoint.discard(); close() }
     val requestRating = LocalRating.current
     val posted = {
@@ -1480,7 +1526,9 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val opened = remember { rawDraft.toString() }
     // The usual account the engine filled in is part of how the form opened, not a change.
     val opening = remember(usual) { usual?.let { JSONObject(opened).put("account", it).toString() } ?: opened }
-    if (pane != null) SideEffect { pane.dirty = rawDraft.toString() != opening; pane.discard = checkpoint::discard }
+    val dirty = rawDraft.toString() != opening || changedOutside
+    if (pane != null) SideEffect { pane.dirty = dirty; pane.discard = checkpoint::discard }
+    val cancel = rememberLeave(dirty) { checkpoint.discard(); close() }
     // Half open on a table, the keypad keeps to the flat half below the fold and the form stays above it.
     // The form's foot is measured all along, so it's current the moment the phone is set on a table.
     val table = tableTop()
@@ -1767,16 +1815,16 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     }
     // It records against the expense as saved, whatever is being changed here.
     reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm, onDeleted = { deleted ->
-        if (deleted == original?.text("id")) cancel()
+        if (deleted == original?.text("id")) saved()
     }) { reimbursing = null } }
-    if (removingEstimate && original != null) LoanEstimateSheet(original.text("id"), original.text("accountId"), budget, vm, removed = { cancel() }) { removingEstimate = false }
+    if (removingEstimate && original != null) LoanEstimateSheet(original.text("id"), original.text("accountId"), budget, vm, removed = { saved() }) { removingEstimate = false }
     // Only a transfer, or one with a transfer line, has another side to remove with it (A6-F60).
     val transferred = original != null && (original.text("transferAccountId").isNotBlank() || original.rows("splits").any { it.text("transferAccountId").isNotBlank() })
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.transaction_delete_title)) },
         text = { Text(stringResource(if (transferred) R.string.transaction_delete_message else R.string.transaction_delete_message_plain)) },
         containerColor = ur.surface,
         // Deleted, the form has nothing left to recover: its draft goes with it, as on Cancel.
-        confirmButton = { TextButton({ withCurrentBudget(openedBudget, vm) { vm.deleteTransaction(original!!.text("id")); cancel() } }) { Text(stringResource(R.string.common_delete), color = ur.negative) } }, dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) } })
+        confirmButton = { TextButton({ withCurrentBudget(openedBudget, vm) { vm.deleteTransaction(original!!.text("id")); saved() } }) { Text(stringResource(R.string.common_delete), color = ur.negative) } }, dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) } })
 }
 
 /** Cleared as a switch, or locked once reconciled ([reconciledLabel] then). */
@@ -1990,49 +2038,6 @@ internal fun AccountPickerSheet(budget: JSONObject, summary: JSONObject?, select
                         trailing = if (id == selected) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null, divider = index < accounts.lastIndex)
                 }
             }
-        }
-    }
-}
-
-
-@Composable
-private fun BulkTransactionDialog(ids: Set<String>, account: String, budget: JSONObject, vm: BudgetViewModel, initial: String, close: () -> Unit,
-                                  reimburse: (String) -> Unit, done: () -> Unit) {
-    val openedBudget = remember { budget }
-    // One expense selected that money can come back for: it can be reimbursed from here.
-    val reimbursable = ids.singleOrNull()?.let { id -> rememberReimbursements(vm, budget, id)?.let { r -> id.takeIf { r.transaction(id)?.let(r::of) != null } } }
-    // Brief 06: one planned loan payment selected: its lines can be reviewed (LoanReshapeSheet).
-    val loans = LocalLoanActions.current
-    val loanPaid = remember(budget, ids) { ids.singleOrNull()?.let { id -> budget.row("transactions", id)?.let { LoanQuote.plannedLoanPaid(budget, it) }?.let { id to it } } }
-        ?.takeIf { loans?.reshape != null }
-    var operation by remember { mutableStateOf(initial) }
-    var value by remember { mutableStateOf("") }
-    var confirmDelete by remember { mutableStateOf(false) }
-    FormDialog(countText(R.plurals.bulk_edit_title, ids.size), close, confirm = if (operation == "delete") stringResource(R.string.common_delete) else stringResource(R.string.common_apply), enabled = operation != "delete" || confirmDelete, onConfirm = {
-        withCurrentBudget(openedBudget, vm) { vm.runCommand("workflow", bulkAction(ids, operation, value, account)); done() }
-    }) {
-        Choice(stringResource(R.string.bulk_change), operation, listOf("payee" to stringResource(R.string.payee_label), "memo" to stringResource(R.string.memo_label),
-            "status" to stringResource(R.string.bulk_cleared_status), "duplicate" to stringResource(R.string.bulk_duplicate), "approve" to stringResource(R.string.common_approve),
-            "delete" to stringResource(R.string.common_delete)), { operation = it; value = if (it == "status") "uncleared" else "" })
-        when (operation) {
-            "status" -> Choice(stringResource(R.string.status_label), value, listOf("uncleared" to stringResource(R.string.status_uncleared), "cleared" to stringResource(R.string.status_cleared)), { value = it })
-            "payee", "memo" -> Field(value, { value = it }, if (operation == "payee") stringResource(R.string.payee_label) else stringResource(R.string.memo_label))
-            "duplicate" -> Text(stringResource(R.string.bulk_duplicate_help), color = ur.muted, style = MaterialTheme.typography.bodySmall)
-            "delete" -> CheckRow(stringResource(R.string.bulk_delete_confirm), confirmDelete, { confirmDelete = it })
-        }
-        // The selection can go to the assistant instead, to ask about: its panel opens on it, with nothing sent.
-        val ask = LocalAssistantAsk.current
-        if (ask != null || reimbursable != null || loanPaid != null) ListCard {
-            reimbursable?.let { id ->
-                ListRow(stringResource(R.string.reimburse_action), Modifier.testTag("bulk-reimburse"), icon = ReimburseIcon, chevron = false, divider = ask != null || loanPaid != null,
-                    onClick = { reimburse(id) })
-            }
-            loanPaid?.let { (id, loan) ->
-                ListRow(stringResource(R.string.payoff_review_lines_action), Modifier.testTag("bulk-loan-lines"), icon = Icons.Outlined.AccountBalance, chevron = false, divider = ask != null,
-                    onClick = { loans?.reshape?.invoke(id, loan); done() })
-            }
-            ask?.let { ListRow(stringResource(R.string.assistant_ask_assistant), Modifier.testTag("bulk-ask-assistant"), icon = Icons.AutoMirrored.Outlined.Chat, chevron = false,
-                onClick = { it.transactions(ids.toList()); done() }) }
         }
     }
 }

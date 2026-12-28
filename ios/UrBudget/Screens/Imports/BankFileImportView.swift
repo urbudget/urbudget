@@ -38,6 +38,9 @@ struct BankFileImportView: View {
     @State private var statement: BankStatement?
     @State private var stage: BankFileStage?
     @State private var preview: BankFilePreview?
+    @AppStorage(Filing.preference) private var filingMode = "smart"
+    @State private var filingFor: FilingAsk?
+    @State private var categoryPicks: [Int:JSON] = [:]
     @State private var decisions: [Int: String] = [:]
     /// Lines the assistant changed.
     @State private var assisted: Set<String> = []
@@ -142,6 +145,7 @@ struct BankFileImportView: View {
             }
         }
         .interactiveDismissDisabled(session != nil || saving)
+        .onDismissAttempt { if !saving { leave() } }
         .confirmationDialog("Discard this import?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard", role: .destructive) { dismiss() }
         } message: {
@@ -163,12 +167,14 @@ struct BankFileImportView: View {
         }
     }
 
+    /// Closes the import, asked about first once there are choices in it to lose.
+    private func leave() {
+        if (session?.long("revision") ?? 0) > 0 || !decisions.isEmpty { confirmDiscard = true } else { dismiss() }
+    }
+
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") {
-                if (session?.long("revision") ?? 0) > 0 || !decisions.isEmpty { confirmDiscard = true } else { dismiss() }
-            }
-            .disabled(saving)
+            Button("Cancel", action: leave).disabled(saving)
         }
         ToolbarItem(placement: .confirmationAction) {
             if slow && (saving || session != nil) {
@@ -484,8 +490,9 @@ struct BankFileImportView: View {
                 .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
             BankReviewNotes(summary: preview.summary, undecided: counts.undecided)
+            if preview.rows.contains(where: { $0.source.has("filing") }) { Section { SuggestCategoriesToggle().disabled(slow || saving) } }
             Section {
-                BankReviewRows(rows: preview.rows, decisions: $decisions, enabled: !slow && !saving)
+                BankReviewRows(rows: preview.rows, decisions: $decisions, enabled: !slow && !saving, filing: $categoryPicks, asking: $filingFor)
             } header: {
                 BankReviewHeader(rows: preview.rows, decisions: $decisions, undecided: counts.undecided, enabled: !slow && !saving)
             } footer: {
@@ -493,6 +500,7 @@ struct BankFileImportView: View {
             }
         }
         .groupedList()
+        .filingPicker($filingFor) { ask, pick in if let index = Int(ask.id) { categoryPicks[index] = pick } }
     }
 
     // MARK: Actions
@@ -510,7 +518,7 @@ struct BankFileImportView: View {
         generation += 1
         reviews += 1
         fileName = ""; file = nil; content = nil; sheets = []; sheet = nil; pdf = nil
-        session = nil; statement = nil; stage = nil; preview = nil; decisions = [:]; assisted = []
+        session = nil; statement = nil; stage = nil; preview = nil; decisions = [:]; categoryPicks = [:]; assisted = []
         error = nil; notice = nil; loading = false
     }
 
@@ -611,7 +619,7 @@ struct BankFileImportView: View {
                 guard asked == request else { return }
                 guard store.revision == revision else { return runPreview(notice: changedAgain) }
                 preview = BankFilePreview(rows: prepared.0, summary: BankReview.summarize(prepared.0), revision: revision, statement: prepared.1, request: asked)
-                decisions = [:]
+                decisions = [:]; categoryPicks = [:]
                 notice = next
             } catch {
                 // Nor does such a reply's error show for the import that replaced it.
@@ -725,6 +733,7 @@ struct BankFileImportView: View {
     private func importRows() {
         // Only the review of this import, checked against the budget as it is, and only once.
         guard !busy, let preview = shownPreview, preview.revision == store.revision else { return }
+        let mode = filingMode, picks = categoryPicks
         let selected = decisions
         let accountId = account
         let importing = BankReview.counts(preview.rows, selected).importing
@@ -736,7 +745,7 @@ struct BankFileImportView: View {
             do {
                 let rows = preview.rows
                 let choices = await Task.detached(priority: .userInitiated) {
-                    BankReview.choices(rows, selected, allowIdlessDuplicate: true)
+                    BankReview.choices(rows, selected, allowIdlessDuplicate: true, mode: mode, categories: picks)
                 }.value
                 let before = store.budget ?? [:]
                 try await store.importsCommand("bankApply", ["accountId": .string(accountId), "choices": choices, "remember": remember],
@@ -768,6 +777,7 @@ private struct LineFixSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.layoutDirection) private var direction
     @State private var values: [String: String]
+    @State private var edits = FormEdits()
 
     init(line: StatementLine, ready: Bool, save: @escaping ([String: String]) -> Void) {
         self.line = line
@@ -807,7 +817,7 @@ private struct LineFixSheet: View {
             .navigationTitle("Fix line")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if ready {
                         Button("Done") { save(values) }.fontWeight(.semibold)
@@ -817,6 +827,7 @@ private struct LineFixSheet: View {
                 }
             }
         }
-        .retainingEditorDraft("importLine", values: .object(values.mapValues(JSON.string)))
+        .asksBeforeDiscarding(edits)
+        .retainingEditorDraft("importLine", values: .object(values.mapValues(JSON.string)), edits: edits)
     }
 }

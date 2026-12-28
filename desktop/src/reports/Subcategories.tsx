@@ -6,7 +6,7 @@ import { formatCount, t, tn } from "../i18n";
 import { rowName, selectorOf } from "./subcategoryBreakdown";
 import { PointControls, usePoint } from "./Inspection";
 import { ChangesPanel } from "./Changes";
-import { OTHER, Panel, SERIES, Tiles, firstDay, fmt, groupLabel, lastDay, share, type ReportData, type Scope, type SubcategoryFigures } from "./shared";
+import { OTHER, Panel, SERIES, Tiles, averagedOver, firstDay, fmt, groupLabel, lastDay, share, type ReportData, type Scope, type SubcategoryFigures } from "./shared";
 
 /** No subcategory's colour: a grey of its own, as Other's can be beside it. */
 const NONE = "var(--series-plain)";
@@ -75,7 +75,7 @@ export function BySubcategory({
           { label: t("Spent in {group}", { group: name }), value: fmt(total), note: t("{share} of all spending", { share: share(total, data.spending) }) },
           single
             ? { label: t("Daily Average"), value: figures?.averagePerDay == null ? "—" : fmt(figures.averagePerDay) }
-            : { label: t("Monthly Average"), value: fmt(data.averages.categories[category] ?? 0) },
+            : { label: t("Monthly Average"), value: fmt(data.averages.categories[category] ?? 0), note: averagedOver(data) },
           { label: t("Top Subcategory"), value: top ? rowName(top) : "—", note: top && `${fmt(top.amount)} · ${share(top.amount, total)}` },
           { label: t("Subcategories With Spending"), value: formatCount(children.filter((r) => r.amount > 0).length) },
         ]}

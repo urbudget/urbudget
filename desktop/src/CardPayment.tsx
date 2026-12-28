@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CreditCard, Plus } from "lucide-react";
 import { Modal } from "./forms";
+import { CancelButton, Unsaved } from "./Unsaved";
 import { DateInput } from "./ui";
 import { editableAmount, errorText, evaluateAmount, money } from "./format";
 import { getPref } from "./prefs";
@@ -92,6 +93,7 @@ export function CardPaymentForm({
   );
   return (
     <Modal title={t("Pay {card}", { card: card.name })} close={close}>
+      <Unsaved draft={[selected, picked, other, date, memo]} />
       <form
         className="card-payment"
         onSubmit={async (e) => {
@@ -204,9 +206,7 @@ export function CardPaymentForm({
         </p>}
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
-            {t("Cancel")}
-          </button>
+          <CancelButton />
           <button className="primary" disabled={busy || !ready || !sources.length}>
             <CreditCard size={15} aria-hidden /> {t("Pay {amount}", { amount: quote ? money(shown) : "—" })}
           </button>

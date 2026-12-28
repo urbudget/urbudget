@@ -37,8 +37,9 @@ class SmsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(co
             // Only the open budget can be read: it's the one the assistant is given.
             val identity = (withContext(Dispatchers.IO) { NativeServices.call("native_budget_status") } as JSONObject).optString("databasePath")
             if (identity !in asked) return Result.success()
-            val connection = withContext(Dispatchers.IO) { NativeServices.call("assistant_status") } as JSONObject
-            if (!connection.optBoolean("ready") || !smsConsented(withContext(smsStorageLane) { inbox.state(identity, "consent") }, connection)) return Result.success()
+            val saved = withContext(smsStorageLane) { inbox.state(identity, "consent") }
+            val connection = if (saved == SmsDeviceOnly) JSONObject() else
+                smsReaderConnection(saved, smsAvailable(NativeSmsAnalyzer)) ?: JSONObject()
             val (base, waiting) = withContext(smsStorageLane) {
                 SmsReader.refresh(context, identity)
                 val base = SmsBatch.restore(inbox.state(identity, "draft")) { ids -> inbox.waiting(identity, ids) }
@@ -89,12 +90,12 @@ class SmsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(co
         private const val NOTIFICATION = 7001
         /** The page an intent opens: a notification's way into the app. */
         const val PAGE = "app.urbudget.page"
-        private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
 
         /** After texts arrive; a short wait gathers a burst into one reading. */
         fun enqueue(context: Context) {
             WorkManager.getInstance(context).enqueueUniqueWork("sms-reading", ExistingWorkPolicy.APPEND_OR_REPLACE,
-                OneTimeWorkRequestBuilder<SmsWorker>().setConstraints(network).setInitialDelay(20, TimeUnit.SECONDS)
+                OneTimeWorkRequestBuilder<SmsWorker>().setInitialDelay(20, TimeUnit.SECONDS)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES).build())
         }
     }

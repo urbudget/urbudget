@@ -20,10 +20,10 @@ fn fixture_budget(fx: &Value, category: &Value) -> Budget {
     b
 }
 
-/// The goal `form` saves for the budget's category "c", null for a plain amount each month.
+/// The goal `form` saves for the budget's category "c" (the `targetGoal` read), null for a plain
+/// amount each month.
 fn target_goal(b: &Budget, form: &Value) -> Result<Value, String> {
-    let c = b.categories.iter().find(|c| c.id == "c").unwrap();
-    Ok(goal_for(c, &parse(form)?)?.unwrap_or(Value::Null))
+    Ok(crate::commands::read(b, "targetGoal", &json!({"categoryId": "c", "form": form}))?["goal"].clone())
 }
 
 #[test]

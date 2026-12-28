@@ -47,6 +47,12 @@ class CategoryReplacementTest {
         assertFalse(loan.has("confirmSharedLoans"))
     }
 
+    @Test fun aSavingsGoalThatUsesTheCategoryIsNamedAmongItsUses() {
+        assertEquals("Savings goals", usageText(JSONObject().put("savingsGoals", 1)))
+        assertEquals("1 transaction, Savings goals", usageText(JSONObject().put("transactions", 1).put("savingsGoals", 2)))
+        assertEquals("", usageText(JSONObject().put("savingsGoals", 0)))
+    }
+
     @Test fun aUsedCategoryIsDeletedWithThePreviewsKeyAndAnUnusedOneByIdAlone() {
         val request = replacementRequest("coffee", "food", false, shown(), "sc-new", "Coffee", "", false, false)
         val used = deleteAction(request, shown(), keep = false)

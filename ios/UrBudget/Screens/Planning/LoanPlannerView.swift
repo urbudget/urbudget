@@ -366,7 +366,7 @@ struct LoanEditor: View {
     @State private var saving = false
     @State private var paying = false
     @State private var confirmRemove = false
-    @State private var confirmDiscard = false
+    @State private var edits = FormEdits()
     @State private var route: [LoanRoute] = []
 
     private var today: String { Dates.today }
@@ -419,7 +419,8 @@ struct LoanEditor: View {
             .navigationDestination(for: LoanRoute.self) { destination($0) }
         }
         .sheetDetents([.large])
-        .interactiveDismissDisabled(saving || dirty)
+        .onChange(of: dirty, initial: true) { _, dirty in edits.mark(dirty) }
+        .asksBeforeDiscarding(edits, saving: saving)
         .retainingEditorDraft("loan", values: ["accountId": .string(accountId), "rate": .string(draft.rate), "payment": .string(draft.payment), "fees": .string(draft.fees), "category": .string(draft.category), "rates": .array(draft.rates.map { ["month": .string($0.month), "rate": .string($0.rate)] }), "extra": .string(extraText), "oneOff": .string(oneOffText), "by": .string(by)])
         .onAppear(perform: load)
         .onChange(of: store.version) {
@@ -619,13 +620,7 @@ struct LoanEditor: View {
         .navigationTitle("Loan · \(account.text("name"))")
         .inlineTitle()
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { if dirty { confirmDiscard = true } else { dismiss() } }
-                    .confirmationDialog("Discard your changes to the loan details?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                        Button("Discard changes", role: .destructive) { dismiss() }
-                        Button("Keep editing", role: .cancel) {}
-                    }
-            }
+            ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 SlowSpinner(busy: saving) {
                     Button("Save", action: save).fontWeight(.semibold).disabled(termsValue == nil || saved != nil && !dirty)
@@ -759,23 +754,8 @@ struct LoanEditor: View {
 
     private func detailsSection(_ currency: String) -> some View {
         Section {
-            LabeledContent("Interest rate (%)") {
-                TextField("0", text: $draft.rate).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
-            }
-            LabeledContent("Monthly payment") {
-                TextField(Money.editable(0), text: $draft.payment).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
-                    .privateAmount(draft.payment, title: String(localized: "Monthly payment"))
-            }
-            LabeledContent {
-                TextField(Money.editable(0), text: $draft.fees).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
-                    .privateAmount(draft.fees, title: mortgage ? String(localized: "Monthly escrow") : String(localized: "Monthly fees"))
-            } label: {
-                mortgage ? Text("Monthly escrow") : Text("Monthly fees")
-            }
-            NavigationLink(value: LoanRoute.category) {
-                PlanningPickerRow(icon: "tag", label: String(localized: "Payment category"), value: planningCategoryName(store.budget, draft.category),
-                                  placeholder: String(localized: "Where the payment comes from"))
-            }
+            LoanTermsFields(draft: $draft, mortgage: mortgage)
+            NavigationLink(value: LoanRoute.category) { LoanCategoryRow(category: draft.category) }
         } header: {
             Text("Loan details")
         } footer: {
@@ -1129,6 +1109,7 @@ struct LoanPaymentSheet: View {
     /// interest and fees paid with it as their own line; with the engine's preview and quote.
     @State private var match = ""
     @State private var costText = ""
+    @State private var edits = FormEdits()
     @State private var component = "interest"
     @State private var applied: JSON?
     @State private var quote: JSON?
@@ -1233,7 +1214,7 @@ struct LoanPaymentSheet: View {
             .navigationTitle("Pay \(account.text("name"))")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     SlowSpinner(busy: saving) {
                         Button("Pay", action: save).fontWeight(.semibold).disabled(sources.isEmpty || (pad.cents ?? 0) <= 0)
@@ -1246,8 +1227,11 @@ struct LoanPaymentSheet: View {
             .navigationDestination(for: LoanPaymentRoute.self) { destination($0) }
         }
         .sheetDetents([.large])
-        .interactiveDismissDisabled(saving)
+        .asksBeforeDiscarding(edits, saving: saving)
         .retainingEditorDraft("loanPayment", values: ["accountId": account["id"], "paymentId": .string(paymentId), "expression": .string(pad.text), "from": .string(from), "date": .string(date), "category": .string(category)])
+        // The account it starts on is the quote's, not a choice of the person's.
+        .notingEdits(edits, ["amount": .string(pad.text), "from": from == quote?.text("defaultSource") ?? "" ? "" : .string(from), "date": .string(date),
+                             "category": .string(category), "match": .string(match), "cost": .string(costText), "component": .string(component)])
     }
 
     /// A planned loan's payment (loanPaymentPreview): which installment it counts toward, its
@@ -1427,5 +1411,53 @@ enum LoanPayment {
         date > today
             ? String(localized: "Recorded a payment of \(amount) to \(name) for \(Money.date(date)).")
             : String(localized: "Recorded a payment of \(amount) to \(name).")
+    }
+}
+
+// MARK: Shared with the Add account form
+
+/// A loan's rate, monthly payment and monthly charges: a mortgage's are escrow, any other loan's are fees.
+struct LoanTermsFields: View {
+    @Binding var draft: LoanDraft
+    var mortgage: Bool
+
+    var body: some View {
+        LabeledContent("Interest rate (%)") {
+            TextField("0", text: $draft.rate).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+        }
+        LabeledContent("Monthly payment") {
+            TextField(Money.editable(0), text: $draft.payment).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                .privateAmount(draft.payment, title: String(localized: "Monthly payment"))
+        }
+        LabeledContent {
+            TextField(Money.editable(0), text: $draft.fees).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                .privateAmount(draft.fees, title: mortgage ? String(localized: "Monthly escrow") : String(localized: "Monthly fees"))
+        } label: {
+            mortgage ? Text("Monthly escrow") : Text("Monthly fees")
+        }
+    }
+}
+
+/// The category a loan's payment comes from, or that there's none yet.
+struct LoanCategoryRow: View {
+    @Environment(BudgetStore.self) private var store
+    var category: String
+
+    var body: some View {
+        PlanningPickerRow(icon: "tag", label: String(localized: "Payment category"), value: planningCategoryName(store.budget, category),
+                          placeholder: String(localized: "Where the payment comes from"))
+    }
+}
+
+/// Choosing it, on a page of the form's; a choice goes back to the form.
+struct LoanCategoryPage: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var category: String
+
+    var body: some View {
+        CategoryPicker(title: String(localized: "Payment category"), selected: category, includePayment: false) { picked in
+            category = picked
+            dismiss()
+        }
     }
 }

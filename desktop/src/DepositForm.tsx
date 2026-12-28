@@ -3,6 +3,7 @@ import { engineRead } from "./bridge";
 import type { FormRequest } from "./deposits";
 import { activeFormat, errorText, evaluateAmount, formatDate, money } from "./format";
 import { Modal } from "./forms";
+import { CancelButton, Unsaved } from "./Unsaved";
 import { t, tc, useLanguage } from "./i18n";
 import { step } from "./steps";
 import { today, type Budget } from "./types";
@@ -148,7 +149,9 @@ function DepositDialog({ request, form: first, read, transform, close }: {
   const draw = (f: Field) => <FormField key={f.name} field={f} value={values[f.name] ?? ""} set={(v) => set(f, v)} disabled={busy} />;
   return (
     <Modal title={[renewing ? t("Renew") : form.title, form.term?.reference].filter(Boolean).join(" ")} close={() => { if (!busy) close(); }} className="deposit-dialog">
+      <Unsaved draft={values} />
       <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        {form.message && <p className="help">{form.message}</p>}
         {renewing && (
           <div className="segmented" role="radiogroup" aria-label={t("Profit")}>
             {([["renewAll", t("Keep the profit in")], ["renewPrincipal", t("Pay the profit out")]] as const).map(([mode, label]) => (
@@ -164,7 +167,6 @@ function DepositDialog({ request, form: first, read, transform, close }: {
             {total && <div aria-live="polite"><dt>{total.label}</dt><dd><strong>{money(total.base + sum(total.add) - sum(total.less))}</strong></dd></div>}
           </dl>
         )}
-        {form.message && <p className="help">{form.message}</p>}
         {!!form.review?.length && (
           <table className="deposit-review">
             <thead><tr><th /><th className="num">{t("Now")}</th><th className="num">{t("After")}</th></tr></thead>
@@ -179,7 +181,7 @@ function DepositDialog({ request, form: first, read, transform, close }: {
         {main.length > 0 && <div className="form-grid">{main.map(draw)}</div>}
         {certificates.length > 0 && (
           <fieldset className="deposit-batch">
-            <legend>{t("Actual profit of each certificate")}</legend>
+            <legend>{t("Profit paid on each")}</legend>
             <p className="help">{t("Leave out the ones this credit doesn't cover.")}</p>
             {certificates.map((f) => (
               <label key={f.name}>
@@ -197,7 +199,7 @@ function DepositDialog({ request, form: first, read, transform, close }: {
         )}
         {error && <p className="form-error" role="alert">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="secondary" disabled={busy} onClick={close}>{form.cancel}</button>
+          <CancelButton disabled={busy}>{form.cancel}</CancelButton>
           <button type="submit" className="primary" disabled={busy}>{form.save}</button>
         </div>
       </form>

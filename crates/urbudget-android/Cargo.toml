@@ -1,6 +1,6 @@
 [package]
 name = "urbudget-android"
-version = "1.1.2"
+version = "1.2.0"
 description = "Versioned JSON/JNI adapter for the native UrBudget Android app"
 edition = "2021"
 license = "AGPL-3.0-or-later"
@@ -11,8 +11,9 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 # Direct Cargo builds and tests must use the same writer as packaged apps.
-default = ["compatibility-release"]
+default = []
 compatibility-release = ["urbudget-services/compatibility-release"]
+feature-release = ["urbudget-services/feature-release"]
 
 [dependencies]
 urbudget-core = { path = "../urbudget-core" }

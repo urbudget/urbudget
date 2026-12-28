@@ -179,9 +179,7 @@ struct GuidePracticeBar: View {
                 }
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.urAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .guideCard()
         .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.urAccent.opacity(0.35), lineWidth: 1) }
         .animation(.snappy, value: current)
         .animation(.snappy, value: finished)

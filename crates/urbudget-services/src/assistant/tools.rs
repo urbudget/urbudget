@@ -685,7 +685,7 @@ fn listed() -> Vec<Spec> {
             parameters: object(
                 json!({
                     "title": { "type": "string", "description": "What the user will see there, in a few words, in the language of your reply." },
-                    "page": { "type": "string", "enum": super::prompt::PAGES, "description": "The page to open. Defaults to transactions when transactionIds or accountId is given, and to budget otherwise." },
+                    "page": { "type": "string", "enum": super::prompt::PAGES, "description": "The page to open. plan is the months ahead, library is every budget with its backups and trash, sync is the account, its devices and sync, and learn is the lessons and glossary. Defaults to transactions when transactionIds or accountId is given, and to budget otherwise." },
                     "month": { "type": "string", "description": "budget: the month to show, YYYY-MM." },
                     "categoryIds": id_list("budget: categories to mark and bring into view."),
                     "accountId": { "type": "string", "description": "transactions: the account whose transactions to show. accounts: the account to mark." },
@@ -871,7 +871,7 @@ impl<'a> Names<'a> {
     }
     pub fn category(&self, id: Option<&str>) -> String {
         match id {
-            None => "Ready to assign".into(),
+            None => "Unassigned".into(),
             // Reports' bucket for spending with no category.
             Some(ledger::UNCATEGORIZED_CATEGORY) => "Uncategorized".into(),
             Some(id) => self.categories.get(id).map_or_else(|| id.to_owned(), |c| c.name.clone()),
@@ -880,7 +880,7 @@ impl<'a> Names<'a> {
     /// `category` as the app shows it on a card, in its language. The model reads `category`.
     pub fn category_shown(&self, id: Option<&str>) -> String {
         match id {
-            None => t!("Ready to assign"),
+            None => t!("Unassigned"),
             Some(ledger::UNCATEGORIZED_CATEGORY) => t!("Uncategorized"),
             Some(_) => self.category(id),
         }
@@ -914,7 +914,7 @@ impl<'a> Names<'a> {
         match s.category_id.as_deref() {
             Some(id) => self.category(Some(id)),
             None if ledger::needs_category(self.budget, t, s) => "Uncategorized".into(),
-            None => "Ready to assign".into(),
+            None => "Unassigned".into(),
         }
     }
     /// `category_label` as the app shows it on a card, in its language. The model reads `category_label`.
@@ -938,7 +938,7 @@ impl<'a> Names<'a> {
         match s.category_id.as_deref() {
             Some(id) => self.category(Some(id)),
             None if ledger::needs_category(self.budget, t, s) => t!("Uncategorized"),
-            None => t!("Ready to assign"),
+            None => t!("Unassigned"),
         }
     }
     pub fn row(&self, t: &Transaction, share_memos: bool) -> Value {
@@ -1326,6 +1326,23 @@ fn payee_history(args: &Value, ctx: &Context) -> Result<Outcome, String> {
     }
     let scope = labels::PayeeScope::of(&names, args)?;
     let known = crate::workflows::KnownPayees::new(b);
+    // Only the explicitly attached purchases get a hint. No examples, original
+    // bank text, subcategories, amounts, or memos from previous purchases.
+    let mut hints = std::collections::HashMap::<String, Vec<Value>>::new();
+    if !ctx.selected.is_empty() {
+        let index = urbudget_core::filing::History::new(b);
+        let attached: std::collections::HashSet<_> = ctx.selected.iter().take(200).collect();
+        for t in b.transactions.iter().filter(|t| attached.contains(&t.id) && index.spending(t)) {
+            if !urbudget_core::ledger::needs_category(b, t, &t.splits[0]) { continue; }
+            let raw = t.extra.get("importedPayee").and_then(Value::as_str).unwrap_or(&t.payee);
+            if let Some(s) = index.suggest(&t.account_id, raw, &t.payee, t.amount) {
+                hints.entry(t.payee.to_lowercase()).or_default().push(json!({
+                    "id": t.id, "category": names.category(Some(&s.category_id)), "matched": s.matches,
+                    "total": s.total, "similarPrice": s.price, "sameAccount": s.account, "uncertain": !s.automatic
+                }));
+            }
+        }
+    }
     let mut out = vec![];
     for name in &wanted {
         let lower = name.to_lowercase();
@@ -1351,9 +1368,9 @@ fn payee_history(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         let mut categories: BTreeMap<String, usize> = BTreeMap::new();
         let mut last = String::new();
         for t in &list {
-            if t.transfer_account_id.is_none() {
+            if t.transfer_account_id.is_none() && t.extra.get("approved") != Some(&Value::Bool(false)) {
                 for s in &t.splits {
-                    if s.category_id.is_some() {
+                    if s.category_id.as_deref().is_some_and(|id| !crate::workflows::placeholder(b,id)) {
                         *categories.entry(names.category(s.category_id.as_deref())).or_default() += 1;
                     }
                 }
@@ -1371,6 +1388,9 @@ fn payee_history(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         });
         if !last.is_empty() {
             row["lastDate"] = json!(last);
+        }
+        if let Some(evidence) = hints.remove(&lower) {
+            row["purchaseHints"] = json!(evidence);
         }
         if let Some(theirs) = theirs {
             row["userPayee"] = json!(theirs);
@@ -2907,7 +2927,7 @@ fn propose_schedule_changes(args: &Value, ctx: &Context) -> Result<Outcome, Stri
             Some(c) => category_or_rta(&names, c)?,
             None => None,
         };
-        // Ready to assign chosen is marked, as the editors mark it: each bill it posts is then
+        // Unassigned chosen is marked, as the editors mark it: each bill it posts is then
         // taken from Unassigned rather than left needing a category. Left out, it needs one.
         let unassigned = category.is_none() && a["categoryId"].as_str().is_some_and(|c| !c.is_empty());
         // A transfer that stays on one side of the budget has no category and no parts, as
@@ -3664,7 +3684,7 @@ pub mod tests {
 
     #[test]
     fn ready_to_assign_chosen_for_money_out_takes_it_from_unassigned() {
-        // Moved to Ready to assign on a card, money out is taken from Unassigned, as the editors
+        // Moved to Unassigned on a card, money out is taken from Unassigned, as the editors
         // do it: no longer counted, found or labelled as needing a category.
         let (b, files) = (sample(), Files::empty());
         let needs = |b: &Budget| { let names = Names::new(b); b.transactions.iter().filter(|t| names.needs_category(t)).map(|t| t.id.clone()).collect::<Vec<_>>() };
@@ -3673,7 +3693,7 @@ pub mod tests {
         let after = proposals::Change::Edits { edits: vec![edit], rules: vec![] }.run(b.clone()).unwrap();
         assert!(needs(&after).is_empty());
         let t2 = after.transactions.iter().find(|t| t.id == "t2").unwrap();
-        assert_eq!(Names::new(&after).category_label(t2), "Ready to assign");
+        assert_eq!(Names::new(&after).category_label(t2), "Unassigned");
         assert_eq!(call("find_transactions", &json!({ "uncategorized": true }), &ctx(&after, &files)).output["total"], 0);
     }
 
@@ -3697,14 +3717,13 @@ pub mod tests {
         assert_eq!(out["otherMonthlySpending"], money(725));
         let category = |payee: &str| out["events"].as_array().unwrap().iter().find(|e| e["payee"] == payee).unwrap()["category"].clone();
         assert_eq!(category("Gym"), "Uncategorized");
-        assert_eq!(category("Employer"), "Ready to assign");
+        assert_eq!(category("Employer"), "Unassigned");
     }
 
     #[test]
-    fn ready_to_assign_on_a_new_transaction_or_part_is_written_as_the_card_shows_it() {
-        // A new -30 with Ready to assign, a -12 with nothing (no rule for it): both read "Ready to
-        // assign" on the card, so both are taken from Unassigned once applied, not left needing a
-        // category. A payee rule still fills one left out, as it would in the app.
+    fn unassigned_on_a_new_transaction_or_part_is_written_as_the_card_shows_it() {
+        // A new -30 with Unassigned, a -12 with nothing (no rule for it): both read "Unassigned"
+        // on the card, so both are taken from it once applied, not left needing a category. A payee rule still fills one left out, as it would in the app.
         let mut b = sample();
         b.extra.insert("payeeRules".into(), json!([{ "id": "r", "match": "bistro", "payee": "Bistro", "categoryId": "dining" }]));
         let files = Files::empty();
@@ -3720,12 +3739,12 @@ pub mod tests {
         let names = Names::new(&after);
         let by = |payee: &str| after.transactions.iter().find(|t| t.payee == payee).unwrap();
         for payee in ["Kiosk", "Stall"] {
-            assert_eq!(names.category_label(by(payee)), "Ready to assign", "{payee}");
+            assert_eq!(names.category_label(by(payee)), "Unassigned", "{payee}");
             assert!(!names.needs_category(by(payee)), "{payee}");
         }
         assert_eq!(by("Bistro").splits[0].category_id.as_deref(), Some("dining"));
         assert!(!names.needs_category(by("Market")));
-        // A new schedule with Ready to assign posts bills taken from Unassigned; one left out needs a category.
+        // A new schedule with Unassigned posts bills taken from Unassigned; one left out needs a category.
         let plan = |category: Option<&str>| {
             let mut a = json!({ "add": [{ "accountId": "checking", "payee": "Gym", "amount": -20, "firstDate": "2026-11-01", "frequency": "monthly" }] });
             if let Some(c) = category { a["add"][0]["categoryId"] = json!(c); }
@@ -3756,6 +3775,33 @@ pub mod tests {
         c.share_memos = false;
         let out = call("find_transactions", &json!({ "payee": "corner bakery" }), &c);
         assert!(out.output["transactions"].as_array().unwrap().iter().all(|t| t.get("memo").is_none()));
+    }
+
+    #[test]
+    fn only_selected_unfiled_purchases_have_history_hints() {
+        let mut b = urbudget_core::test_support::sample();
+        for id in ["past","attached","other"] {
+            let mut t = urbudget_core::test_support::purchase();
+            t.id = id.into();
+            t.memo = "private detail".into();
+            if id != "past" {
+                t.splits[0].category_id = None;
+                t.extra.insert("approved".into(),json!(false));
+            }
+            b.transactions.push(t);
+        }
+        let files = Files::empty();
+        let mut context = ctx(&b,&files);
+        let selected = vec!["attached".to_string()];
+        context.selected = &selected;
+        context.share_memos = false;
+        let out = call("payee_history",&json!({"payees":["Shop"]}),&context);
+        let hints = &out.output["payees"][0]["purchaseHints"];
+        assert_eq!(hints.as_array().unwrap().len(),1);
+        assert_eq!(hints[0]["id"],"attached");
+        assert_eq!(hints[0]["matched"],1);
+        assert_eq!(hints[0]["uncertain"],true);
+        assert!(!out.output.to_string().contains("private detail"));
     }
 
     #[test]

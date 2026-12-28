@@ -11,12 +11,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.BankReviewRow
 import app.urbudget.nativeapp.BankReviewSummary
@@ -56,7 +59,7 @@ private fun syncEntries(download: JSONObject?, budget: JSONObject): List<SyncEnt
 }
 
 @Composable
-internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
+internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel, viewOnly: Boolean = false) {
     val scope = rememberCoroutineScope()
     val summary = vm.state.collectAsStateWithLifecycle().value.summary
     // The connection as last read is kept, so coming back opens on it: a connected bank showed the
@@ -76,6 +79,9 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
     var imported by remember { mutableStateOf(setOf<String>()) }
     var first by remember { mutableStateOf<String?>(null) }
     val requests = rememberPreviewJobs()
+    // Purchases still without a category, and their page.
+    val uncategorized = rememberFilingCounts(vm, budget, wanted = !viewOnly)
+    var filing by remember { mutableStateOf(false) }
     val accounts = remember(budget) { budget.rows("accounts") }
     val linkedAccounts = remember(accounts) { accounts.mapNotNull { account -> account.optJSONObject("simplefin")?.text("id")?.let { it to account } }.toMap() }
     val bankAccounts = remember(status) { status?.rows("accounts").orEmpty() }
@@ -90,6 +96,18 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
         loading = true; error = null
         requests.track(vm.service(method, params, onError = { error = it; loading = false }) { value -> loading = false; (value as? JSONObject)?.let(callback) })
     }
+    val drafts = rememberBankDrafts()
+    var confirmDisconnect by remember { mutableStateOf(false) }
+    if (confirmDisconnect) AlertDialog(
+        onDismissRequest = { confirmDisconnect = false },
+        title = { Text(stringResource(R.string.bank_disconnect)) },
+        text = { Text(stringResource(R.string.bank_retained)) },
+        dismissButton = { TextButton({ confirmDisconnect = false }) { Text(stringResource(R.string.common_cancel)) } },
+        confirmButton = { TextButton({
+            confirmDisconnect = false
+            call("simplefin_disconnect") { drafts.edit().clear().apply(); page.put(it); download = null; reviewing = false }
+        }) { Text(stringResource(R.string.bank_disconnect), color = ur.negative) } }
+    )
     fun sync(refresh: Boolean, after: (JSONObject) -> Unit = {}) = call("simplefin_sync", JSONObject().put("refresh", refresh)) {
         download = it; reviewBudget = vm.state.value.budget; after(it)
     }
@@ -162,7 +180,7 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
                     ListRow(stringResource(R.string.bank_download_activity), subtitle = stringResource(if (linkedAccounts.isEmpty()) R.string.bank_link_first else R.string.bank_download_detail),
                         icon = Icons.Outlined.CloudDownload, onClick = if (!loading && linkedAccounts.isNotEmpty()) ({ downloadActivity() }) else null, chevron = false, divider = true)
                     ListRow(stringResource(R.string.bank_refresh_accounts), icon = Icons.Outlined.Refresh, onClick = { if (!loading) call("simplefin_accounts") }, chevron = false, divider = true)
-                    ListRow(stringResource(R.string.bank_disconnect), titleColor = ur.negative, onClick = { if (!loading) call("simplefin_disconnect") { page.put(it); download = null; reviewing = false } }, chevron = false)
+                    ListRow(stringResource(R.string.bank_disconnect), titleColor = ur.negative, onClick = { if (!loading) confirmDisconnect = true }, chevron = false)
                 }
             }
             if (bankAccounts.isNotEmpty()) {
@@ -174,7 +192,7 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
                         bankAccounts.forEachIndexed { index, bank ->
                             val linked = linkedAccounts[bank.text("id")]
                             ListRow(bank.text("name"), subtitle = listOfNotNull(bank.text("org").ifBlank { null }?.let(Money::own),
-                                linked?.let { stringResource(R.string.bank_linked_to, it.text("name"), it.optJSONObject("simplefin")?.text("lastSync").orEmpty().ifBlank { never }) } ?: notLinked).joinToString(" · "),
+                                linked?.let { stringResource(R.string.bank_linked_to, it.text("name"), it.optJSONObject("simplefin")?.text("lastSync").orEmpty().ifBlank { null }?.let(Money::date) ?: never) } ?: notLinked).let(Money::joined),
                                 value = if (bank.isNull("balance")) null else money(bank.optLong("balance"), bank.text("currency", budget.text("currency"))),
                                 icon = Icons.Outlined.AccountBalance, iconTint = if (linked != null) ur.accent else ur.text2, iconFill = if (linked != null) ur.accentSoft else ur.zeroSoft,
                                 onClick = { linking = bank }, divider = index < bankAccounts.lastIndex)
@@ -197,7 +215,7 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
                             entry.quiet -> stringResource(R.string.bank_up_to_date)
                             entry.accountId in skipped -> countText(R.plurals.bank_skipped_new, entry.fresh)
                             else -> countText(R.plurals.bank_new_to_review, entry.fresh)
-                        }, entry.bankBalance?.let { balance -> entry.bankDate?.let { stringResource(R.string.bank_balance_on, balance, it) } ?: stringResource(R.string.bank_balance, balance) }).joinToString(" · "),
+                        }, entry.bankBalance?.let { balance -> entry.bankDate?.let { stringResource(R.string.bank_balance_on, balance, it) } ?: stringResource(R.string.bank_balance, balance) }).let(Money::joined),
                             icon = Icons.AutoMirrored.Outlined.FactCheck, iconTint = if (entry.error.isNotBlank()) ur.negative else if (open) ur.accent else ur.positive,
                             iconFill = if (entry.error.isNotBlank()) ur.negativeSoft else if (open) ur.accentSoft else ur.positiveSoft,
                             onClick = if (open && !loading) ({ skipped = skipped - entry.accountId; first = entry.accountId; reviewing = true }) else null, divider = index < entries.lastIndex)
@@ -208,7 +226,13 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
                 PrimaryButton(countText(R.plurals.bank_review_accounts, pending.size), { first = null; reviewing = true }, pageItem().fillMaxWidth(), enabled = !loading)
             }
         }
+        if (uncategorized.total > 0) item(key = "categories") {
+            ListCard(pageItem()) {
+                ListRow(countText(R.plurals.widget_nudge_needs_category, uncategorized.total), subtitle = stringResource(R.string.filing_open_detail), icon = Icons.Outlined.Category, onClick = { filing = true })
+            }
+        }
     } }
+    if (filing) NeedsCategorySheet(budget, vm) { filing = false }
     linking?.let { bank -> BankLinkDialog(bank, budget, vm) { linking = null; download = null; reviewing = false } }
     val current = pending.firstOrNull()
     if (reviewing && ready && !loading && current != null) key(current.accountId) {
@@ -222,39 +246,122 @@ internal fun BankConnectionsScreen(budget: JSONObject, vm: BudgetViewModel) {
     }
 }
 
+/**
+ * Which budget account a SimpleFIN account fills, from which day, and whether its signs are reversed.
+ * The account can be a new one, which starts at the balance the bank's own balance and activity give
+ * it: seen first, and added together with its link.
+ */
 @Composable
 private fun BankLinkDialog(bank: JSONObject, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
     val openedBudget = remember { budget }
-    val existing = remember(budget, bank) { budget.rows("accounts").firstOrNull { it.optJSONObject("simplefin")?.text("id") == bank.text("id") } }
+    val bankId = bank.text("id")
+    val currency = budget.text("currency")
+    val existing = remember(budget, bank) { budget.rows("accounts").firstOrNull { it.optJSONObject("simplefin")?.text("id") == bankId } }
+    val link = existing?.optJSONObject("simplefin")
     val chooseAccount = stringResource(R.string.bank_choose_account)
     val accountChoices = remember(budget, chooseAccount) { listOf("" to chooseAccount) + budget.rows("accounts").filterNot { it.optBoolean("archived") }.map { it.text("id") to it.text("name") } }
-    var account by remember { mutableStateOf(existing?.text("id") ?: "") }
-    var from by remember { mutableStateOf(existing?.optJSONObject("simplefin")?.text("from")?.ifBlank { null } ?: LocalDate.now().minusDays(30).toString()) }
-    var flip by remember { mutableStateOf(existing?.optJSONObject("simplefin")?.optBoolean("flipSigns") ?: false) }
+    // One that isn't linked opens on the account of the same name, when there's just one.
+    var account by remember { mutableStateOf(existing?.text("id") ?: bankAccountNamed(budget, bank.text("name"))?.text("id").orEmpty()) }
+    val first = remember { link?.text("from")?.ifBlank { null } ?: LocalDate.now().minusDays(30).toString() }
+    var from by remember { mutableStateOf(first) }
+    var flip by remember { mutableStateOf(link?.optBoolean("flipSigns") ?: false) }
+    // A new account is added for it, rather than one the budget has.
+    var creating by remember { mutableStateOf(false) }
+    var type by remember { mutableStateOf("checking") }
+    // The next download goes further back than the last one did.
+    var older by remember { mutableStateOf(false) }
+    var unlinking by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    FormDialog(stringResource(R.string.bank_link_title, bank.text("name")), close, enabled = account.isNotBlank(), onConfirm = {
+    // What was seen no longer holds once what it was asked with changes.
+    var preview by remember(from, flip, budget) { mutableStateOf<JSONObject?>(null) }
+    val requests = rememberPreviewJobs()
+    val continued = !creating && !link?.text("lastSync").isNullOrBlank() && account == existing?.text("id")
+    fun loadPreview() {
+        error = null; busy = true
+        val day = from; val reversed = flip
+        requests.track(vm.service("simplefin_preview", JSONObject().put("id", bankId).put("from", day).put("flipSigns", reversed), onError = { busy = false; error = it }) {
+            busy = false
+            if (day == from && reversed == flip && openedBudget === vm.state.value.budget) preview = it as? JSONObject
+        })
+    }
+    FormDialog(stringResource(R.string.bank_link_title, bank.text("name")), close, confirm = stringResource(if (creating) R.string.account_add else R.string.common_save),
+        enabled = !busy && (if (creating) preview?.isNull("openingBalance") == false else account.isNotBlank()), onConfirm = {
         runCatching {
             requireCurrentBudget(openedBudget, vm)
             val date = LocalDate.parse(from); require(!date.isAfter(LocalDate.now())) { Words[R.string.bank_date_not_future] }
-            require(bank.text("currency").isBlank() || bank.text("currency") == budget.text("currency")) { Words[R.string.bank_currency_differs] }
+            require(bank.text("currency").isBlank() || bank.text("currency") == currency) { Words[R.string.bank_currency_differs] }
+            val id = if (creating) java.util.UUID.randomUUID().toString() else account
             // The engine's `setBankLink` keeps the link (its last sync too) when it's the same account again, and
             // unlinks any other budget account from this bank account.
-            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "setBankLink").put("accountId", account)
-                .put("bankId", bank.text("id")).put("from", from).put("flipSigns", flip)))
+            val action = JSONObject().put("type", "setBankLink").put("accountId", id).put("bankId", bankId).put("from", from).put("flipSigns", flip)
+                .put("backfill", older && continued).put("name", bank.text("name")).put("org", bank.text("org")).put("requireUnlinked", creating)
+            if (creating) vm.createAccounts(listOf(JSONObject().put("id", id).put("name", bank.text("name")).put("accountType", type)
+                .put("balance", requireNotNull(preview).getLong("openingBalance"))), action)
+            else vm.runCommand("workflow", JSONObject().put("action", action))
             close()
         }.onFailure { error = it.message }
     }) {
-        Choice(stringResource(R.string.bank_budget_account), account, accountChoices, { account = it })
-        // From a year back through today, as the iPhone offers it: the engine starts no further back (Up to one year), and a later day is refused.
-        val window = remember { app.urbudget.nativeapp.DateLimits.bankFirstImport(LocalDate.now()) }
-        DateField(from, { from = it }, stringResource(R.string.bank_first_import), earliest = window.earliest?.toString(), latest = window.latest?.toString())
-        CheckRow(stringResource(R.string.bank_reverse_signs), flip, { flip = it })
-        Text(stringResource(R.string.bank_history_note), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-        // Unlinking the bank account unlinks every budget account linked to it.
-        if (existing != null) TextButton({ withCurrentBudget(openedBudget, vm) {
-            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "unlinkBank").put("bankId", bank.text("id")))); close()
-        } }) { Text(stringResource(R.string.bank_unlink), color = ur.negative) }
+        Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (existing == null) Segmented(listOf("have" to stringResource(R.string.bank_have_account), "new" to stringResource(R.string.sms_new_account_title)), if (creating) "new" else "have", { creating = it == "new" })
+            if (creating) Choice(stringResource(R.string.account_type), type, listOf("checking" to stringResource(R.string.account_type_checking), "savings" to stringResource(R.string.account_type_savings),
+                "creditCard" to stringResource(R.string.account_kind_credit)), { type = it })
+            else Choice(stringResource(R.string.bank_budget_account), account, accountChoices, { account = it })
+            // From a year back through today, as the iPhone offers it: the engine starts no further back (Up to one year), and a later day is refused.
+            val window = remember { app.urbudget.nativeapp.DateLimits.bankFirstImport(LocalDate.now()) }
+            if (continued) CheckRow(stringResource(R.string.bank_backfill), older, {
+                older = it
+                from = if (it) maxOf(runCatching { LocalDate.parse(first).minusDays(30).toString() }.getOrDefault(first), window.earliest?.toString().orEmpty()) else first
+            })
+            if (!continued || older) DateField(from, { from = it }, stringResource(R.string.bank_first_import), earliest = window.earliest?.toString(), latest = window.latest?.toString())
+            CheckRow(stringResource(R.string.bank_reverse_signs), flip, { flip = it })
+            Text(if (continued && older) stringResource(R.string.bank_backfill_help)
+                else (if (continued) stringResource(R.string.bank_synced_through, Money.date(link?.text("lastSync").orEmpty())) else stringResource(R.string.bank_history_note)) + " " + stringResource(R.string.bank_reverse_help),
+                style = MaterialTheme.typography.bodySmall, color = ur.muted)
+            // Each 45 days of history is a request of its own.
+            if (creating) BankOpeningPreview(preview, currency, 1 + (1..8).count { LocalDate.now().minusDays(45L * it).toString() >= from }, busy, ::loadPreview)
+        }
         FormError(error)
+        // Unlinking the bank account unlinks every budget account linked to it.
+        if (existing != null) ListCard { ListRow(stringResource(R.string.bank_unlink), titleColor = ur.negative, onClick = { if (!busy) unlinking = true }, chevron = false) }
+    }
+    if (unlinking) AlertDialog(onDismissRequest = { unlinking = false },
+        title = { Text(stringResource(R.string.bank_unlink_title, bank.text("name"))) },
+        text = { Text(stringResource(R.string.bank_unlink_help)) },
+        dismissButton = { TextButton({ unlinking = false }) { Text(stringResource(R.string.common_cancel)) } },
+        confirmButton = { TextButton({
+            unlinking = false
+            withCurrentBudget(openedBudget, vm) { vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "unlinkBank").put("bankId", bankId))); close() }
+        }) { Text(stringResource(R.string.ibkr_unlink), color = ur.negative) } })
+}
+
+/** The one open account named as the bank account is, that no bank account fills yet. */
+internal fun bankAccountNamed(budget: JSONObject, name: String): JSONObject? =
+    budget.rows("accounts").filter { !it.optBoolean("archived") && it.isNull("simplefin") && it.text("name").equals(name, ignoreCase = true) }.singleOrNull()
+
+/**
+ * What a new account will start at, and its latest transaction, which shows whether the bank's signs
+ * are the right way round. Asked for, as each look uses [requests].
+ */
+@Composable
+private fun BankOpeningPreview(preview: JSONObject?, currency: String, requests: Int, busy: Boolean, load: () -> Unit) = ListCard {
+    val known = preview?.isNull("openingBalance") == false
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (preview == null) {
+            Text(stringResource(R.string.bank_preview_help), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
+            Text(countText(R.plurals.bank_preview_cost, requests), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+        } else {
+            if (known) {
+                val opening = preview.optLong("openingBalance")
+                Figure(stringResource(R.string.bank_estimate), money(opening, currency), color = if (opening < 0 && !AmountPrivacy.hidden) ur.negative else ur.text)
+            } else Notice(stringResource(R.string.bank_no_balance), icon = Icons.Outlined.WarningAmber)
+            if (!preview.isNull("amount")) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.bank_latest, Money.own(preview.text("example"))), Modifier.weight(1f), color = ur.text2, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val amount = money(preview.optLong("amount"), currency)
+                Text(amount, Modifier.padding(start = 10.dp).spokenAmounts(amount), color = ur.text, style = MaterialTheme.typography.bodyMedium.merge(Tabular), maxLines = 1)
+            }
+        }
+        if (!known) SecondaryButton(stringResource(if (preview == null) R.string.assistant_preview else R.string.page_try_again), load, Modifier.fillMaxWidth(), enabled = !busy)
     }
 }
 
@@ -278,7 +385,39 @@ private fun BankConnectionReview(entry: SyncEntry, through: String, reviewedBudg
     val ready = prepared.value?.takeIf { prepared.current }
     val preparing = prepared.error
     val rows = ready?.first
+    val filing = rememberFiling(reviewedBudget ?: budget, rows)
     val decisions = remember(review) { mutableStateMapOf<Int, String>() }
+    val drafts = rememberBankDrafts()
+    val draftKey = review.text("draftKey")
+    var restored by remember(review) { mutableStateOf(false) }
+    var saved by remember(review) { mutableStateOf(false) }
+    LaunchedEffect(filing, draftKey, rows) {
+        if (rows == null || draftKey.length != 64) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        val data = runCatching { JSONObject(drafts.getString(draftKey, "{}") ?: "{}") }.getOrNull()
+        if (data != null && now - data.optLong("at") < 604800000L) {
+            for (item in data.rows("choices")) {
+                val i = item.optInt("index", -1)
+                if (i !in rows.indices) continue
+                item.text("action").takeIf { it.isNotEmpty() }?.let { decisions[i] = it }
+                item.optJSONObject("pick")?.let { filing.picks[i] = it }
+            }
+            restored = decisions.isNotEmpty() || filing.picks.isNotEmpty()
+        }
+        snapshotFlow { decisions.toMap() to filing.picks.toMap() }.collect { (actions, picks) ->
+            if (!saved) {
+                val edit = drafts.edit()
+                drafts.all.entries.filter { it.key != draftKey }.sortedByDescending {
+                    runCatching { JSONObject(it.value as String).optLong("at") }.getOrDefault(0L)
+                }.drop(7).forEach { edit.remove(it.key) }
+                val choices = JSONArray()
+                for (i in actions.keys + picks.keys) choices.put(JSONObject().put("index", i).put("action", actions[i]).put("pick", picks[i]))
+                if (choices.length() == 0) edit.remove(draftKey)
+                else edit.putString(draftKey, JSONObject().put("at", System.currentTimeMillis()).put("choices", choices).toString())
+                edit.apply()
+            }
+        }
+    }
     val counts by rememberBankReviewCounts(rows, decisions)
     val (importing, undecided) = counts
     var error by remember { mutableStateOf<String?>(null) }
@@ -290,20 +429,24 @@ private fun BankConnectionReview(entry: SyncEntry, through: String, reviewedBudg
         if (reviewedBudget !== vm.state.value.budget) error = Words[R.string.bank_budget_changed_close]
         else {
             loading = true
+            val mode = filing.mode; val categoryPicks = filing.picks.toMap()
             val selected = decisions.toMap(); val sourceRows = rows.orEmpty()
             scope.launch {
                 try {
-                    val choices = withContext(Dispatchers.Default) { bankReviewChoices(sourceRows, selected, false) }
+                    val choices = withContext(Dispatchers.Default) { bankReviewChoices(sourceRows, selected, false, mode, categoryPicks) }
                     require(reviewedBudget === vm.state.value.budget) { Words[R.string.bank_budget_changed_download] }
                     requests.track(vm.service("simplefin_import", JSONObject().put("account", review.text("accountId")).put("through", through).put("choices", choices), onError = { loading = false; error = it }, onDeclined = { loading = false }) {
                         // The budget has them now: said, with the ones still without a category offered to the assistant.
                         importSaid(reviewedBudget, vm.state.value.budget, true)
+                        saved = true
+                        drafts.edit().remove(draftKey).apply()
                         imported()
                     })
                 } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) { loading = false; error = failure.message }
             }
         }
     }) {
+        if (restored) item(key = "sync:restored") { Notice(stringResource(R.string.bank_resumed), tone = "info", icon = Icons.Outlined.Restore) }
         item(key = "sync:title") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -328,6 +471,13 @@ private fun BankConnectionReview(entry: SyncEntry, through: String, reviewedBudg
         ready?.second?.let { bankReviewNotes(it, undecided) }
         rows?.let { suggestedTransfers(it, decisions, !loading) }
         if (rows?.isEmpty() == true) item(key = "sync:none") { Text(stringResource(R.string.bank_no_new, Money.date(through)), color = ur.text2) }
-        bankReviewRows(rows.orEmpty(), decisions, !loading) { index, value -> decisions[index] = value }
+        bankReviewRows(rows.orEmpty(), decisions, !loading, filing) { index, value -> decisions[index] = value }
     }
+    FilingPicker(filing, reviewedBudget ?: budget, vm)
+}
+
+@Composable
+private fun rememberBankDrafts(): android.content.SharedPreferences {
+    val context = LocalContext.current
+    return remember(context) { context.getSharedPreferences("simplefin.review.1", 0) }
 }

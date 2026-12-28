@@ -12,8 +12,9 @@ import { shiftMonth } from "../format";
 import { t } from "../i18n";
 import type { TreatmentChoice } from "../forecastTreatment";
 import { ordinaryTarget, removeTargetChange, setTargetChange, targetChanges, versionIn, withChange } from "../targetChanges";
+import { savedTreatment, targetStep } from "../TargetEditor";
 import { targetOpening, type TargetForm } from "../TargetFields";
-import type { Budget, Category, Summary, TargetChange } from "../types";
+import { today, type Budget, type Category, type Summary, type TargetChange } from "../types";
 import type { Usual } from "./Recent";
 import { useRef } from "react";
 import { usePageData } from "../ui";
@@ -66,8 +67,23 @@ export type Spending = "targets" | "usual";
 export type PlanFocus = { categoryId?: string; month?: string; origin?: "calendar" };
 /** Months of a category snoozed (`on`), or their snoozes ended: this month or later ones. */
 export type SnoozeSpan = { from: string; through: string; on: boolean };
-/** A target change not saved yet, a change's removal, months snoozed or woken, or how the Forecast is to count the target. */
-export type Draft = { categoryId: string; set: TargetChange } | { categoryId: string; remove: string } | { categoryId: string; snooze: SnoozeSpan } | { categoryId: string; treatment: TreatmentChoice };
+/**
+ * The category's own target as it's to be: this month's, or a first one, from the month it starts
+ * (`start`). `form` when its kind or timing was changed too, as the target editor sends it; without
+ * one only the amount is. `goal` is the page's picture of it until it's saved.
+ */
+export type OwnTarget = { target: number; goal: Record<string, unknown> | null; start?: string; form?: TargetForm };
+/**
+ * Something not saved yet: a target change (with its `form` when more than its amount was changed),
+ * a change's removal, the category's own target (null: taken away, and its changes with it), months
+ * snoozed or woken, or how the Forecast is to count the target.
+ */
+export type Draft =
+  | { categoryId: string; set: TargetChange; form?: TargetForm }
+  | { categoryId: string; remove: string }
+  | { categoryId: string; own: OwnTarget | null }
+  | { categoryId: string; snooze: SnoozeSpan }
+  | { categoryId: string; treatment: TreatmentChoice };
 
 /** The engine's longest period (plan.rs MAX_MONTHS). */
 export const MAX_MONTHS = 36;
@@ -79,6 +95,13 @@ export const monthsBetween = (from: string, to: string) =>
  * one: its months, and the way to give it a target.
  */
 export const canPlan = (c: Category) => typeof c.paymentAccountId !== "string" && c.goal?.goal_type !== "LOAN" && !c.hidden;
+/** Whether a category's target is its own to set: not a card's payment category's, nor a linked loan's. */
+export const ownsTarget = (c: Category) => typeof c.paymentAccountId !== "string" && c.goal?.goal_type !== "LOAN";
+/** The month a category's own target starts, when it says one. */
+export const targetStart = (c: Category) => {
+  const month = String(c.goal?.goal_creation_month ?? "").slice(0, 7);
+  return /^\d{4}-\d{2}$/.test(month) ? month : undefined;
+};
 /** Why a category's months can't be planned, or null when they can be. */
 export const notPlanned = (c: Category): string | null =>
   typeof c.paymentAccountId === "string"
@@ -130,12 +153,20 @@ export function drafted(c: Category, drafts: Draft[]): Category {
   let changes = c.targetChanges ?? [];
   let snoozes = c.targetSnoozes;
   let goal = c.goal;
+  let target = c.target;
   // Ended, a month's snooze goes from the goal that kept it too (snooze.rs `end`).
   const woken = <G extends Record<string, unknown> | null | undefined>(g: G, months: string[]): G =>
     months.includes(String(g?.goal_snoozed_at ?? "").slice(0, 7)) ? { ...g, goal_snoozed_at: null } : g;
   for (const d of drafts) {
     if (d.categoryId !== c.id) continue;
     if ("set" in d) changes = withChange({ ...c, targetChanges: changes }, d.set);
+    else if ("own" in d) {
+      target = d.own?.target ?? 0;
+      goal = d.own?.goal ?? undefined;
+      // Its changes go with it, and one from its start or before is no change of it (target_changes.rs `changes`).
+      const start = d.own && targetStart({ ...c, goal });
+      changes = d.own ? changes.filter((x) => !start || x.from > start) : [];
+    }
     else if ("remove" in d) changes = changes.filter((x) => x.from !== d.remove);
     else if ("snooze" in d) {
       const months = spanMonths(d.snooze.from, d.snooze.through);
@@ -147,7 +178,7 @@ export function drafted(c: Category, drafts: Draft[]): Category {
       }
     }
   }
-  return { ...c, goal, targetChanges: changes, ...(snoozes ? { targetSnoozes: snoozes } : {}) };
+  return { ...c, target, goal, targetChanges: changes, ...(snoozes ? { targetSnoozes: snoozes } : {}) };
 }
 /** Every month from `from` through `through`. */
 export const spanMonths = (from: string, through: string) => Array.from({ length: monthsBetween(from, through) + 1 }, (_, i) => shiftMonth(from, i));
@@ -188,10 +219,31 @@ async function changeForm(b: Budget, categoryId: string, change: TargetChange, e
   const { fields } = await targetOpening(b, { categoryId, month: change.from, from: change.from, newChange }, undefined, steps);
   return { fields, opened: fields, amount: change.target, month: change.from, from: change.from, newChange };
 }
+/** A new amount for the category's own target, or a first target from `own.start`, as a target editor's form. */
+async function ownForm(b: Budget, categoryId: string, own: OwnTarget, steps: Step[]): Promise<TargetForm> {
+  const month = own.start ?? today().slice(0, 7);
+  const { fields } = await targetOpening(b, { categoryId, month }, undefined, steps);
+  return { fields, opened: fields, amount: own.target, month, from: null, newChange: false };
+}
 /** The steps that save the drafts on `b`, in turn, as the engine saves them. */
 export async function draftSteps(b: Budget, drafts: Draft[]): Promise<Step[]> {
   const steps: Step[] = [];
   for (const [i, d] of drafts.entries()) {
+    if ("own" in d) {
+      if (!d.own) {
+        steps.push(workflow({ type: "removeTarget", categoryId: d.categoryId }));
+        continue;
+      }
+      const form = d.own.form ?? (await ownForm(b, d.categoryId, d.own, [...steps]));
+      const chosen = drafts.slice(0, i).flatMap((x) => (x.categoryId === d.categoryId && "treatment" in x ? [x.treatment] : [])).pop();
+      const saved = b.categories.find((c) => c.id === d.categoryId);
+      steps.push(await targetStep(b, d.categoryId, form, chosen ?? (saved ? savedTreatment(saved) : "automatic"), [...steps]));
+      continue;
+    }
+    if ("set" in d && d.form) {
+      steps.push(workflow(setTargetChange(d.categoryId, d.form)));
+      continue;
+    }
     if ("snooze" in d) {
       const { from, through, on } = d.snooze;
       steps.push(...spanMonths(from, through).map((month) => workflow(snoozeTarget(d.categoryId, month, on))));
@@ -246,17 +298,31 @@ export function raise(c: Category, from: string, through: string | null, extra: 
   return changes.map((set) => ({ categoryId: c.id, set }));
 }
 /**
+ * The draft that has the target ask for `value` from `month` on: a change, in a later month; in this
+ * one the target in force now, which the plan's changes start after; and for a category with none
+ * its first target, an amount each month from then.
+ */
+export function targetFrom(c: Category, month: string, current: string, value: number): Draft {
+  if (!ordinaryTarget(c))
+    return { categoryId: c.id, own: { target: value, start: month, goal: { goal_type: "NEED", goal_cadence: 1, goal_cadence_frequency: 1, goal_creation_month: `${month}-01` } } };
+  const { change, goal } = versionIn(c, month);
+  // The month a target starts is its own too: a change can only come after it.
+  if (month > current && !(change === null && targetStart(c) === month)) return { categoryId: c.id, set: changeAt(c, month, value) };
+  return change ? { categoryId: c.id, set: { ...change, target: value } } : { categoryId: c.id, own: { target: value, goal } };
+}
+/**
  * Drafts that set the target to `value` from `from` through `through`, and back to what it was the
  * month after (null: from then on, later changes kept). Changes already inside the span take the
  * value too, so every month in it asks for the same.
  */
-export function setTarget(c: Category, from: string, through: string | null, value: number): Draft[] {
-  if (through === null) return [{ categoryId: c.id, set: changeAt(c, from, value) }];
-  const changes: TargetChange[] = [changeAt(c, from, value)];
+export function setTarget(c: Category, from: string, through: string | null, value: number, current: string): Draft[] {
+  const first = targetFrom(c, from, current, value);
+  if (through === null) return [first];
+  const changes: TargetChange[] = [];
   for (const x of c.targetChanges ?? []) if (x.from > from && x.from <= through) changes.push({ ...x, target: value });
   const after = shiftMonth(through, 1);
   if (!(c.targetChanges ?? []).some((x) => x.from === after)) changes.push(changeAt(c, after, versionIn(c, after).target));
-  return changes.map((set) => ({ categoryId: c.id, set }));
+  return [first, ...changes.map((set) => ({ categoryId: c.id, set }))];
 }
 /**
  * A category's changes from later months as they were made: a change for some months only (one
@@ -287,6 +353,50 @@ export function changeEntries(c: Category, current: string): ChangeEntry[] {
 }
 /** The months whose changes go with the one that starts in `month`: its entry's (changeEntries). */
 export const changesWith = (c: Category, current: string, month: string) => changeEntries(c, current).find((e) => e.froms.includes(month))?.froms ?? [month];
+/**
+ * Drafts that cover every category `plan` has running short, for as long as it's planned: each
+ * raised where it's short, then the plan read again (`read`, with the drafts so far) until none is.
+ * A month that's short after one already covered is covered on its own, from the month after that
+ * one, so what's asked for goes up when it's needed. Months in a row that ask for the same are one
+ * change. One the engine can't cover by a raise (`perMonth` 0) stays short.
+ */
+export async function coverAll(categories: Category[], plan: Plan, earlier: Draft[], read: (drafts: Draft[]) => Promise<Plan>): Promise<Draft[]> {
+  const base = new Map(categories.filter((c) => !c.hidden && ownsTarget(c)).map((c) => [c.id, drafted(c, earlier)]));
+  const now = new Map(base);
+  const covered = new Map<string, string>();
+  const drafts = () =>
+    [...now].flatMap(([id, c]): Draft[] => {
+      const was = base.get(id)!;
+      if (c === was) return [];
+      const had = new Set((was.targetChanges ?? []).map((x) => x.from));
+      let before: { target: number; goal?: Record<string, unknown> | null } = was;
+      return targetChanges(c).flatMap((x) => {
+        const same = !had.has(x.from) && x.target === before.target && kindOf(x.goal) === kindOf(before.goal);
+        before = x;
+        const old = was.targetChanges?.find((y) => y.from === x.from);
+        return same || (old && old.target === x.target) ? [] : [{ categoryId: id, set: x }];
+      });
+    });
+  let latest = plan;
+  // Each round covers a later month of every category still short, so there are never more than its months.
+  for (let round = 0; round < MAX_MONTHS; round++) {
+    let raised = false;
+    for (const s of latest.shortfalls) {
+      const c = now.get(s.categoryId);
+      if (!c || s.perMonth <= 0 || !ordinaryTarget(c)) continue;
+      const last = covered.get(s.categoryId);
+      const alone = last !== undefined && last < s.month;
+      const from = alone ? shiftMonth(last, 1) : s.from;
+      const extra = alone ? Math.ceil(s.amount / (monthsBetween(from, s.month) + 1)) : s.perMonth;
+      now.set(s.categoryId, drafted(c, raise(c, from, s.month, extra)));
+      covered.set(s.categoryId, s.month);
+      raised = true;
+    }
+    if (!raised) break;
+    latest = await read(drafts());
+  }
+  return drafts();
+}
 /** How far the arrows move a target: about a twentieth of it, as 1, 2 or 5 of a power of ten, and at least 10.00. */
 export function stepFor(value: number) {
   const rough = Math.max(1000, Math.abs(value) / 20);

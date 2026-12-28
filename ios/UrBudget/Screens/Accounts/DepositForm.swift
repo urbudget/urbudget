@@ -67,6 +67,7 @@ struct DepositFormSheet: View {
     @State private var switching = false
     @State private var error: String?
     @State private var route: [String] = []
+    @State private var edits = FormEdits()
 
     init(request: DepositFormRequest) {
         self.request = request
@@ -131,7 +132,7 @@ struct DepositFormSheet: View {
                             }
                         }
                     } header: {
-                        Text("Actual profit of each certificate").textCase(nil)
+                        Text("Profit paid on each").textCase(nil)
                     } footer: {
                         Text("Leave out the ones this credit doesn't cover.")
                     }
@@ -147,7 +148,7 @@ struct DepositFormSheet: View {
             .navigationTitle(title)
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(form.text("cancel")) { dismiss() }.lockedWhileSaving(saving) }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { SaveButton(title: form.text("save"), saving: saving, action: save).disabled(switching) }
             }
             .navigationDestination(for: String.self) { name in
@@ -159,7 +160,8 @@ struct DepositFormSheet: View {
                 }
             }
         }
-        .interactiveDismissDisabled(saving)
+        .notingEdits(edits, .object(values.mapValues(JSON.string)))
+        .asksBeforeDiscarding(edits, saving: saving)
     }
 
     /// Takes a value, and with a choice what comes with it (a bank entry's date, account and amount).
@@ -218,7 +220,7 @@ struct DepositFormSheet: View {
         case "open", "existing", "payout", "partial", "redeem", "renewPrincipal", "renewAll":
             let name = form["term"].text("name")
             return [name.isEmpty ? values["reference"] ?? "" : name, Deposits.step(ask.mode)].filter { !$0.isEmpty }.joined(separator: " · ")
-        case "batch": return String(localized: "Combined credit")
+        case "batch": return String(localized: "One payment for several")
         default: return nil
         }
     }

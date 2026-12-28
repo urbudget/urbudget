@@ -133,7 +133,7 @@ const PERIOD_ONLY: &[Arg] = &[A::From, A::To];
 
 /// Every destination, in the coverage table's order.
 pub static SPECS: &[Spec] = &[
-    // Reports: Overview and the 15 report views (desktop/src/Reports.tsx ids).
+    // Reports: Overview and the 17 report views (desktop/src/Reports.tsx ids).
     spec("reports.overview", GoTo, "reports", Page, ALL, NO_CAPS, NONE, NONE, "Reports"),
     spec("report.spending.categories", GoTo, "reports", Page, ALL, NO_CAPS, NONE, PERIOD, "Spending by category"),
     spec("report.spending.payees", GoTo, "reports", Page, ALL, NO_CAPS, NONE, PERIOD, "Spending by payee"),
@@ -148,6 +148,8 @@ pub static SPECS: &[Spec] = &[
     spec("report.investments.performance", GoTo, "reports", Page, ALL, NO_CAPS, NONE, &[A::From, A::To, A::AccountId], "Investment performance"),
     spec("report.investments.allocation", GoTo, "reports", Page, ALL, NO_CAPS, NONE, &[A::AccountId], "Investment allocation"),
     spec("report.investments.earnings", GoTo, "reports", Page, ALL, NO_CAPS, NONE, &[A::From, A::To, A::AccountId], "Investment income and costs"),
+    spec("report.savings.balances", GoTo, "reports", Page, ALL, NO_CAPS, NONE, NONE, "Savings & Deposits"),
+    spec("report.savings.liquidity", GoTo, "reports", Page, ALL, NO_CAPS, NONE, NONE, "Liquidity"),
     spec("report.forecast.forecast", GoTo, "reports", Page, ALL, NO_CAPS, NONE, NONE, "Forecast balances"),
     spec("report.forecast.age", GoTo, "reports", Page, ALL, NO_CAPS, NONE, PERIOD_ONLY, "Cash age"),
     // Budget.
@@ -500,8 +502,8 @@ mod tests {
 
     #[test]
     fn the_coverage_table_is_registered() {
-        // Reports: Overview and 15 views.
-        assert_eq!(SPECS.iter().filter(|s| s.id.starts_with("report.")).count(), 15);
+        // Reports: Overview and 17 views.
+        assert_eq!(SPECS.iter().filter(|s| s.id.starts_with("report.")).count(), 17);
         assert!(get("reports.overview").is_some());
         // "Move funds" and "Move money" are one key (their aliases are in the catalog).
         assert_eq!(SPECS.iter().filter(|s| s.id.contains("move") && s.area == "budget" && s.kind == Kind::Action).count(), 1);

@@ -692,6 +692,7 @@ private struct NoteEditor: View {
     @State private var original: JSON?
     @State private var note = ""
     @State private var saving = false
+    @State private var edits = FormEdits()
     @State private var error: String?
 
     var body: some View {
@@ -704,7 +705,7 @@ private struct NoteEditor: View {
             .navigationTitle(store.budget?.row("categories", id: categoryId)?.text("name") ?? String(localized: "Note"))
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     SaveButton(saving: saving) {
                         attempt($error, saving: $saving) {
@@ -715,9 +716,10 @@ private struct NoteEditor: View {
                     }
                 }
             }
-            .retainingEditorDraft("categoryNote", values: ["categoryId": .string(categoryId), "note": .string(note)])
+            .retainingEditorDraft("categoryNote", values: ["categoryId": .string(categoryId), "note": .string(note)], edits: edits, ready: original != nil)
             .onAppear { if original == nil { original = store.budget?.row("categories", id: categoryId); note = original?.text("note") ?? "" } }
         }
+        .asksBeforeDiscarding(edits, saving: saving)
         .sheetDetents([.medium])
     }
 }
@@ -792,6 +794,7 @@ private struct TargetEditor: View {
     @State private var saving = false
     /// How the Forecast counts the target: "automatic", "everyday" or "setAside" (F11).
     @State private var treatment = "automatic"
+    @State private var edits = FormEdits()
     /// The amount the Forecast treatment's effects are worked out for: the keypad's, once it closes.
     @State private var forecastAmount: Int64 = 0
     /// The engine's word on the treatment for the target as it would be saved.
@@ -1029,8 +1032,9 @@ private struct TargetEditor: View {
             due = "\(new)-28"
         }
         // The amount is the draft's own to read: read here, every key would work the form out again.
-        .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "from": .string(from ?? ""), "behaviour": .string(behaviour), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "monthDay": .int(Int64(monthDay)), "start": .string(start)],
-                              amount: "amountExpression", on: pad, enabled: loaded)
+        .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "from": .string(from ?? ""), "behaviour": .string(behaviour), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "monthDay": .int(Int64(monthDay)), "start": .string(start), "treatment": .string(treatment)],
+                              amount: "amountExpression", on: pad, enabled: loaded, edits: edits)
+        .asksBeforeGoingBack(edits, saving: saving, close: close)
         .onAppear { open() }
     }
 
@@ -1339,6 +1343,7 @@ private struct CategoryDetailsEditor: View {
     @State private var loaded = false
     @State private var saving = false
     @State private var error: String?
+    @State private var edits = FormEdits()
 
     var body: some View {
         let groups = store.budget.map(groupNames) ?? []
@@ -1375,7 +1380,8 @@ private struct CategoryDetailsEditor: View {
                 .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || group.isEmpty)
             }
         }
-        .retainingEditorDraft("category", values: ["categoryId": .string(categoryId), "name": .string(name), "note": .string(note), "group": .string(group), "hidden": .bool(hidden)])
+        .retainingEditorDraft("category", values: ["categoryId": .string(categoryId), "name": .string(name), "note": .string(note), "group": .string(group), "hidden": .bool(hidden)], edits: edits, ready: loaded)
+        .asksBeforeGoingBack(edits, saving: saving, close: close)
         .onAppear {
             guard !loaded, let category = store.budget?.row("categories", id: categoryId) else { return }
             loaded = true
@@ -1678,13 +1684,15 @@ private struct DeleteCategoryView: View {
     private func usageText(_ usage: JSON) -> String {
         let transactions = Int(usage.long("transactions")), schedules = Int(usage.long("schedules"))
         let payees = Int(usage.long("payees")), rules = Int(usage.long("rules")), loans = Int(usage.long("loans"))
+        let deposits = Int(usage.long("termDeposits")), goals = Int(usage.long("savingsGoals"))
         return AppLanguage.list([
             transactions > 0 ? transactionCount(transactions) : nil,
             schedules > 0 ? String(localized: "\(schedules) schedules", locale: .app) : nil,
             payees > 0 ? String(localized: "\(payees) payee defaults", locale: .app) : nil,
             rules > 0 ? String(localized: "\(rules) rules", locale: .app) : nil,
             loans > 0 ? String(localized: "\(loans) loans", locale: .app) : nil,
-            usage.long("termDeposits") > 0 ? String(localized: "Term deposits", locale: .app) : nil,
+            deposits > 0 ? String(localized: "\(deposits) certificates", locale: .app) : nil,
+            goals > 0 ? String(localized: "\(goals) savings goals", locale: .app) : nil,
             usage.long("assignments") > 0 ? String(localized: "its assigned money") : nil,
         ].compactMap { $0 })
     }

@@ -26,10 +26,13 @@ use std::collections::BTreeSet;
 /// The schema of a budget that doesn't say one (a file without the metadata column), of every
 /// budget before this release, and what content that needs nothing newer requires.
 pub const DEFAULT_BUDGET_SCHEMA: u32 = 2;
-/// During the compatibility rollout, write the oldest supported format by default.
-/// Copies, restores and cloud downloads always keep their existing floor.
+#[cfg(all(feature = "compatibility-release", feature = "feature-release"))]
+compile_error!("Conflicting UrBudget writer modes. Check adapter dependency defaults.");
+
+/// Compatibility releases preserve the existing floor and never opt into a newer one.
 pub const COMPATIBILITY_RELEASE: bool = cfg!(feature = "compatibility-release");
-pub const NEW_BUDGET_SCHEMA: u32 = if COMPATIBILITY_RELEASE { DEFAULT_BUDGET_SCHEMA } else { 3 };
+/// A new budget needs no extra capabilities until its content does.
+pub const NEW_BUDGET_SCHEMA: u32 = DEFAULT_BUDGET_SCHEMA;
 /// The newest schema this build reads and writes.
 pub const MAX_BUDGET_SCHEMA: u32 = 5;
 /// The storage protocol of a file whose budget needs nothing newer.
@@ -503,6 +506,83 @@ mod storage {
         assert!(backups(&path).is_empty());
     }
 
+    #[cfg(not(feature = "compatibility-release"))]
+    #[test]
+    fn first_synced_savings_upgrade_needs_consent_even_when_all_known_readers_are_current() {
+        use crate::budgets::Budgets;
+        use crate::edit_review::CONFIRM_SYNC;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Budgets::load(dir.path()).unwrap();
+        let id = library.create_owned(Some("owner")).unwrap();
+        let policy = |allowed, older| json!({"bootstrap": {
+            "effects":false, "budgetUpgrades":allowed, "olderReaders":older, "catalogEpoch":"epoch", "keyGeneration":"1"
+        }});
+        library.set_account_state("owner", &policy(1, false)).unwrap();
+        let path = library.database(&id).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut budget = sample();
+        budget.accounts.iter_mut().find(|a| a.id == "cash").unwrap()
+            .extra.insert("accountType".into(), json!("savings"));
+        let mut store = Store::open_budget(&path, &id).unwrap();
+        let initial = store.status().unwrap().token;
+        let token = store.save(&budget, &initial).unwrap().token;
+        let mut store = store.with_update_hold(library.update_hold(&id).unwrap());
+        let before = file(&path);
+        let steps = vec![Step::Command {
+            method: "savings".into(),
+            params: json!({"accountId":"cash", "mode":"configure", "rate":"1", "date":"2026-10-01"}),
+        }];
+        let review = store.preview_steps(&token, steps.clone(), None).unwrap();
+        assert_eq!(review.approvals, vec![Needs::SyncChange]);
+        assert!(review.sync_warning.is_some());
+        assert!(edit(&mut store, &token, steps.clone(), None).err().unwrap().starts_with(CONFIRM_SYNC));
+        // Cancellation and process death before approval leave the old file intact.
+        drop(store);
+        let mut store = Store::open_budget(&path, &id).unwrap()
+            .with_update_hold(library.update_hold(&id).unwrap());
+        assert_eq!(store.status().unwrap().token, token);
+        assert_eq!(file(&path), before);
+        assert!(backups(&path).is_empty());
+
+        // A policy change while review is open invalidates the earlier approval.
+        let approval = Approval { preview_key: review.preview_key };
+        for blocked in [
+            policy(0, false),
+            json!({}),
+            json!({"bootstrap":{"budgetUpgrades":1,"publicationPaused":true}}),
+        ] {
+            library.set_account_state("owner", &blocked).unwrap();
+            let refused = edit(&mut store, &token, steps.clone(), Some(approval.clone())).err().unwrap();
+            assert!(refused.contains("isn't available"), "{refused}");
+            assert!(store.preview_steps(&token, steps.clone(), None).is_err());
+            assert_eq!(store.status().unwrap().token, token);
+            assert_eq!(file(&path), before);
+            assert!(backups(&path).is_empty());
+        }
+
+        library.set_account_state("owner", &policy(1, true)).unwrap();
+        let review = store.preview_steps(&token, steps.clone(), None).unwrap();
+        assert_eq!(review.approvals, vec![Needs::SyncChange]);
+        let approved = Approval { preview_key: review.preview_key };
+        let local = library.sync_entry(&id).unwrap().unwrap();
+        let mut reservation = crate::sync_storage::RemoteIdentity {
+            account_id:"owner".into(), key_generation:"1".into(), catalog_epoch:"epoch".into(),
+            budget_id:local.remote_id.unwrap(), incarnation:local.incarnation.unwrap(),
+        };
+        assert_eq!(edit(&mut store, &token, steps.clone(), Some(approved.clone())).err().unwrap(),
+            crate::edit_review::RESERVE_UPGRADE);
+        reservation.catalog_epoch = "wrong".into();
+        assert!(store.with_reservation(Some(reservation.clone()), |s|
+            edit(s, &token, steps.clone(), Some(approved.clone()))).is_err());
+        assert!(backups(&path).is_empty());
+        reservation.catalog_epoch = "epoch".into();
+        store.with_reservation(Some(reservation), |s| edit(s, &token, steps, Some(approved))).unwrap();
+        let [backup] = backups(&path).try_into().unwrap();
+        assert_eq!(file(&backup), before);
+        assert_eq!(file(&path).0, 7);
+    }
+
     #[test]
     fn first_savings_plan_without_a_cd_backs_up_and_protects_the_budget() {
         let dir = tempfile::tempdir().unwrap();
@@ -893,22 +973,21 @@ mod storage {
         new.accounts = sample().accounts;
         new.categories = sample().categories;
         let (mut store, token) = saved(&path, &new);
-        if COMPATIBILITY_RELEASE {
-            assert_eq!(file(&path).0, 3);
-            assert_eq!(store.saved().unwrap().0.schema_version, 2);
-            assert!(backups(&path).is_empty());
-            return;
-        }
-        assert_eq!(file(&path), (4, Some(3), 36, 1));
-        assert!(backups(&path).is_empty(), "nothing was saved before it");
-        assert_eq!(store.saved().unwrap().0.schema_version, 3);
-        // Its first subcategory adopts nothing, so it makes no backup either.
-        let review = store.preview_steps(&token, subcategory(), None).unwrap();
-        assert!(review.upgrade.is_none() && review.approvals.is_empty());
-        let edit = edit(&mut store, &token, subcategory(), None).unwrap();
-        assert_eq!(edit.patch.schema_version, None);
-        assert_eq!(file(&path), (4, Some(3), 36, 2));
+        let before = file(&path);
+        assert_eq!(before, (3, None, 0, 1));
+        assert_eq!(store.saved().unwrap().0.schema_version, 2);
         assert!(backups(&path).is_empty());
+        // A later, explicit subcategory edit is the transition point.
+        let review = store.preview_steps(&token, subcategory(), None).unwrap();
+        let upgrade = review.upgrade.unwrap();
+        assert_eq!((upgrade.from, upgrade.to), (2, 3));
+        assert_eq!(file(&path), before);
+        assert!(backups(&path).is_empty());
+        let edit = edit(&mut store, &token, subcategory(), None).unwrap();
+        assert_eq!(edit.patch.schema_version, Some(3));
+        assert_eq!(file(&path), (4, Some(3), 36, 2));
+        let [backup] = backups(&path).try_into().unwrap();
+        assert_eq!(file(&backup), before);
         // An older app is refused at its first write.
         let old = Connection::open(&path).unwrap();
         old.create_scalar_function("urbudget_storage_protocol", 0, rusqlite::functions::FunctionFlags::SQLITE_UTF8, |_| Ok(3i64)).unwrap();
@@ -934,6 +1013,6 @@ mod storage {
         assert_eq!(Store::open_budget(&path, "b").unwrap().load().unwrap().budget.schema_version, 2);
         assert_eq!(Budget::default().schema_version, crate::domain::ABSENT_BUDGET_SCHEMA);
         assert_eq!(crate::domain::ABSENT_BUDGET_SCHEMA, 2);
-        assert_eq!(crate::domain::NEW_BUDGET_SCHEMA, if COMPATIBILITY_RELEASE { 2 } else { 3 });
+        assert_eq!(crate::domain::NEW_BUDGET_SCHEMA, 2);
     }
 }

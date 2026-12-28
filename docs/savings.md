@@ -14,7 +14,7 @@ A savings account shows its rate, next interest, 12 months of interest and goals
 
 Savings is cash on budget. Moving money between checking and savings changes each account balance. Total budget cash, income, spending and net worth stay the same. A [term deposit](term-deposits.md) defaults to off budget. An on-budget deposit can back assigned categories while its principal remains locked. Moving 5,000 from savings to a certificate moves that amount from liquid to locked in the combined report.
 
-**Link goal** displays the available funds in an existing category. Each category can be linked to one savings account. An account can track several categories. Choose a savings target or leave it blank to use the category's monthly target, when available. The link never moves funds, assigns money or changes the category's forecast treatment. The linked total can exceed the account balance because categories can be backed by other budget cash.
+**Link goal** displays the available funds in an existing category. Each category can be linked to one savings account. An account can track several categories. Choose a savings target or leave it blank to use the category's monthly target, when available. The link never moves funds, assigns money or changes the category's forecast treatment. Deleting or merging the category moves its goal to the category that replaces it. The linked total can exceed the account balance because categories can be backed by other budget cash.
 
 ## Interest settings
 
@@ -23,7 +23,7 @@ Choose an effective date, annual percentage, calculation method, payment frequen
 - **Daily balance / 365** and **Daily balance / 360** apply the annual rate to each positive end-of-day balance using the selected fixed divisor. Leap days count.
 - **Monthly minimum / 365** uses the lowest nonnegative end-of-day balance in each calendar month. A rate change or payout starts a new segment within that month.
 - Monthly, quarterly, half-yearly and yearly cycles use calendar periods. Quarterly payments fall in March, June, September and December. Half-yearly payments fall in June and December. A payment day beyond a short month's length falls on its last day.
-- The forecast uses dated ledger entries and known future cash movements, including scheduled transfers and expected certificate receipts. It carries fractional amounts until payout and rounds once to cents. Retained interest starts earning the next day. A fresh start carries unfinished accrual into the new budget.
+- The forecast uses dated ledger entries and known future cash movements, including scheduled transfers and expected certificate receipts. It carries fractional amounts until payout and rounds once to cents. Retained interest starts earning the next day. A fresh start carries unfinished accrual into the new budget. The income it expects leaves out past interest paid into an account that has a rate, linked or not, so the same interest isn't counted twice.
 
 ## Posting interest
 

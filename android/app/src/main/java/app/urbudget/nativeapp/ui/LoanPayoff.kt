@@ -621,7 +621,7 @@ internal fun LoanStatementSheet(transactionId: String, loanAccountId: String, bu
             toast(Words[R.string.payoff_saved_statement, Money.date(s.text("dueDate"))], true); close()
         }
     }
-    FormDialog(stringResource(R.string.payoff_split_title), close, onConfirm = ::save, enabled = preview != null && !busy) {
+    FormDialog(stringResource(R.string.payoff_split_title), rememberLeave(changed(due, parts.toMap(), replaces), close), onConfirm = ::save, enabled = preview != null && !busy) {
         if (setup != null) {
             val intro = stringResource(R.string.payoff_statement_intro, money(setup.optLong("amount"), currency), Money.date(setup.text("date")))
             Text(intro, Modifier.spokenAmounts(intro), style = MaterialTheme.typography.bodyMedium, color = ur.text)
@@ -741,6 +741,8 @@ internal fun LoanPlanSheet(account: JSONObject, budget: JSONObject, vm: BudgetVi
             toast(Words[R.string.payoff_saved_plan, name], true); close()
         }
     }
+    // What the engine suggested as it opened isn't something typed.
+    val edited = key(ready) { changed(firstDue, mode, monthlyText, by, fund, source, transfer, transferDate) }
     var removing by remember { mutableStateOf(false) }
     fun remove() {
         val plan = saved ?: return
@@ -764,7 +766,7 @@ internal fun LoanPlanSheet(account: JSONObject, budget: JSONObject, vm: BudgetVi
         }
     }
 
-    FormDialog(stringResource(if (saved == null) R.string.payoff_set_up_plan else R.string.target_edit_plan), close, stringResource(R.string.payoff_save_plan),
+    FormDialog(stringResource(if (saved == null) R.string.payoff_set_up_plan else R.string.target_edit_plan), rememberLeave(edited, close), stringResource(R.string.payoff_save_plan),
         onConfirm = ::save, enabled = draft != null && current != null && !busy) {
         DateField(firstDue, { firstDue = it }, stringResource(R.string.payoff_first_due_date))
         if (suggestion != null && suggestion.optBoolean("approximate") && suggestion.text("firstDueDate") == firstDue)
@@ -967,7 +969,7 @@ internal fun LoanReshapeSheet(transactionId: String, loanAccountId: String, budg
             toast(Words[if (shape == "split") R.string.payoff_reshaped_split else R.string.payoff_reshaped_collapse], true); close()
         }
     }
-    FormDialog(stringResource(R.string.payoff_review_lines), close, onConfirm = ::save, enabled = preview != null && !busy) {
+    FormDialog(stringResource(R.string.payoff_review_lines), rememberLeave(changed(lines.toList(), replaces), close), onConfirm = ::save, enabled = preview != null && !busy) {
         if (setup != null) {
             val intro = stringResource(R.string.payoff_reshape_intro, money(setup.optLong("gross"), currency), Money.date(setup.text("dueDate")))
             Text(intro, Modifier.spokenAmounts(intro), style = MaterialTheme.typography.bodyMedium, color = ur.text)

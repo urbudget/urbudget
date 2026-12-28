@@ -9,11 +9,11 @@ import { fileURLToPath } from "node:url";
 import { MessageChannel, Worker, receiveMessageOnPort, workerData } from "node:worker_threads";
 
 const crates = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "crates");
-const binary = join(crates, "target", "debug", "examples", process.platform === "win32" ? "test_engine.exe" : "test_engine");
+const binary = join(process.env.CARGO_TARGET_DIR || join(crates, "target"), "debug", "examples", process.platform === "win32" ? "test_engine.exe" : "test_engine");
 
 /** globalSetup: builds the example, reusing crates/target. */
 export function setup() {
-  const built = spawnSync("cargo", ["build", "--quiet", "--manifest-path", join(crates, "Cargo.toml"), "-p", "urbudget-core", "--features", "compatibility-release", "--example", "test_engine"], {
+  const built = spawnSync("cargo", ["build", "--quiet", "--manifest-path", join(crates, "Cargo.toml"), "-p", "urbudget-core", "--features", "feature-release", "--example", "test_engine"], {
     stdio: "inherit",
     env: { ...process.env, PATH: `${join(homedir(), ".cargo", "bin")}${delimiter}${process.env.PATH ?? ""}` },
   });

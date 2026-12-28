@@ -346,6 +346,7 @@ final class AssistantPresentationTests: XCTestCase {
     func testAPagesKeyNamesThePageAsTheAppDoes() {
         XCTAssertEqual(["budget", "transactions", "accounts", "reports", "scheduled", "payees", "settings", "bankConnections", "import", "assistant"].map(AssistantWith.pageName),
                        ["Budget", "Transactions", "Accounts", "Reports", "Scheduled", "Payees & rules", "Settings & data", "Bank connections", "Import bank file", "Assistant"])
+        XCTAssertEqual(["plan", "library", "sync", "learn", "investments"].map(AssistantWith.pageName), ["Plan ahead", "Budget library", "Account & sync", "Learn", "Investments"])
         XCTAssertNil(AssistantWith.pageName("somewhereNew"))
         XCTAssertNil(AssistantWith.pageName("bankMessages"))
         XCTAssertEqual(["budget", "assistant", "reports", "transactions", "import"].map(AssistantWith.showsMonth), [true, true, false, false, false])
@@ -925,9 +926,19 @@ final class AssistantCardTests: XCTestCase {
         XCTAssertTrue(AssistantCard.showsPage(pointer))
         XCTAssertFalse(AssistantCard.showsPage(figures))
         // Pages under More are opened by More's own keys; the tabs, and what only Android has, aren't.
-        XCTAssertEqual(["scheduled", "payees", "loans", "investments", "bankConnections", "settings", "learn"].map(AppActions.morePage),
-                       ["schedules", "payees", "loans", "brokers", "banks", "settings", "learn"])
-        XCTAssertEqual(["budget", "transactions", "accounts", "reports", "bankMessages", ""].compactMap(AppActions.morePage), [])
+        XCTAssertEqual(["scheduled", "payees", "loans", "investments", "bankConnections", "library", "sync", "settings", "learn"].map(AppActions.morePage),
+                       ["schedules", "payees", "loans", "brokers", "banks", "library", "sync", "settings", "learn"])
+        XCTAssertEqual(["budget", "plan", "transactions", "accounts", "reports", "bankMessages", ""].compactMap(AppActions.morePage), [])
+    }
+
+    /// Where a card's page leads. One this version doesn't know is Budget, as is a page with
+    /// categories to mark there.
+    func testACardsPageOpensItsPartOfTheApp() {
+        typealias Destination = AppActions.Destination
+        XCTAssertEqual(["budget", "plan", "transactions", "accounts", "reports", "library", "sync", "learn", "somewhereNew", ""].map { Destination(page: $0).part },
+                       [.budget, .plan, .transactions, .accounts, .reports, .more("library"), .more("sync"), .more("learn"), .budget, .budget])
+        XCTAssertEqual(Destination(transactions: ["t"], page: "budget").part, .transactions)
+        XCTAssertEqual(Destination(categories: ["c"], page: "learn").part, .budget)
     }
 
     func testUndoShowsOnlyOnTheCardTheBudgetsUndoWouldTakeBack() {

@@ -632,6 +632,9 @@ struct ReportLinesChart: View {
     private var height: CGFloat
     /// As ReportColumnChart's: without it, a picked point says its figures in a bubble.
     private var readout: Bool
+    /// Beside a figure, which says the point picked: the line alone, with its first and last months
+    /// named, and the pin follows a finger as it goes.
+    private var small: Bool
     @State private var localIndex: Int?
     /// The point a finger is on while it scrubs a chart with a shared pin: the chart and its
     /// figures follow it here alone, and the pin (and the report under it) changes once, on release.
@@ -648,8 +651,9 @@ struct ReportLinesChart: View {
     /// VoiceOver reads a chart point by point: it's given every day.
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
-    init(model: ReportLinesModel, legend: [ReportLegendItem]? = nil, height: CGFloat = 220, readout: Bool = true, pin: Binding<String?>? = nil) {
+    init(model: ReportLinesModel, legend: [ReportLegendItem]? = nil, height: CGFloat = 220, readout: Bool = true, pin: Binding<String?>? = nil, small: Bool = false) {
         self.pin = pin
+        self.small = small
         full = model
         self.legend = legend
         self.height = height
@@ -677,12 +681,15 @@ struct ReportLinesChart: View {
             // Time runs left to right in every language, so a tap's point is counted from the left.
             GeometryReader { geometry in plot(width: geometry.size.width) }
                 .overlay(alignment: (selected ?? 0) < count / 2 ? .topTrailing : .topLeading) {
-                    if !readout, let selected, selected < count, selected < model.readouts.count {
+                    if !readout, !small, let selected, selected < count, selected < model.readouts.count {
                         ReportBubble(title: model.titles[selected], rows: model.readouts[selected])
                     }
                 }
                 .environment(\.layoutDirection, .leftToRight)
                 .frame(height: height)
+            if small {
+                ReportChartEnds(first: model.keys.first.map(ReportMath.monthAbbrev), last: model.keys.last.map(ReportMath.monthAbbrev)).padding(.top, -6)
+            }
             if let legend, !legend.isEmpty {
                 ReportLegendView(items: legend, hidden: hidden, onToggle: legend.count > 1 ? { label in
                     withAnimation(.easeInOut(duration: 0.25)) { hidden = ReportLegendView.toggled(hidden, label, legend: legend) }
@@ -712,6 +719,7 @@ struct ReportLinesChart: View {
     /// Preview the point immediately and keep the previous selection until release.
     private func scrub(to index: Int) {
         if index != scrubbing { scrubbing = index }
+        if small, let pin, full.keys.indices.contains(index), pin.wrappedValue != full.keys[index] { pin.wrappedValue = full.keys[index] }
     }
 
     /// Always clear the preview. A cancelled gesture leaves the previous pin in place.
@@ -769,7 +777,7 @@ struct ReportLinesChart: View {
         let model = model
         let count = max(1, model.keys.count)
         let band = max(1, width - 52) / CGFloat(count)
-        let labels = ReportAxis.xLabels(model.xTicks, keys: model.keys, band: band, spacing: labelSpacing)
+        let labels = small ? [:] : ReportAxis.xLabels(model.xTicks, keys: model.keys, band: band, spacing: labelSpacing)
         let all = points()
         let ends = model.series.indices.compactMap { k in all.last { $0.series.hasPrefix("\(model.series[k].key)#") } }
         let low = model.ticks.first ?? 0
@@ -832,12 +840,12 @@ struct ReportLinesChart: View {
             }
         }
         .chartYAxis {
-            AxisMarks(position: .trailing, values: model.ticks) { value in
+            AxisMarks(position: .trailing, values: small ? [] : model.ticks) { value in
                 AxisGridLine()
                 AxisValueLabel(ReportAxis.tickLabel(value.as(Double.self), ticks: model.ticks, labels: model.tickLabels))
             }
         }
-        .modifier(ReportUnitLabel(unit: model.unit))
+        .modifier(ReportUnitLabel(unit: small ? nil : model.unit))
         .chartLegend(.hidden)
         .chartOverlay { proxy in
             GeometryReader { geometry in
@@ -854,6 +862,33 @@ struct ReportLinesChart: View {
             }
         }
         .accessibilityLabel(model.label)
+        .modifier(ReportSpokenStops(model: small ? model : nil))
+    }
+
+    /// The days a small line is read at: about a month apart from the first, and its last.
+    static func stops(_ count: Int) -> [Int] {
+        guard count > 1 else { return Array(0..<max(0, count)) }
+        return Array(stride(from: 0, to: count - 1, by: max(1, (count + 5) / 6))) + [count - 1]
+    }
+}
+
+/// A small line, for VoiceOver: a few days and their figures. Its points are too close together to
+/// be read one by one, and Charts would sum them up in cents.
+private struct ReportSpokenStops: ViewModifier {
+    var model: ReportLinesModel?
+
+    func body(content: Content) -> some View {
+        if let model, let texts = model.texts.first {
+            content.accessibilityChildren {
+                HStack(spacing: 0) {
+                    ForEach(ReportLinesChart.stops(min(texts.count, model.titles.count)), id: \.self) { index in
+                        Rectangle().accessibilityLabel(model.titles[index]).accessibilityValue(texts[index] ?? "")
+                    }
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -1366,14 +1401,25 @@ struct ReportTreemap: View {
 struct ReportMiniBars: View {
     var model: ReportMiniBarsModel
     var selected: Int = -1
+    /// Beside a figure: shorter, the figures on its columns left out and only its first and last
+    /// months named, as each has little room.
+    var small = false
     var onSelect: ((Int) -> Void)? = nil
+
+    /// How tall a small chart is, before the months under it.
+    static let smallHeight: CGFloat = 60
 
     var body: some View {
         // Hidden amounts (AmountPrivacy): every card's columns are amounts, so the chart is concealed
         // whole, labelled or not (Income's two series have no labels, and Swift Charts would still
         // read each month's total aloud); its shape would give the figures away.
         if AmountPrivacy.shared.hidden {
-            ConcealedChart(height: 60)
+            ConcealedChart(height: Self.smallHeight)
+        } else if small {
+            VStack(spacing: 2) {
+                chart
+                ReportChartEnds(first: model.labels.first, last: model.labels.last)
+            }
         } else {
             chart
         }
@@ -1381,7 +1427,7 @@ struct ReportMiniBars: View {
 
     @ViewBuilder private var chart: some View {
         let ids = model.labels.indices.map(String.init)
-        let labelled = ReportMiniBars.labelled(model)
+        let labelled = small ? [] : ReportMiniBars.labelled(model)
         Chart {
             ForEach(model.series, id: \.label) { (series: ReportMiniSeries) in
                 ForEach(Array(series.values.enumerated()), id: \.offset) { pair in
@@ -1401,6 +1447,7 @@ struct ReportMiniBars: View {
                 AxisValueLabel { Text(model.labels[index]).fontWeight(index == selected ? .bold : .regular).foregroundStyle(index == selected ? Color.primary : Color.secondary) }
             }
         }
+        .chartXAxis(small ? .hidden : .automatic)
         .chartYAxis(.hidden)
         .chartLegend(.hidden)
         .chartOverlay { proxy in
@@ -1420,9 +1467,22 @@ struct ReportMiniBars: View {
         }
         // Months run left to right, as on the reports' other charts.
         .environment(\.layoutDirection, .leftToRight)
-        .frame(height: labelled.isEmpty ? 130 : 146)
+        .frame(height: small ? Self.smallHeight : labelled.isEmpty ? 130 : 146)
         .sensoryFeedback(.selection, trigger: selected)
         .accessibilityLabel(spoken)
+        // A month at a time: columns side by side would be read by their place and total in cents.
+        .accessibilityChildren {
+            HStack(spacing: 0) {
+                ForEach(model.labels.indices, id: \.self) { index in
+                    Rectangle().accessibilityLabel(model.labels[index]).accessibilityValue(ReportMiniBars.spoken(model, index))
+                }
+            }
+        }
+    }
+
+    /// A month's figures: "Income $5,200.00, Spending $3,420.00".
+    static func spoken(_ model: ReportMiniBarsModel, _ index: Int) -> String {
+        model.series.filter { $0.texts.indices.contains(index) }.map { "\($0.label) \($0.texts[index])" }.joined(separator: ", ")
     }
 
     /// The columns that say their figure: the highest and the latest, for a single series with short figures.
@@ -1443,9 +1503,6 @@ struct ReportMiniBars: View {
 
     /// One column. Its parts are worked out first: as one expression, Xcode 26 can't type-check it in time.
     private func bar(_ series: ReportMiniSeries, index: Int, value: Int64, labelled: Set<Int>) -> some ChartContent {
-        let month: String = index < model.labels.count ? model.labels[index] : ""
-        let spoken: String = index < series.texts.count ? series.texts[index] : ""
-        let label: String = "\(month), \(series.label)"
         let base: Color = value < 0 ? Color.urNegative : ReportPalette.color(series.color)
         // The month under way is lighter; with a month picked, the others fade.
         let strength: Double = selected >= 0 ? (index == selected ? 1 : 0.35) : (index == model.partial ? ReportPalette.soFar : 1)
@@ -1458,8 +1515,6 @@ struct ReportMiniBars: View {
             .annotation(position: value < 0 ? .bottom : .top, spacing: 2) {
                 if !figure.isEmpty { Text(figure).font(.caption2).monospacedDigit().foregroundStyle(Color.secondary).fixedSize() }
             }
-            .accessibilityLabel(label)
-            .accessibilityValue(spoken)
     }
 }
 
@@ -1517,6 +1572,7 @@ struct ReportMonthStrip: View {
 /// One bar split into its parts, each in its own colour: what is owned beside what is owed, on the overview.
 struct ReportSegmentBar: View {
     var rows: [ReportSpendRow]
+    var height: CGFloat = 24
 
     var body: some View {
         GeometryReader { geometry in
@@ -1529,8 +1585,27 @@ struct ReportSegmentBar: View {
                 }
             }
         }
-        .frame(height: 24)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: height < 24 ? 5 : 7, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+/// The first and last months under a small chart. They run left to right, as its months do.
+struct ReportChartEnds: View {
+    var first: String?
+    var last: String?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(first ?? "")
+            Spacer(minLength: 0)
+            Text(last ?? "")
+        }
+        .font(.caption2)
+        .foregroundStyle(Color.secondary)
+        .lineLimit(1)
+        .environment(\.layoutDirection, .leftToRight)
         .accessibilityHidden(true)
     }
 }

@@ -2,14 +2,14 @@
 // so a target is changed the same way wherever it's changed: the amount with − and + beside it, and
 // what the change does to the category's Available, worked out as it's typed (Request 73).
 import { ArrowRight, Minus, Plus } from "lucide-react";
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { editableAmount, monthName } from "../format";
 import { ltr, t, tc } from "../i18n";
 import type { Category } from "../types";
 import { SlowSpinner } from "../ui";
 import { PrivateAmountInput, useMoney } from "../ui/privacy";
 import { Tick } from "./Tick";
-import { rowOf, stepped, type Plan } from "./model";
+import { rowOf, stepped, type Plan, type Shortfall } from "./model";
 
 /**
  * An amount typed, or stepped by − and + (and the arrow keys) to the next round figure from `value`,
@@ -21,6 +21,7 @@ export function AmountStepper({
   value,
   from,
   autoFocus,
+  typed,
   onText,
 }: {
   label: string;
@@ -31,8 +32,11 @@ export function AmountStepper({
   from: number;
   /** "popover": the popover gives it focus (data-autofocus); "now": it takes focus itself. */
   autoFocus?: "popover" | "now";
+  /** It opened with what was typed on its square: typing goes on from there, rather than over it. */
+  typed?: boolean;
   onText: (text: string) => void;
 }) {
+  const touched = useRef(false);
   const step = (up: boolean) => onText(editableAmount(stepped(value ?? from, up)));
   return (
     <div className="stepper">
@@ -45,7 +49,13 @@ export function AmountStepper({
         aria-label={label}
         value={text}
         inputMode="decimal"
-        onFocus={(e) => e.currentTarget.select()}
+        placeholder={editableAmount(0)}
+        onFocus={(e) => {
+          const field = e.currentTarget;
+          if (typed && !touched.current) field.setSelectionRange(field.value.length, field.value.length);
+          else field.select();
+          touched.current = true;
+        }}
         onKeyDown={(e) => {
           if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
           e.preventDefault();
@@ -92,6 +102,12 @@ export function Change({ from, to }: { from: string; to: string }) {
   );
 }
 
+/** The words on a button that raises the target enough to cover `short`, for as long as it takes. */
+export const coverWords = (short: Shortfall) =>
+  short.from === short.month
+    ? t("Cover it in {month}", { month: monthName(short.month, "short") })
+    : t("Cover it, {from} to {month}", { from: monthName(short.from, "short"), month: monthName(short.month, "short") });
+
 /** Where the category's Available ends up in the plan, and the first later month it ends short (the engine's, as the category's plan says it). */
 const outcome = (p: Plan, category: Category, current: string) => {
   const rows = p.months.filter((m) => m.month > current).map((m) => ({ month: m.month, row: rowOf(m, category.id) })).filter((x) => x.row);
@@ -101,7 +117,7 @@ const outcome = (p: Plan, category: Category, current: string) => {
 /**
  * What a change being tried does, under the fields: `lead` (what it changes, if the form says it)
  * and the category's Available at the plan's end before and after, with the month it would end
- * short, or the shortfall it covers. Quiet with `idle` while nothing's tried.
+ * short, or the shortfall it covers. Quiet while nothing's tried: `idle`, or nothing at all.
  */
 export function Outcome({
   category,
@@ -121,7 +137,7 @@ export function Outcome({
   /** A change is being tried. */
   trying: boolean;
   working: boolean;
-  idle: string;
+  idle?: string;
   lead?: ReactNode;
 }) {
   const money = useMoney();
@@ -130,7 +146,7 @@ export function Outcome({
   return (
     <div className={`editor-outcome${trying ? " on" : ""}${trying && !working ? (now.short ? " short" : was.short ? " covers" : "") : ""}`} aria-live="polite">
       {!trying ? (
-        <span>{idle}</span>
+        idle && <span>{idle}</span>
       ) : (
         <>
           {lead}

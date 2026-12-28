@@ -14,7 +14,8 @@ import {
   Undo2,
 } from "lucide-react";
 import { useBudget, type SyncState } from "./useBudget";
-import { api, desktop } from "./bridge";
+import { api, desktop, type Backup } from "./bridge";
+import { backupTitle } from "./Backups";
 import { schedulesStep, step, workflow, type Step } from "./steps";
 import { forgetRemovedBudgets, loadViews, problemsOf, profileKey, stateOf } from "./savedViews";
 import { useToday } from "./SavedViewsButton";
@@ -34,6 +35,7 @@ import { LoanEstimateRemove, LoanReshape, LoanStatement } from "./LoanReshape";
 import { ATTACH_LIMIT, categorizeText, fixImportText, importHelpText, type Uncategorized } from "./BankImport";
 import { ImportPage, type ImportState } from "./import/ImportPage";
 import { applyToLatest, fixesNote } from "./import/model";
+import { NeedsCategory } from "./BankCategories";
 import { BankSync, BankSyncDetails, syncHelpText } from "./BankSync";
 import { Payees } from "./PayeesPage";
 import { Reports, warmReports } from "./Reports";
@@ -57,7 +59,7 @@ import { accountChange, type AccountUpdateRequest } from "./accounts";
 import { accountIn, useAccountView } from "./accountView";
 import { EditReviewDialog, impactLines, ReviewDeclined, useNotSavedMessage } from "./EditReview";
 import { localeDefaults } from "./locale";
-import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm } from "./forms";
+import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm, typedInRow } from "./forms";
 import { configureFormat, errorText, formatDate, money, monthName, shiftMonth } from "./format";
 import { childPath, groupNames } from "./categories";
 import { HeaderSlotElements, Menu, MonthPicker, PageProgressSlot, SlowSpinner, backShortcut, keepPagesFor, useBack, useToast } from "./ui";
@@ -75,6 +77,7 @@ import { getPref, resetLayout, usePref } from "./prefs";
 import { TitleBar, customTitleBar } from "./WindowControls";
 import { keyLabel, os } from "./platform";
 import { getDirection, list, msg, t, tn, useLanguage } from "./i18n";
+import type { Leaving } from "./Unsaved";
 import { id, today, type Account, type Budget, type Category, type Transaction } from "./types";
 import type { RegisterFilter } from "./Register";
 import { HideAmountsButton, useAmountsHidden, useHidAmountsNotice } from "./ui/privacy";
@@ -98,11 +101,12 @@ type Dialog =
   | { type: "loanStatement"; transactionId: string; loanAccountId: string }
   | { type: "loanEstimate"; transactionId: string; loanAccountId: string }
   | { type: "category"; category?: Category }
-  | { type: "transaction"; transaction?: Transaction; prefill?: { accountId?: string; categoryId?: string; payee?: string; transfer?: boolean }; isNew?: boolean; repeat?: string; guided?: boolean }
+  | { type: "transaction"; transaction?: Transaction; prefill?: { accountId?: string; categoryId?: string; payee?: string; transfer?: boolean }; isNew?: boolean; repeat?: string; guided?: boolean; typed?: boolean }
   | { type: "reconcile"; account: Account }
   | { type: "payment"; account: Account }
   | { type: "bankSync"; account?: Account }
   | { type: "bankSyncDetails"; account: Account }
+  | { type: "needsCategory" }
   | { type: "newBudget" }
   | { type: "manageBudgets" }
   | {
@@ -268,6 +272,18 @@ export default function App() {
   // The whole window renders again in a newly chosen language, keeping everything open.
   const language = useLanguage();
   const [month, setMonth] = useState(today().slice(0, 7));
+  // Another month fills the target editor open on Budget again: with something typed in it, it asks first.
+  const targetLeaving = useRef<Leaving | null>(null);
+  const leaveTarget = (go: () => void) => {
+    const leaving = targetLeaving.current;
+    if (!leaving) return go();
+    leaving.leave(() => {
+      // Asked once: what `go` does next on the page doesn't ask again.
+      leaving.changed.current = false;
+      go();
+    });
+  };
+  const goToMonth = (to: string) => leaveTarget(() => setMonth(to));
   const [dialog, showDialog] = useState<Dialog>(null);
   const writeBlocked = useRef(false);
   // The setup walkthrough, when it has the window: on answers for a budget not made yet, or on the open budget.
@@ -784,6 +800,18 @@ export default function App() {
     }
   };
 
+  /** Puts one of the budget's own backups back in its place, once confirmed; its Undo is offered after. */
+  const restoreOwnBackup = (backup: Backup) =>
+    confirm(
+      t("Restore from this backup?"),
+      t("This replaces the open budget with the backup from {arg1}. The current budget is backed up before replacement. A newer change will stop this restore for review.", { arg1: backupTitle(backup) }),
+      t("Back up & restore"),
+      async () => {
+        await model.restoreBackup(backup.path);
+        toast({ message: t("Backup restored"), action: { label: t("Undo"), onClick: model.undo } });
+      },
+    );
+
   // The walkthrough is the window's whole page: before a budget exists, while the one it made
   // opens, and on an open budget. Its one filled button is the only one on screen.
   if (model.ready && setup && (setup.mode === "draft" || budget || model.operation)) {
@@ -977,22 +1005,26 @@ export default function App() {
   // Where search's results go (Request 57, search/routes.ts): pages, dialogs and controls, never a change.
   const searchNav: SearchNav = {
     hasBudget: true,
-    page: (next) => setPage(next),
+    page: (next) => leaveTarget(() => setPage(next)),
     budget: ({ month: m, action }) => {
-      if (m) setMonth(m);
-      setPage("budget");
-      if (action) requestBudgetAction(action);
+      const go = () => {
+        if (m) setMonth(m);
+        setPage("budget");
+        if (action) requestBudgetAction(action);
+      };
+      if (m && m !== month) leaveTarget(go);
+      else go();
     },
-    register: (account, filter) => {
+    register: (account, filter) => leaveTarget(() => {
       setAccountId(account);
       setRegisterFilter(filter);
       setPage("transactions");
-    },
-    settings: (tab) => openSettings(tab),
-    report: (open) => {
+    }),
+    settings: (tab) => leaveTarget(() => openSettings(tab)),
+    report: (open) => leaveTarget(() => {
       setReportOpen({ ...open, key: Date.now() });
       setPage("reports");
-    },
+    }),
     dialog: (d) => {
       const account = "accountId" in d && d.accountId ? budget.accounts.find((a) => a.id === d.accountId) : undefined;
       if (d.kind === "account") setDialog(account ? { type: "account", account, focusLoan: d.loan, focusNote: d.note } : { type: "account" });
@@ -1175,14 +1207,23 @@ export default function App() {
    */
   const showInBudget = (named: Card["highlight"]) => {
     // A page the assistant points to. The window shows accounts, loans and what's scheduled in
-    // the register, and bank and broker connections in Settings; the rest have pages of their own.
+    // the register, bank and broker connections in Settings, the budget library in its dialog, and
+    // the months ahead in the Budget page's calendar; the rest have pages of their own.
     const account = named.account && budget.accounts.some((a) => a.id === named.account) ? named.account : undefined;
-    const place = named.page && !["budget", "transactions"].includes(named.page) ? named.page : undefined;
+    const place = named.page;
+    if (place === "plan") {
+      setPage("budget");
+      requestBudgetAction({ kind: "calendar" });
+      return;
+    }
+    if (place === "library") return setDialog({ type: "manageBudgets" });
+    if (place === "sync") return openSettings("sync");
+    if (place === "learn") return toLearnPage(false);
     if (place === "reports" || place === "payees" || place === "settings" || place === "investments" || place === "bankConnections") {
       setPage(place === "reports" || place === "payees" ? place : "settings");
       return;
     }
-    if (place || (named.page === "transactions" && !named.transactions.length)) {
+    if (place === "accounts" || place === "loans" || place === "scheduled" || place === "bankMessages" || (place === "transactions" && !named.transactions.length)) {
       setAccountId(account ?? "all");
       setRegisterFilter(undefined);
       setPage("transactions");
@@ -1194,15 +1235,21 @@ export default function App() {
       setAccountId(accounts.size === 1 ? [...accounts][0] : "all");
       setRegisterFilter({ select: named.transactions });
       setPage("transactions");
-    } else if (named.categories.length || named.page === "budget") {
+    } else if (named.categories.length || place) {
+      // The Budget page, for a page this version doesn't know too.
       const at = named.month ?? month;
-      setMonth(at);
-      setPage("budget");
-      if (!named.categories.length) return;
-      setShown({ month: at, categories: named.categories });
-      // Once the page is there, the first of them is brought into view.
-      const first = named.categories[0];
-      setTimeout(() => [...document.querySelectorAll<HTMLElement>("[data-category]")].find((row) => row.dataset.category === first)?.scrollIntoView?.({ block: "nearest" }));
+      const go = () => {
+        setMonth(at);
+        setPage("budget");
+        if (plannerOpen) requestBudgetAction({ kind: "table" });
+        if (!named.categories.length) return;
+        setShown({ month: at, categories: named.categories });
+        // Once the page is there, the first of them is brought into view.
+        const first = named.categories[0];
+        setTimeout(() => [...document.querySelectorAll<HTMLElement>("[data-category]")].find((row) => row.dataset.category === first)?.scrollIntoView?.({ block: "nearest" }));
+      };
+      if (at !== month) leaveTarget(go);
+      else go();
     }
   };
   const highlightStyle = (() => {
@@ -1227,7 +1274,7 @@ export default function App() {
       <h1>{t("Budget")}</h1>
     ) : page === "budget" ? (
       <div className="month-nav" data-tour="month">
-        <button className="icon-button" aria-label={t("Previous month")} onClick={() => setMonth(shiftMonth(month, -1))}>
+        <button className="icon-button" aria-label={t("Previous month")} onClick={() => goToMonth(shiftMonth(month, -1))}>
           <ChevronLeft size={16} />
         </button>
         <h1>
@@ -1236,12 +1283,12 @@ export default function App() {
             <span className="month-short">{monthName(shownMonth, "short")}</span>
           </span>
         </h1>
-        <button className="icon-button" aria-label={t("Next month")} onClick={() => setMonth(shiftMonth(month, 1))}>
+        <button className="icon-button" aria-label={t("Next month")} onClick={() => goToMonth(shiftMonth(month, 1))}>
           <ChevronRight size={16} />
         </button>
-        <MonthPicker value={month} onChange={setMonth} label={t("Choose budget month")} />
+        <MonthPicker value={month} onChange={goToMonth} label={t("Choose budget month")} />
         {month !== thisMonth && (
-          <button className="link-button" onClick={() => setMonth(thisMonth)}>
+          <button className="link-button" onClick={() => goToMonth(thisMonth)}>
             {t("Today")}
           </button>
         )}
@@ -1344,10 +1391,10 @@ export default function App() {
         onNavigate={(next) => {
           // Budget, with its calendar or a plan open over it: back to the table.
           if (next === "budget" && page === "budget" && plannerOpen) requestBudgetAction({ kind: "table" });
-          setPage(next);
+          if (next !== page) leaveTarget(() => setPage(next));
         }}
         importing={importing ? (budget.accounts.find((a) => a.id === importing.account)?.name ?? "") : undefined}
-        onAccount={navigateAccount}
+        onAccount={(account) => leaveTarget(() => navigateAccount(account))}
         onAddAccount={() => setDialog({ type: "account" })}
         onEditAccount={(account) => setDialog({ type: "account", account })}
         // Kept while the month's totals are worked out, as the register's: the form shows once they're in.
@@ -1357,8 +1404,8 @@ export default function App() {
         onSyncDetails={(account) => setDialog({ type: "bankSyncDetails", account })}
         onLoan={supportsPlans(budget) ? loanActions.plan : loanActions.details}
         onSetArchived={setAccountArchived}
-        onSwitchBudget={(id) => void switchBudget(id).catch(() => {})}
-        onSharing={() => openSettings("sync", budgetId)}
+        onSwitchBudget={(id) => leaveTarget(() => void switchBudget(id).catch(() => {}))}
+        onSharing={() => leaveTarget(() => openSettings("sync", budgetId))}
         onNewBudget={() => setDialog({ type: "newBudget" })}
         onManageBudgets={() => setDialog({ type: "manageBudgets" })}
       />
@@ -1450,7 +1497,8 @@ export default function App() {
             <BudgetPage
               planDrafts={planDrafts}
               onPlanner={setPlannerOpen}
-              onMonth={setMonth}
+              onMonth={goToMonth}
+              targetLeaving={targetLeaving}
               budget={budget}
               budgetId={budgetId}
               undo={model.undo}
@@ -1503,6 +1551,7 @@ export default function App() {
               undo={model.undo}
               onEditorChange={setPlanningEditor}
               onAsk={(ids) => ask({ selected: ids })}
+              onNeedsCategory={() => setDialog({ type: "needsCategory" })}
               onEditAccount={(account) => setDialog({ type: "account", account })}
               onReconcile={(account) => setDialog({ type: "reconcile", account })}
               onPayCard={(account) => setDialog({ type: "payment", account })}
@@ -1517,8 +1566,11 @@ export default function App() {
               }}
               onImport={(account) => openImport({ account: account.id })}
               onSync={(account) => setDialog({ type: "bankSync", account })}
-              onEdit={(transaction) => setDialog({ type: "transaction", transaction })}
-              onAddDialog={(transaction, repeat) => setDialog({ type: "transaction", transaction, isNew: true, repeat })}
+              onEdit={(transaction) => {
+                const saved = budget.transactions.find((x) => x.id === transaction.id);
+                setDialog({ type: "transaction", transaction, typed: !!saved && typedInRow(transaction, saved) });
+              }}
+              onAddDialog={(transaction, repeat) => setDialog({ type: "transaction", transaction, isNew: true, repeat, typed: !!transaction && typedInRow(transaction) })}
             />
           )}
           {(page === "reports" || fromReport || searchTrip?.reports) && (
@@ -1533,11 +1585,25 @@ export default function App() {
               away={page !== "reports"}
             />
           )}
-          {page === "payees" && <Payees budgetId={budgetId} budget={budget} edit={edit} transform={model.transform} undo={model.undo} />}
+          {page === "payees" && (
+            <Payees
+              budgetId={budgetId}
+              budget={budget}
+              edit={edit}
+              transform={model.transform}
+              undo={model.undo}
+              onOpen={({ transactionId, accountId: account }) => {
+                setAccountId(account);
+                setRegisterFilter({ focus: transactionId });
+                setPage("transactions");
+              }}
+            />
+          )}
           {page === "learn" && <LearnPage key={learnFocus.n} budget={budget} focus={learnFocus.glossary ? "glossary" : null} toBudget={() => setPage("budget")} />}
           {page === "import" && importing && (
             <ImportPage
               budget={budget}
+              available={available}
               budgetId={budgetId}
               state={importing}
               onState={(next) => setImporting((was) => (typeof next === "function" ? (was ? next(was) : was) : next))}
@@ -1587,11 +1653,13 @@ export default function App() {
               onReload={reload}
               onExport={() => void exportDraft()}
               onImportFile={(file) => void loadImport(file)}
+              onRestoreBackup={restoreOwnBackup}
               importYnab={model.importYnab}
               acceptYnab={model.acceptYnab}
               resolveYnab={model.resolveYnab}
               onAsk={(text) => ask({ text })}
               openBudget={switchBudget}
+              onNeedsCategory={() => setDialog({ type: "needsCategory" })}
               onBankSync={() => setDialog({ type: "bankSync" })}
               onBankImport={() => openImport({ account: registerView?.purchaseDefault ?? "" })}
               theme={theme}
@@ -1766,6 +1834,7 @@ export default function App() {
           repeatable={dialog.isNew ?? !dialog.transaction}
           initialRepeat={dialog.repeat}
           guided={dialog.guided}
+          handedOver={dialog.typed}
           defaultAccount={currentAccount?.id}
           close={close}
           onCreateCategory={newCategory.create}
@@ -1788,6 +1857,7 @@ export default function App() {
           <BankSync
             budget={budget}
             balances={balances}
+            available={available}
             first={dialog.account?.id}
             transform={model.transform}
             saved={model.saved}
@@ -1820,6 +1890,16 @@ export default function App() {
             close={close}
           />
         </Modal>
+      )}
+      {dialog?.type === "needsCategory" && (
+        <NeedsCategory
+          budget={budget}
+          available={available}
+          transform={model.transform}
+          undo={model.undo}
+          ask={(ids) => ask({ text: t("Suggest categories for these purchases. Use my previous choices and flag uncertain suggestions. Do not approve transactions."), selected: ids })}
+          close={close}
+        />
       )}
       {dialog?.type === "reconcile" && (
         <OnceReady ready={!!currentSummary}>

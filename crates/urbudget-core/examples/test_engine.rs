@@ -13,6 +13,7 @@
 //!     (`search::register`), with `params` as the desktop's commands of those names take them.
 //!   - `sampleBudget`: the sample (`guide::practice::sample_budget`), with `params`
 //!     `{month, today?, name?, currency?}` as the desktop's `sample_budget` takes them; no budget.
+//!   - `budget_plan`: the planner's months (`plan::plan_with`), with the runtime's `{today, from, to, spending?}`.
 //!   - `date_presets` and `saved_view_problems`: the runtime's methods of those names
 //!     (`search::query::presets`, `search::views::problems_request`), with the same `params`, so
 //!     the desktop's own copies of these rules are checked against them; the first needs no budget.
@@ -24,6 +25,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use urbudget_core::commands::{self, Step};
 use urbudget_core::domain::Budget;
 use urbudget_core::guide::practice;
+use urbudget_core::plan;
 use urbudget_core::search::{self, register::RegisterReads};
 
 #[derive(Default)]
@@ -60,6 +62,11 @@ impl Engine {
         }
         match method {
             "applySteps" => commands::encode(&budget),
+            "budget_plan" => {
+                let text = |key: &str| params.get(key).and_then(Value::as_str).ok_or(format!("budget_plan: {key}"));
+                let spending = if params.get("spending").and_then(Value::as_str) == Some("usual") { plan::Spending::Usual } else { plan::Spending::Targets };
+                commands::encode(plan::plan_with(&budget, text("today")?, text("from")?, text("to")?, spending)?)
+            }
             "saved_view_problems" => commands::encode(search::views::problems_request(&budget, &params)?),
             "registerPrepare" => {
                 self.prepared += 1;

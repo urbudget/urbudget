@@ -2,7 +2,7 @@
 // target. Every change made here (a cell, a form, covering a shortfall) is a draft first: the page
 // shows the plan with it, against the saved plan, until Apply saves them all (Planner.tsx). What's
 // being typed, or a way to cover a shortfall under the pointer, is in the plan shown as it changes.
-import { CalendarDays, MoonStar, Pencil, PiggyBank, Repeat, Sparkles } from "lucide-react";
+import { CalendarDays, CircleCheck, MoonStar, PiggyBank, Plus, Repeat, Sparkles, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ColumnChart, Legend } from "../charts/Charts";
 import { editableAmount, evaluateAmount, formatDate, monthName, plusMoney, shiftMonth } from "../format";
@@ -15,8 +15,8 @@ import { today, type Budget, type Category } from "../types";
 import { MonthInput, usePageData } from "../ui";
 import { useMasked, useMoney } from "../ui/privacy";
 import type { Trying } from "./BudgetCalendar";
-import { AmountStepper, Change, Outcome, QuickAmounts, tenPercent } from "./EditorParts";
-import { addsUpIn, changeAt, changeEntries, changesWith, drafted, expectedWords, monthly, notPlanned, perMonthFor, raise, rowOf, snoozeEntries, type Draft, type Plan, type PlanMonth, type Row, type Span, type Spending } from "./model";
+import { AmountStepper, Change, Outcome, QuickAmounts, coverWords, tenPercent } from "./EditorParts";
+import { addsUpIn, changeAt, changeEntries, changesWith, drafted, expectedWords, monthly, notPlanned, ownsTarget, perMonthFor, raise, rowOf, snoozeEntries, type Draft, type Plan, type PlanMonth, type Row, type Span, type Spending } from "./model";
 import { Recent } from "./Recent";
 import { showMonth, useMonthsBox } from "./monthsBox";
 import { sameSpan, useSpans } from "./spans";
@@ -40,7 +40,6 @@ export function CategoryPlan({
   onSpending,
   onDraft,
   onDrop,
-  onEditTarget,
   month: focused,
 }: {
   /** The saved budget: what the Forecast makes of the category's target is read from it. */
@@ -59,8 +58,6 @@ export function CategoryPlan({
   onDraft: (batch: Draft[]) => void;
   /** Drops the drafts that match. */
   onDrop: (match: (d: Draft) => boolean) => void;
-  /** Leaves for the Budget page's target editor at a month: a target for a category with none. */
-  onEditTarget?: (month: string) => void;
   month?: string;
 }) {
   const money = useMoney();
@@ -82,7 +79,7 @@ export function CategoryPlan({
   const lastShortfall = useRef<Plan["shortfalls"][number] | undefined>(undefined);
   if (!hovered.current) lastShortfall.current = plan.shortfalls.find((s) => s.categoryId === category.id);
   const shortfall = lastShortfall.current;
-  const plannable = ordinaryTarget(category);
+  const plannable = ordinaryTarget(c);
   const card = typeof category.paymentAccountId === "string";
   const add = (next: Draft[]) => next.length && onDraft(next);
   // A change for some months only goes with the change that puts the target back (changeEntries).
@@ -93,7 +90,9 @@ export function CategoryPlan({
   if (!trying.trial && !trying.working) steady.current = plan;
   // The month editor and the tools try a change in the same place (Planner's trial): one at a time.
   const [tool, setTool] = useState<Tool | null>(null);
-  const [editing, setEditing] = useState<{ span: Span; anchor: HTMLElement; before: Plan } | null>(null);
+  const [editing, setEditing] = useState<{ span: Span; anchor: HTMLElement; before: Plan; typed?: string } | null>(null);
+  // A number typed on a month opens it with that number, as on the calendar.
+  const typed = useRef<string | undefined>(undefined);
   const spans = useSpans({ months: keys, current, onOpen: (span, anchor) => {
     // The square that's open, clicked again, closes it (keeping what's typed), as its button would.
     if (sameSpan(editing?.span, span)) {
@@ -105,10 +104,10 @@ export function CategoryPlan({
       setTool(null);
       trying.onCancel();
     }
-    setEditing({ span, anchor, before: steady.current });
+    setEditing({ span, anchor, before: steady.current, typed: typed.current });
   } });
-  const close = (keep: boolean) => {
-    if (keep) trying.onKeep();
+  const close = (keep: boolean, instead?: Draft[]) => {
+    if (keep) trying.onKeep(instead);
     else trying.onCancel();
     setEditing(null);
     spans.clear();
@@ -173,10 +172,17 @@ export function CategoryPlan({
   const raiseFrom = shortfall ? versionIn(c, shortfall.from) : null;
   // The engine offers a raise only where its target adds up month to month (plan.rs `accumulates`).
   const covers = !!shortfall && shortfall.perMonth > 0 && !!raiseFrom && plannable;
-  /** Whether a month's target opens: a later month's to change, and this one's to snooze. */
-  const opens = (m: Month) => plannable && (m.month > current || (m.month === current && !!m.row?.snooze));
+  /** Whether a month's target opens: this month's or a later one's, a first target's too. */
+  const opens = (m: Month) => ownsTarget(category) && m.month >= current && !!m.row;
   // The target cells, for the arrows: this month's and later ones'.
   const targetKeys = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    if (/^[0-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      typed.current = e.key;
+      e.currentTarget.click();
+      typed.current = undefined;
+      return;
+    }
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
     const step = (e.key === "ArrowRight" ? 1 : -1) * (getDirection() === "rtl" ? -1 : 1);
@@ -252,16 +258,17 @@ export function CategoryPlan({
 
       {!plannable ? (
         <div className="plan-notice">
-          <span>{notPlanned(category)}</span>
-          {/* A category with no target gets one on the Budget page, from this month. */}
-          {!card && category.goal?.goal_type !== "LOAN" && onEditTarget && (
-            <button className="secondary" onClick={() => onEditTarget(current)}>
-              {t("Create target")}
+          <span>{notPlanned(c)}</span>
+          {/* Its first target, in the first month shown that can have one. */}
+          {months.some(opens) && (
+            <button className="primary" onClick={() => table.current?.querySelector<HTMLButtonElement>("[data-cell]")?.click()}>
+              <Plus size={15} aria-hidden /> {t("Create target")}
             </button>
           )}
         </div>
       ) : shortfall ? (
         <div className="plan-notice short" role="status">
+          <TriangleAlert size={17} aria-hidden />
           <span>
             <strong>
               {t("In {month}, Available would be {amount} short.", {
@@ -279,7 +286,7 @@ export function CategoryPlan({
           {covers && (
             <span className="plan-notice-actions">
               {[
-                { batch: raise(c, shortfall.from, shortfall.month, shortfall.perMonth), primary: true, label: t("Cover it, {from} to {month}", { from: monthName(shortfall.from, "short"), month: monthName(shortfall.month, "short") }) },
+                { batch: raise(c, shortfall.from, shortfall.month, shortfall.perMonth), primary: true, label: coverWords(shortfall) },
                 { batch: raise(c, shortfall.from, null, shortfall.perMonth), primary: false, label: t("Raise it from {from} on", { from: monthName(shortfall.from, "short") }) },
               ].map((x) => (
                 <button
@@ -303,9 +310,12 @@ export function CategoryPlan({
       ) : (
         planned.length > 0 && (
           <p className="plan-notice fine">
-            {t("Its target covers everything expected through {month}.", {
-              month: monthName(months[months.length - 1].month),
-            })}
+            <CircleCheck size={17} aria-hidden />
+            <strong>
+              {t("Its target covers everything expected through {month}.", {
+                month: monthName(months[months.length - 1].month),
+              })}
+            </strong>
           </p>
         )
       )}
@@ -359,6 +369,7 @@ export function CategoryPlan({
           onDraft={add}
         />
       )}
+      {months.some(opens) && <p className="plan-hint calendar-how">{t("Click a month's target to change it, or type a new one on it. Drag across months to do several at once.")}</p>}
       <div ref={monthsBox} className="calendar-scroll">
         <table ref={table} className={`plan-table${editing ? " editing" : ""}`}>
           <thead>
@@ -384,7 +395,6 @@ export function CategoryPlan({
             <tr className="target-row">
               <th scope="row" className="plan-name">
                 {t("Target")}
-                {plannable && <small>{t("Click a later month to change it, or drag across several")}</small>}
               </th>
               {months.map((m, i) => {
                 const value = m.row ? m.row.monthTarget : null;
@@ -416,7 +426,7 @@ export function CategoryPlan({
                         ) : (
                           <Tick text={money(value)} />
                         )}
-                        {changes ? <i className="change-mark" aria-hidden /> : <Pencil size={11} aria-hidden className="cell-pencil" />}
+                        {changes && <i className="change-mark" aria-hidden />}
                       </button>
                     ) : (
                       money(value)
@@ -432,32 +442,32 @@ export function CategoryPlan({
           </tbody>
         </table>
       </div>
-      <div className="plan-legend" aria-hidden>
-        <span>
-          <i className="plan-cell blank planned" /> {t("Later months: planned from the targets")}
-        </span>
-        {preview && (
+      {preview && (
+        <div className="plan-legend" aria-hidden>
           <span>
             <i className="plan-cell blank drafted" /> {t("Changed, not applied yet")}
           </span>
-        )}
-      </div>
+        </div>
+      )}
       <p className="plan-hint">
-        {t("Later months, in italics, are planned: each target funded, with what's scheduled, bills from targets and everyday spending as the Forecast expects them.")}
+        {t("Later months are planned: each target funded, with what's scheduled, bills from targets and everyday spending as the Forecast expects them.")}
         {began && ` ${t("Your budget starts in {month}, so the months before it are empty.", { month: monthName(began) })}`}
       </p>
       {editing && (
         <TargetEditor
           key={`${editing.span.from}:${editing.span.through}`}
+          budget={budget}
           category={c}
+          drafts={drafts}
           span={editing.span}
           anchor={editing.anchor}
+          typed={editing.typed}
           current={current}
           before={editing.before}
           plan={plan}
           working={trying.working}
           onTrial={trying.onTrial}
-          onKeep={() => close(true)}
+          onKeep={(instead) => close(true, instead)}
           onCancel={() => close(false)}
           onRemove={(from) => {
             removeChange(from);
@@ -470,13 +480,6 @@ export function CategoryPlan({
             close(true);
             trying.onSnooze(category.id, { from, through, on });
           }}
-          onEditTarget={
-            onEditTarget &&
-            (() => {
-              close(false);
-              onEditTarget(current);
-            })
-          }
         />
       )}
       {plannable && <ChangesAhead category={category} drafted={c} plan={steady.current} current={current} pending={mine} onRemove={(froms) => trying.onRemove(category.id, froms)} onWake={(from, through) => trying.onSnooze(category.id, { from, through, on: false })} />}

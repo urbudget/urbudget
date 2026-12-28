@@ -235,11 +235,13 @@ internal fun concealChart(labels: List<String>): Boolean = AmountPrivacy.hidden 
 
 /** In place of a chart while amounts are hidden: its room kept, nothing of its shape or figures. */
 @Composable
-internal fun ConcealedChart(height: Dp, modifier: Modifier = Modifier) {
+internal fun ConcealedChart(height: Dp, modifier: Modifier = Modifier, narrow: Boolean = false) {
     val label = stringResource(R.string.privacy_chart_hidden)
     Box(modifier.fillMaxWidth().heightIn(min = height).clip(RoundedCornerShape(12.dp)).background(ur.surface2)
         .semantics { contentDescription = label; role = Role.Image }, contentAlignment = Alignment.Center) {
-        Text(label, Modifier.padding(16.dp).clearAndSetSemantics { }, color = ur.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+        // No room for the words in a small one: the eye that says amounts are hidden.
+        if (narrow) Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(20.dp), tint = ur.muted)
+        else Text(label, Modifier.padding(16.dp).clearAndSetSemantics { }, color = ur.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
     }
 }
 

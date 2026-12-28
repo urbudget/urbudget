@@ -1,5 +1,7 @@
+import { filingKey, persistDraft, readDraft } from "./bankDrafts";
+import { FilingField, SuggestCategories, filingOf, reviewedFiling, useSuggestsCategories, type FilingPick } from "./BankCategories";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Landmark, MessageSquareText, Undo2 } from "lucide-react";
+import { History, Landmark, MessageSquareText, Undo2 } from "lucide-react";
 import { api, type BankRow, type MatchReason, type RefundOf, type StatementCharge } from "./bridge";
 import { subcategoryIndex, subcategoryPath } from "./categories";
 import { formatDate, money } from "./format";
@@ -11,6 +13,8 @@ import "./import.css";
 
 /** Each review row is this tall, so a long bank file only renders the rows in view. */
 const REVIEW_ROW = 41;
+/** With a category and why it's that one under it. */
+const FILED_ROW = 58;
 /**
  * A statement's text, as the engine reads the file's bytes (`decode_statement`): the encoding its
  * byte-order mark says, UTF-16 without one, UTF-8, else the encoding its bytes fit (Windows-1250
@@ -108,7 +112,7 @@ export type ImportChoice = { row: BankRow; action: string; matchId: string | nul
  * was chosen (a choice holds only while that's unchanged), and the ID each row added separately
  * imports with.
  */
-export type ReviewChoices = { picked: Record<string, string>; evidence?: Record<string, string>; separate?: Record<string, string> };
+export type ReviewChoices = { categories?: Record<string, FilingPick>; picked: Record<string, string>; evidence?: Record<string, string>; separate?: Record<string, string> };
 
 /**
  * The engine's suggestion for a row (B03): skip what's imported, add what nothing could be, match
@@ -178,6 +182,7 @@ export function statementChargeText(charge: StatementCharge) {
  */
 export function ImportReview({
   budget,
+  available,
   rows,
   busy,
   icon,
@@ -187,11 +192,14 @@ export function ImportReview({
   onCancel,
   onImport,
   choices: given,
+  draftKey,
   onChoices,
   others,
   plainLabel,
 }: {
   budget: Budget;
+  /** This month's available amounts, shown beside categories when choosing one. */
+  available?: Map<string, number>;
   rows: BankRow[];
   busy: boolean;
   icon: ReactNode;
@@ -205,6 +213,7 @@ export function ImportReview({
   onImport: (choices: ImportChoice[], count: number) => void;
   /** The choices, kept by whoever shows the review when they must outlast it (a page that leaves it and comes back). */
   choices?: ReviewChoices;
+  draftKey?: string;
   onChoices?: (next: ReviewChoices) => void;
   /**
    * Accounts a row can be added as a transfer with, the likeliest first: for rows that say
@@ -217,9 +226,13 @@ export function ImportReview({
   plainLabel?: string;
 }) {
   // Rows checked again (bank sync does when the budget changes) keep the choices made so far.
-  const [own, setOwn] = useState<ReviewChoices>({ picked: {} });
+  const [restored] = useState(() => readDraft(draftKey, rows, evidenceOf));
+  const [own, setOwn] = useState<ReviewChoices>(restored ?? { picked: {} });
   const kept = given ?? own;
-  const keep = onChoices ?? setOwn;
+  const keep = (next: ReviewChoices) => {
+    (onChoices ?? setOwn)(next);
+    if (draftKey) persistDraft(draftKey, rows, next);
+  };
   const choices = kept.picked;
   // A choice made by the user, with what the review said of each row it's for.
   const setChoices = (picked: Record<string, string>) => {
@@ -249,7 +262,22 @@ export function ImportReview({
     return selected ?? defaultChoice(r);
   };
   const review = useRef<HTMLDivElement>(null);
-  const inView = useVirtualRows(review, rows.length, REVIEW_ROW);
+  const suggests = useSuggestsCategories();
+  const hasFiling = !plainLabel && rows.some((r) => r.filing);
+  const filed = (r: BankRow) => filingOf({ ...r, suggestion: r.filing?.suggestion }, kept.categories?.[filingKey(r)], suggests);
+  // A group edit fills gaps. It cannot replace a rule or another deliberate choice.
+  const targets = new Map<string, BankRow[]>();
+  if (hasFiling) {
+    for (const r of rows) {
+      if (!r.filing?.group || r.filing.group !== r.payee || !r.payee.trim() || r.categoryId || choice(r) !== "new" || kept.categories?.[filingKey(r)]) continue;
+      const group = targets.get(r.payee);
+      if (group) group.push(r);
+      else targets.set(r.payee, [r]);
+    }
+  }
+  const file = (of: BankRow[], pick: FilingPick) =>
+    keep({ ...kept, categories: { ...kept.categories, ...Object.fromEntries(of.map((r) => [filingKey(r), pick])) } });
+  const inView = useVirtualRows(review, rows.length, hasFiling ? FILED_ROW : REVIEW_ROW);
   const byId = useMemo(() => new Map(budget.transactions.map((t) => [t.id, t])), [budget.transactions]);
   const accountNames = useMemo(() => new Map(budget.accounts.map((a) => [a.id, a.name])), [budget.accounts]);
   // The nearest possible matches by date, worked out once for each list and day (rows share lists).
@@ -310,7 +338,8 @@ export function ImportReview({
       // The suggestion goes back only with a choice left to it, for the engine to work out again.
       const own = choices[row.id] !== undefined && row.suggestedAction ? { ...row, suggestedAction: "" as const } : row;
       if (c.startsWith("transfer:")) return { row: { ...own, transferAccountId: c.slice(9) }, action: "new", matchId: null };
-      return { row: own, action: c.startsWith("match:") ? "match" : c, matchId: c.startsWith("match:") ? c.slice(6) : null };
+      const selected = hasFiling && row.filing && c === "new" ? reviewedFiling(filed(row), kept.categories?.[filingKey(row)]) : undefined;
+      return { row: selected ? { ...own, reviewedFiling: selected } : own, action: c.startsWith("match:") ? "match" : c, matchId: c.startsWith("match:") ? c.slice(6) : null };
     });
     if (Object.keys(separate).length !== Object.keys(kept.separate ?? {}).length) keep({ ...kept, separate });
     return out;
@@ -328,6 +357,7 @@ export function ImportReview({
           {transfers > 0 && ` · ${tn(transfers, "{count} transfer between your accounts", "{count} transfers between your accounts")}`}
         </span>
         {action}
+        {hasFiling && <SuggestCategories compact />}
       </div>
       <p className="help import-note">
         {t("Matching keeps your category and memo and marks the transaction cleared. Imported transactions wait for your approval.")}
@@ -340,11 +370,17 @@ export function ImportReview({
       {rows.some((r) => r.possibleDuplicate || (r.idless && r.duplicate)) && <p className="help import-note">
         {t("This file has no bank transaction IDs. A row may already be imported; compare its memo and amount. Skip it if it is the same payment, or add it separately if it is a different payment.")}
       </p>}
-      <div className="table-scroll import-review" ref={review}>
+      {restored && (
+        <p className="help import-restored" role="status">
+          <History size={13} aria-hidden /> {t("Your earlier choices are back.")}
+        </p>
+      )}
+      <div className={`table-scroll import-review${hasFiling ? " with-filing" : ""}`} ref={review}>
         <table>
           <colgroup>
             <col className="import-date-col" />
             <col className="import-payee-col" />
+            {hasFiling && <col className="import-category-col" />}
             <col className="import-amount-col" />
             <col className="import-action-col" />
           </colgroup>
@@ -352,6 +388,7 @@ export function ImportReview({
             <tr>
               <th>{t("Date")}</th>
               <th>{t("Payee")}</th>
+              {hasFiling && <th>{t("Category")}</th>}
               <th className="num">{t("Amount")}</th>
               <th>{t("What to do")}</th>
             </tr>
@@ -359,7 +396,7 @@ export function ImportReview({
           <tbody>
             {inView.before > 0 && (
               <tr aria-hidden className="spacer-row" style={{ height: inView.before }}>
-                <td colSpan={4} />
+                <td colSpan={hasFiling ? 5 : 4} />
               </tr>
             )}
             {rows.slice(inView.start, inView.end).map((r, i) => {
@@ -398,6 +435,16 @@ export function ImportReview({
                       </small>
                     )}
                   </td>
+                  {hasFiling && (
+                    <td>
+                      {r.filing && choice(r) === "new" && (
+                        <FilingField budget={budget} available={available} payee={r.rename || r.payee} filing={filed(r)} busy={busy}
+                          more={targets.get(r.payee)?.length}
+                          onPick={(pick) => file([r], pick)}
+                          onUseForMore={() => file(targets.get(r.payee) ?? [], kept.categories![filingKey(r)])} />
+                      )}
+                    </td>
+                  )}
                   <td className="num">{money(r.amount)}</td>
                   <td>
                     {r.duplicate && !r.idless ? (
@@ -470,7 +517,7 @@ export function ImportReview({
             })}
             {inView.after > 0 && (
               <tr aria-hidden className="spacer-row" style={{ height: inView.after }}>
-                <td colSpan={4} />
+                <td colSpan={hasFiling ? 5 : 4} />
               </tr>
             )}
           </tbody>

@@ -173,6 +173,7 @@ pub fn report(b: &Budget, p: &Value) -> Result<Value, String> {
                 .map(|c| &c.name));
         }
         certificate["outstanding"] = json!(if t.pending() { t.remaining() } else { 0 });
+        certificate["ratePpm"] = json!(t.rate_ppm());
         certificate["estimatedProfit"] = json!(t.outstanding());
         certificate["revision"] = json!(revision(t));
         certificate["earned"] = json!(t.payments.iter().map(|p| p.profit - p.fee).sum::<i64>());
@@ -306,7 +307,7 @@ pub(crate) fn forecast_events(
                     account_id: account.into(),
                     amount,
                     date: date.clone(),
-                    payee: format!("Term deposit · {}", t.reference),
+                    payee: format!("{} · {}", crate::i18n::tr("Term deposit"), t.reference),
                     peer_id: None,
                     category_id: None,
                     schedule_id: None,
@@ -317,11 +318,47 @@ pub(crate) fn forecast_events(
                     by_category: vec![],
                     due_date: None,
                     count: None,
+                    expected: true,
                 });
             }
         }
     }
     Ok(out)
+}
+
+/// What a certificate or a savings account still pays into an account that has been closed: no
+/// forecast can count it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosedPayout {
+    pub account_id: String,
+    pub name: String,
+    pub destination: String,
+}
+/// The certificates that expect to pay into a closed account after today, by `through`.
+pub(crate) fn closed_payouts(b: &Budget, today: &str, through: &str) -> Result<Vec<ClosedPayout>, String> {
+    if !b.extra.contains_key(KEY) {
+        return Ok(vec![]);
+    }
+    let mut out = vec![];
+    for t in terms(b)?.iter().filter(|t| t.pending()) {
+        for (date, profit, cash) in t.projections() {
+            if date.as_str() <= today || date.as_str() > through {
+                continue;
+            }
+            for (id, ..) in t.receipts(&date, profit, cash).into_iter().filter(|r| r.1 > 0) {
+                if let Some(a) = closed(b, id) {
+                    out.push(ClosedPayout { account_id: t.account_id.clone(), name: super::views::name(t), destination: a.name.clone() });
+                }
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+pub(crate) fn closed<'a>(b: &'a Budget, id: &str) -> Option<&'a Account> {
+    b.accounts.iter().find(|a| a.id == id && a.archived)
 }
 
 pub(crate) fn write_csv(w: &mut csv::Writer<Vec<u8>>, data: &Value) -> Result<(), String> {

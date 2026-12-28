@@ -27,6 +27,7 @@ export const noFigures: ReportFigures = {
   incomeTakenOut: 0,
   biggestSource: null,
   incomeMonths: 0,
+  averageMonths: 0,
   spendingPerMonth: 0,
   incomePerMonth: 0,
   surplusPerMonth: 0,

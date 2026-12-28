@@ -61,7 +61,7 @@ class FundingFixturesTest {
         val rent = view.rows.first { it.title == "Landlord" }
         assertEquals("due 2026-12-17", rent.due)
         assertTrue(view.rows.any { it.title.endsWith("· planned loan payment") })
-        assertFalse(view.incomplete)
+        assertTrue(view.missing.isEmpty())
     }
 
     @Test fun x14AMissedJanuaryNeeds600600And700AndKeepsArrearsAt350() {

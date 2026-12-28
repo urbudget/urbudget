@@ -4,6 +4,7 @@ import SwiftUI
 
 /// What the screens draw: one committed budget, its month's figures, and the history flags.
 struct BudgetSnapshot: Sendable {
+    var authoringLimit: Int64 = 0
     var budget: JSON?
     var summary: JSON?
     var calculationError: String?
@@ -58,6 +59,7 @@ actor BudgetRepository {
     private var token = ""
     private var isNew = true
     private var identity: String?
+    private var authoringLimit: Int64 = 0
     private var undoAvailable = false
     private var redoAvailable = false
     private var month = Dates.currentMonth
@@ -481,6 +483,8 @@ actor BudgetRepository {
         token = reply.text("token")
         isNew = reply["isNew"].bool
         let path = reply.text("databasePath")
+        if reply.has("authoringLimit") { authoringLimit = reply["authoringLimit"].int }
+        else if identity != path { authoringLimit = 0 }
         identity = path.isEmpty ? nil : path
         undoAvailable = reply["undoAvailable"].bool
         redoAvailable = reply["redoAvailable"].bool
@@ -495,6 +499,7 @@ actor BudgetRepository {
     private func snapshot(catchingUp: Bool = true) -> BudgetSnapshot {
         var snapshot = BudgetSnapshot(budget: current, summary: nil, calculationError: nil, month: month, version: version,
                                       identity: identity, revision: token, undoAvailable: undoAvailable, redoAvailable: redoAvailable)
+        snapshot.authoringLimit = authoringLimit
         guard current != nil else { return snapshot }
         // One clock read for the day and its month. The day lets day rules apply, such as a loan
         // minimum past due (funding.rs); totals after an edit are seen on the edit's day too, so
@@ -557,8 +562,10 @@ struct ToastAction {
 @MainActor @Observable
 final class BudgetStore {
     // Mirror the local authoring floor without hiding content from an upgraded device.
-    var supportsPlans: Bool { (budget?["schemaVersion"].int ?? 0) >= 3 }
-    var supportsDeposits: Bool { (budget?["schemaVersion"].int ?? 0) >= 5 }
+    private(set) var authoringLimit: Int64 = 0
+    private var writableSchema: Int64 { max(authoringLimit, budget?["schemaVersion"].int ?? 0) }
+    var supportsPlans: Bool { writableSchema >= 3 }
+    var supportsDeposits: Bool { writableSchema >= 5 }
 
     private(set) var loading = true
     private(set) var busy = false
@@ -832,6 +839,7 @@ final class BudgetStore {
         if snapshot.identity != identity { retireUndo(all: true) }
         // A change declined at its review was for this budget as it was.
         if snapshot.identity != identity || snapshot.replaced { declined.forget() }
+        authoringLimit = snapshot.authoringLimit
         identity = snapshot.identity
         // What pages kept of the last budget (or of this one before it was replaced) goes before
         // anything of this one is drawn.

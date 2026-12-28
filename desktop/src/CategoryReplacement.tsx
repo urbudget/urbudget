@@ -95,7 +95,8 @@ export function DeleteCategory({
           usage.payees ? tn(usage.payees, "{count} payee default", "{count} payee defaults", { count: formatCount(usage.payees) }) : "",
           usage.rules ? tn(usage.rules, "{count} rule", "{count} rules", { count: formatCount(usage.rules) }) : "",
           usage.loans ? tn(usage.loans, "{count} loan", "{count} loans", { count: formatCount(usage.loans) }) : "",
-          usage.termDeposits ? t("Term deposits") : "",
+          usage.termDeposits ? tn(usage.termDeposits, "{count} term deposit", "{count} term deposits", { count: formatCount(usage.termDeposits) }) : "",
+          usage.savingsGoals ? tn(usage.savingsGoals, "{count} savings goal", "{count} savings goals", { count: formatCount(usage.savingsGoals) }) : "",
           usage.assignments ? t("its assigned money") : "",
         ].filter(Boolean),
       )

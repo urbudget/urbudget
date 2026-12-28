@@ -470,6 +470,7 @@ private struct InviteSheet: View {
     @State private var error: String?
     @State private var copied = false
     @FocusState private var typing: Bool
+    @State private var edits = FormEdits()
 
     init(budget: SharedBudget? = nil, account: String, invitation: SharingInvitation? = nil, invited: @escaping () -> Void = {}) {
         self.budget = budget
@@ -487,14 +488,16 @@ private struct InviteSheet: View {
             .inlineTitle()
             .toolbar {
                 if invitation == nil {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.lockedWhileSaving(saving) }
+                    ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 } else {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.semibold) }
                 }
             }
             .sensoryFeedback(.success, trigger: copied) { _, now in now }
         }
-        .interactiveDismissDisabled(saving)
+        // Once it's made, the invitation is only there to send.
+        .notingEdits(edits, invitation == nil ? ["email": .string(email), "role": .string(role)] : ["email": "", "role": "viewer"])
+        .asksBeforeDiscarding(edits, saving: saving)
         .animation(.snappy, value: invitation)
     }
 
@@ -550,8 +553,7 @@ private struct InviteSheet: View {
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 14, trailing: 16))
             ShareLink(item: invitation.message) {
-                // A list tints its labels' icons, which on the filled button would hide this one.
-                Label("Send invitation", systemImage: "square.and.arrow.up").labelStyle(.titleAndIcon)
+                Label("Send invitation", systemImage: "square.and.arrow.up")
                     .fontWeight(.semibold).foregroundStyle(Color.white).frame(maxWidth: .infinity)
             }
             .primaryAction()
@@ -762,8 +764,7 @@ struct ViewOnlyChip: View {
 
     var body: some View {
         Button { explaining = true } label: {
-            // A list tints its labels' icons; this one keeps the words' colour.
-            Label("View only", systemImage: "eye").labelStyle(.titleAndIcon)
+            Label("View only", systemImage: "eye")
                 .font(.subheadline.weight(.semibold))
         }
         .buttonStyle(.bordered)

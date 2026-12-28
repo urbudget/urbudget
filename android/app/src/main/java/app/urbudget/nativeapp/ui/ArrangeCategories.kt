@@ -85,10 +85,9 @@ internal fun ArrangeCategoriesScreen(budget: JSONObject, vm: BudgetViewModel, st
     var picking by remember { mutableStateOf(false) }
     // A new group's name is asked for to add it ("add") or to move the selection into it ("move").
     var naming by remember { mutableStateOf<String?>(null) }
-    var discarding by remember { mutableStateOf(false) }
     val toast = LocalToast.current
     val changed = groups != original
-    val cancel = { if (changed) discarding = true else close() }
+    val cancel = rememberLeave(changed, close)
     // Done closes the screen once the arrangement is sent to be saved. A sync or an import while
     // arranging doesn't stop it: the engine applies an arrangement to the budget as it is by then, and
     // whatever the arrangement doesn't list (a category or group that arrived meanwhile) keeps its
@@ -135,10 +134,6 @@ internal fun ArrangeCategoriesScreen(budget: JSONObject, vm: BudgetViewModel, st
                 naming = null
             }
         }
-        if (discarding) AlertDialog(onDismissRequest = { discarding = false }, containerColor = ur.surface,
-            title = { Text(stringResource(R.string.transaction_unsaved_title)) }, text = { Text(stringResource(R.string.arrange_discard_message)) },
-            confirmButton = { TextButton({ discarding = false; close() }) { Text(stringResource(R.string.transaction_unsaved_discard), color = ur.negative) } },
-            dismissButton = { TextButton({ discarding = false }) { Text(stringResource(R.string.transaction_unsaved_keep)) } })
     }
 }
 
@@ -317,7 +312,7 @@ internal fun GroupNameDialog(existing: List<String>, close: () -> Unit, done: (S
     var name by remember { mutableStateOf("") }
     val taken = name.trim() in existing
     val reserved = reservedGroupName(name)
-    FormDialog(stringResource(R.string.group_new), close, confirm = stringResource(R.string.common_add), onConfirm = { done(name.trim()) }, enabled = name.isNotBlank() && !taken && !reserved) {
+    FormDialog(stringResource(R.string.group_new), rememberLeave(changed(name), close), confirm = stringResource(R.string.common_add), onConfirm = { done(name.trim()) }, enabled = name.isNotBlank() && !taken && !reserved) {
         Field(name, { name = it }, stringResource(R.string.group_name))
         if (taken) FormError(stringResource(R.string.group_name_taken, name.trim()))
         else if (reserved) FormError(stringResource(R.string.group_name_reserved, name.trim()))

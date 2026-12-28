@@ -71,6 +71,8 @@ enum BudgetSheet: Identifiable {
     case reconcile(String)
     case importFile
     case practiceTasks
+    /// What the budget can spend and what certificates lock (Liquidity.swift).
+    case liquidity
     /// Add subcategory, from a category's menu or the row at the end of its subcategories (Request 35).
     case addSubcategory(String)
 
@@ -94,6 +96,7 @@ enum BudgetSheet: Identifiable {
         case .reconcile(let account): return "reconcile:\(account)"
         case .importFile: return "importFile"
         case .practiceTasks: return "practiceTasks"
+        case .liquidity: return "liquidity"
         case .addSubcategory(let id): return "addSubcategory:\(id)"
         }
     }
@@ -139,6 +142,8 @@ struct BudgetView: View {
     @State private var subFolds: Set<String> = []
     /// This month's spending by subcategory for the categories that show it, and the reads it's made of.
     @State private var subSpending = Loaded<SubcategorySpending>()
+    /// What certificates lock and whether cash runs short meanwhile, while they back the budget.
+    @State private var liquidity = Loaded<LiquidityModel>()
     /// A subcategory row's Rename….
     @State private var renamingSub: Subcategory?
     @State private var sheet: BudgetSheet?
@@ -203,6 +208,8 @@ struct BudgetView: View {
         var month: String
         var asks: Bool
         var minuteDone: Bool
+        /// The tips the page says already, once its figures are this snapshot's.
+        var covered: [String]?
     }
 
     /// When Budget asks for the first month again: the budget or its month changed, or a tick.
@@ -305,7 +312,7 @@ struct BudgetView: View {
         }
         .task(id: TipQuery(identity: store.identity, version: store.version, month: store.month,
                            asks: Guide.asksForTip(month: store.month, currentMonth: Dates.currentMonth, tipsOn: Guide.tipsOn(guideTips)),
-                           minuteDone: Guide.seen(lessonsDone).contains("minute"))) {
+                           minuteDone: Guide.seen(lessonsDone).contains("minute"), covered: covered)) {
             await loadTip()
         }
         .task(id: JourneyQuery(identity: store.identity, version: store.version, month: store.month, ticked: ticked)) {
@@ -320,11 +327,17 @@ struct BudgetView: View {
             AppActions.shared.checkin = nil
             openCheckin()
         }
+        .onChange(of: AppActions.shared.plan, initial: true) { _, request in
+            guard request != nil else { return }
+            AppActions.shared.plan = nil
+            planning = PlannerRequest()
+        }
         .assistant($asking)
         .cover(item: $launchEditor) { TransactionEditor(request: $0) }
         .planner($planning)
         .onAppear(perform: loadFolds)
         .background { subcategoryReads }
+        .background { if store.budget?.backsBudget == true { liquidityRead } }
         .modifier(SubcategoryRenameAlert(renaming: $renamingSub))
         // A widget's link: a category, Cover overspending or Assign for one, or Unassigned.
         .onChange(of: AppActions.shared.budgetRequest, initial: true) { _, request in takeWidgetRequest(request) }
@@ -474,15 +487,37 @@ struct BudgetView: View {
             .accessibilityHidden(true)
     }
 
+    /// What certificates lock, for the row under Unassigned and what needs the person.
+    private var liquidityRead: some View {
+        Color.clear
+            .loadPage("budget.liquidity", version: DayVersion(store.version), into: $liquidity) { try await LiquidityModel.load(store) }
+            .accessibilityHidden(true)
+    }
+
+    /// What the budget asks of the person, from the page's own figures.
+    private func needs(_ model: BudgetModel) -> [BudgetNeed] {
+        BudgetNeed.list(model, showHidden: showHidden, cash: store.budget?.backsBudget == true ? liquidity.value?.warning : nil)
+    }
+
+    /// The tips the page says already, in its rows of what needs the person or its line about later
+    /// months; nil until its figures are the budget's as it stands, so no tip shows for a moment
+    /// ahead of the row that says the same.
+    private var covered: [String]? {
+        guard model.current, let shown = model.value else { return nil }
+        return BudgetNeed.covers(needs(shown), later: shown.laterNote(store.currency) != nil)
+    }
+
     /// Asks the engine which tip this budget is at today, if any; none on another month, with the
-    /// switch off, or in practice (its tasks have the top of the page).
+    /// switch off, or in practice (its tasks have the top of the page). A tip the page says already
+    /// is passed over without being marked seen.
     private func loadTip() async {
         let month = store.month
         guard store.budget != nil, !practice, Guide.asksForTip(month: month, currentMonth: Dates.currentMonth, tipsOn: Guide.tipsOn(guideTips)) else {
             tip = nil
             return
         }
-        let params = Guide.tipParams(month: month, today: Dates.today, seen: Guide.tipSeen(Guide.seen(guideSeen), lessons: Guide.seen(lessonsDone)))
+        guard let covered else { return }
+        let params = Guide.tipParams(month: month, today: Dates.today, seen: Guide.tipSeen(Guide.seen(guideSeen), lessons: Guide.seen(lessonsDone)) + covered)
         let reply = try? await store.query("guideTip", params)
         guard !Task.isCancelled, month == store.month else { return }
         let next = reply.flatMap(Guide.tip)
@@ -686,7 +721,9 @@ struct BudgetView: View {
     private func list(_ model: BudgetModel) -> some View {
         let currency = store.currency
         let visible = visibleGroups(model)
-        let overspent = counts(model)["overspent"] ?? 0
+        let needs = needs(model)
+        let later = model.laterNote(currency)
+        let covered = BudgetNeed.covers(needs, later: later != nil)
         // Columns as wide as the widest figure: with tabular digits only the longest strings matter.
         // A row's Assigned has its "moved" marker beside it, and its Available is in a pill.
         let assignedWidth = max(68, figureWidth(model.widestAssigned, size: 14, bold: false) + 12, figureWidth(model.widestAssignedTotal, size: 14, bold: true) + 2)
@@ -717,10 +754,19 @@ struct BudgetView: View {
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
                 }
-                UnassignedBanner(amount: model.readyToAssign, currency: currency, empty: store.budget?.rows("accounts").isEmpty == true) { sheet = .unassigned }
+                UnassignedBanner(amount: model.readyToAssign, currency: currency, empty: store.budget?.rows("accounts").isEmpty == true, later: later) { sheet = .unassigned }
                     .guideTarget(.unassigned)
                     .id(sample || practice ? "unassigned" : Self.top)
-                if store.budget?.backsBudget == true { LiquidityRow() }
+                // In the Overspent view its rows are the page itself.
+                let rows = filter == "all" ? needs : needs.filter { $0.id != "overspent" }
+                if !rows.isEmpty {
+                    NeedsYouCard(needs: rows, currency: currency, open: open) {
+                        // The assistant opens with the request in its field, for the person to send.
+                        asking = AssistantRequest(page: "budget", text: AssistantStart.cover)
+                    }
+                    .transition(.opacity)
+                }
+                if store.budget?.backsBudget == true { LiquidityRow(locked: liquidity.value?.locked) { sheet = .liquidity } }
                 // One guide card at a time, on today's month only: what's left of setting up, else
                 // a tip that's due, else the first month, else the note to add an account (the
                 // first month says that too). They wait for what's left of setting up to be read,
@@ -729,7 +775,7 @@ struct BudgetView: View {
                 let noAccounts = store.budget?.rows("accounts").isEmpty == true
                 let setup = setupOf == store.budgetKey ? self.setup : nil
                 let setupCard = today ? setup?.card(SetupMarks.shared.mark(store.budgetKey)) : nil
-                let card = Guide.budgetCard(practice: practice, setup: setupCard != nil, tip: tip != nil && today && setup != nil,
+                let card = Guide.budgetCard(practice: practice, setup: setupCard != nil, tip: tip.map { !covered.contains($0.id) } == true && today && setup != nil,
                                             firstMonth: (journeySummary != nil || journey != nil) && today && setup != nil,
                                             noAccounts: noAccounts && (!today || setup != nil))
                 if card == .setup, let setupCard {
@@ -754,23 +800,6 @@ struct BudgetView: View {
                 } else if card == .account {
                     Notice(text: String(localized: "Add the account your money is in. Its balance becomes money to assign."), tone: "info",
                            icon: "building.columns.fill", action: String(localized: "Add account")) { sheet = .addAccount(guided: false) }
-                }
-                // The Assigned ahead tip says the same while it shows; a month short still says so.
-                if model.futureAssigned != 0 && tip?.id != "ahead" || !model.shortfalls.isEmpty {
-                    Notice(text: futureText(model, currency), tone: model.shortfalls.isEmpty ? "info" : "negative",
-                           icon: model.shortfalls.isEmpty ? "info.circle.fill" : "exclamationmark.triangle.fill")
-                }
-                if let needs = model.needsCategory, needs.total > 0 {
-                    Notice(text: needsCategoryText(needs.total, money(needs.amount, currency)),
-                           tone: "attention", icon: "tag.fill", action: String(localized: "Review")) { path.append(.needsCategory(on: needs.day)) }
-                }
-                if overspent > 0 && filter == "all" {
-                    // The assistant opens with the request in its field, for the person to send.
-                    Notice(text: String(localized: "\(overspent) overspent categories", locale: .app), tone: "negative",
-                           icon: "exclamationmark.circle.fill", action: String(localized: "Show"),
-                           secondary: .init(label: String(localized: "Fix with the assistant"), symbol: "sparkles") {
-                               asking = AssistantRequest(page: "budget", text: AssistantStart.cover)
-                           }) { withAnimation(.snappy) { filter = "overspent" } }
                 }
                 if filter != "all" {
                     HStack {
@@ -1042,29 +1071,14 @@ struct BudgetView: View {
         }
     }
 
-    /// The sentences about money assigned in later months, one after another.
-    private func futureText(_ model: BudgetModel, _ currency: String) -> String {
-        var sentences: [String] = []
-        if model.futureAssigned != 0 {
-            sentences.append(String(localized: "Assigned to future months: \(money(model.futureAssigned, currency))."))
+    /// Where a row of what needs the person leads.
+    private func open(_ need: BudgetNeed) {
+        switch need.kind {
+        case .overspent: withAnimation(.snappy) { filter = "overspent" }
+        case .categorize(_, _, let day): path.append(.needsCategory(on: day))
+        case .short(let month, _): store.selectMonth(month)
+        case .cash: sheet = .liquidity
         }
-        if !model.shortfalls.isEmpty {
-            for shortfall in model.shortfalls {
-                sentences.append(String(localized: "\(Dates.monthLabel(shortfall.month)) is short by \(money(shortfall.amount, currency))."))
-            }
-            sentences.append(String(localized: "Move money back from a future month."))
-        } else if model.futureAssigned > 0 && model.futureReadyToAssign + model.futureAssigned >= 0 {
-            sentences.append(String(localized: "It's set aside for then, so it isn't in this month's Unassigned."))
-        }
-        return sentences.joined(separator: " ")
-    }
-
-    /// "3 transactions need a category. 45.00 counts as overspending until they have one."
-    private func needsCategoryText(_ count: Int, _ amount: String) -> String {
-        let first = String(localized: "\(count) transactions need a category.", locale: .app)
-        let second = count == 1 ? String(localized: "\(amount) counts as overspending until it has one.")
-            : String(localized: "\(amount) counts as overspending until they have one.")
-        return first + " " + second
     }
 
     /// "Showing Overspent", the view's name in bold.
@@ -1074,20 +1088,28 @@ struct BudgetView: View {
 
     private var monthSwitcher: some View {
         // Each arrow is a full finger's width and the bar's height, so a tap near one isn't lost.
-        HStack(spacing: 0) {
-            Button { store.selectMonth(Dates.addMonths(store.month, -1)) } label: { monthArrow("chevron.backward") }
-                .accessibilityLabel("Previous month")
-            Button { sheet = .month } label: {
-                HStack(spacing: 3) {
-                    BudgetMonthLabel(month: store.month)
-                    Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
-                }
+        // Beside a fold the bar's buttons leave room for the month alone: it still opens every month.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                Button { store.selectMonth(Dates.addMonths(store.month, -1)) } label: { monthArrow("chevron.backward") }
+                    .accessibilityLabel("Previous month")
+                monthButton
+                Button { store.selectMonth(Dates.addMonths(store.month, 1)) } label: { monthArrow("chevron.forward") }
+                    .accessibilityLabel("Next month")
             }
-            .accessibilityLabel("Choose month, \(Dates.monthLabel(store.month))")
-            Button { store.selectMonth(Dates.addMonths(store.month, 1)) } label: { monthArrow("chevron.forward") }
-                .accessibilityLabel("Next month")
+            monthButton
         }
         .guideTarget(.month)
+    }
+
+    private var monthButton: some View {
+        Button { sheet = .month } label: {
+            HStack(spacing: 3) {
+                BudgetMonthLabel(month: store.month)
+                Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(Color.secondary)
+            }
+        }
+        .accessibilityLabel("Choose month, \(Dates.monthLabel(store.month))")
     }
 
     private func monthArrow(_ symbol: String) -> some View {
@@ -1205,6 +1227,8 @@ struct BudgetView: View {
             BankFileImportView()
         case .practiceTasks:
             GuidePracticeTasks()
+        case .liquidity:
+            LiquidityPage()
         case .addSubcategory(let id):
             AddSubcategoryForm(categoryId: id) { subFolds.remove($0) }
         }
@@ -1242,6 +1266,8 @@ struct UnassignedBanner: View {
     var currency: String
     /// No accounts yet: there's no money in the budget to have assigned.
     var empty = false
+    /// What later months already have of the budget's money, when they have any (`laterNote`).
+    var later: String?
     var action: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -1249,7 +1275,7 @@ struct UnassignedBanner: View {
         let fill: Color = amount > 0 ? .urPositive : amount < 0 ? .urNegative : .urZero
         let ink: Color = amount == 0 ? .primary : .urOnSolid
         Button(action: action) {
-            Group {
+            VStack(alignment: .leading, spacing: 2) {
                 // At accessibility sizes the label goes under the figure, as the budget rows stack,
                 // so neither the figure nor "Unassigned" is squeezed into breaking.
                 if typeSize.isAccessibilitySize {
@@ -1274,6 +1300,10 @@ struct UnassignedBanner: View {
                         Image(systemName: "chevron.forward").font(.subheadline.weight(.bold))
                     }
                 }
+                if let later {
+                    Text(amounts: later).font(.footnote).opacity(0.85).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true).contentTransition(.numericText())
+                }
             }
             .foregroundStyle(ink)
             .padding(.horizontal, 18)
@@ -1282,6 +1312,7 @@ struct UnassignedBanner: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Unassigned \(spokenMoney(amount, currency)). Assign money")
+        .accessibilityValue(Text(verbatim: later.map(AmountPrivacy.spoken) ?? ""))
     }
 
     private var figure: some View {

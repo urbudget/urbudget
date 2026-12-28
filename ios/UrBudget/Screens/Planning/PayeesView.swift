@@ -287,6 +287,7 @@ private struct PayeeEditor: View {
     @State private var error: String?
     @State private var saving = false
     @State private var route: [PayeeRoute] = []
+    @State private var edits = FormEdits()
     @State private var editing: TransactionEditorRequest?
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
@@ -351,7 +352,7 @@ private struct PayeeEditor: View {
             .navigationTitle(original == nil ? "Add payee" : "Payee")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     SlowSpinner(busy: saving) {
                         Button(merging ? "Merge" : "Save", action: save).fontWeight(.semibold).disabled(trimmed.isEmpty)
@@ -360,8 +361,8 @@ private struct PayeeEditor: View {
             }
             .navigationDestination(for: PayeeRoute.self) { destination($0) }
         }
-        .interactiveDismissDisabled(saving)
-        .retainingEditorDraft("payee", values: ["name": .string(name), "category": .string(category), "child": .string(child)])
+        .asksBeforeDiscarding(edits, saving: saving)
+        .retainingEditorDraft("payee", values: ["name": .string(name), "category": .string(category), "child": .string(child)], edits: edits)
         // A subcategory belongs to its category: another category starts without one.
         .onChange(of: category) { old, new in if old != new { child = "" } }
         .task(id: store.version) {
@@ -674,6 +675,7 @@ private struct PayeeRuleEditor: View {
     @State private var saving = false
     @State private var confirmDelete = false
     @State private var route: [PayeeRuleRoute] = []
+    @State private var edits = FormEdits()
 
     private var ready: Bool { !match.trimmingCharacters(in: .whitespaces).isEmpty && (!payee.trimmingCharacters(in: .whitespaces).isEmpty || !category.isEmpty) }
     private var key: PayeeRuleKey { PayeeRuleKey(match: match, payee: payee, category: category, child: child, version: store.version, asked: asked) }
@@ -736,7 +738,7 @@ private struct PayeeRuleEditor: View {
             .navigationTitle(original == nil ? "Add import rule" : "Import rule")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     SlowSpinner(busy: saving) {
                         Button("Save") { save(apply: false) }.fontWeight(.semibold).disabled(!ready)
@@ -751,8 +753,8 @@ private struct PayeeRuleEditor: View {
             }
         }
         .sheetDetents([.medium, .large])
-        .interactiveDismissDisabled(saving)
-        .retainingEditorDraft("payeeRule", values: ["match": .string(match), "payee": .string(payee), "category": .string(category), "child": .string(child)])
+        .asksBeforeDiscarding(edits, saving: saving)
+        .retainingEditorDraft("payeeRule", values: ["match": .string(match), "payee": .string(payee), "category": .string(category), "child": .string(child)], edits: edits)
         .onChange(of: category) { old, new in if old != new { child = "" } }
         .task(id: key) { await preview() }
         .whenSlow(ready && !previewed, $checkingSlow)

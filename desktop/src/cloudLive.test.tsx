@@ -1,8 +1,9 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { budgetAccess } from "./budgetAccess";
 import { useCloud, type OpenBudget } from "./cloud";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), sync: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), sync: vi.fn(), activeId: "a" }));
 // The window asks every account and sync method through `engine_call`; the mock sees each by its name.
 vi.mock("@tauri-apps/api/core", async () => {
   const { envelope } = await import("./envelope.fixture");
@@ -13,12 +14,13 @@ vi.mock("@tauri-apps/api/core", async () => {
 });
 vi.mock("./bridge", () => ({
   desktop: true,
-  api: { library: async () => ({ activeId: "a", entries: [] }) },
+  api: { library: async () => ({ activeId: mocks.activeId, entries: [{ id: "a" }, { id: "b" }] }) },
 }));
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.clearAllMocks();
+  mocks.activeId = "a";
 });
 
 function start() {
@@ -103,4 +105,24 @@ it("marks automatic wakes separately from explicit flushes", async () => {
   expect(mocks.invoke.mock.calls.filter(([name]) => name === "sync_now").map(([, params]) => params.automatic)).toEqual([true, true]);
   await act(async () => { await hook.result.current.syncNow(); });
   expect(mocks.invoke).toHaveBeenCalledWith("sync_now", { openClean: false, automatic: false });
+});
+
+it("lets a budget just switched to be edited when no one is signed in", async () => {
+  mocks.invoke.mockImplementation(async (name: string) => {
+    if (name === "cloud_status") return { email: null, sync: { unlocked: false } };
+    throw Error(name);
+  });
+  const hook = renderHook(
+    ({ budgetId }) =>
+      useCloud({ token: `${budgetId}:1`, sync: "saved", budgetId, operation: "", dirty: () => false, fetchDatabase: vi.fn() } satisfies OpenBudget),
+    { initialProps: { budgetId: "a" } },
+  );
+  const readOnly = (id: string) => budgetAccess(hook.result.current.status?.library, id).readOnly;
+  await waitFor(() => expect(hook.result.current.status).toBeTruthy());
+  expect(readOnly("a")).toBe(false);
+  mocks.activeId = "b";
+  hook.rerender({ budgetId: "b" });
+  await waitFor(() => expect(readOnly("b")).toBe(false));
+  // Once it agrees, nothing more is asked.
+  expect(mocks.invoke.mock.calls.filter(([name]) => name === "cloud_status")).toHaveLength(2);
 });

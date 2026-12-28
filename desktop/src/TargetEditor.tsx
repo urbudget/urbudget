@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CalendarPlus, Pencil, Plus, X } from "lucide-react";
 import { TargetFields, targetOpening, useTargetOpening, type OpeningRequest, type TargetFieldValues, type TargetForm, type TargetMonthContext } from "./TargetFields";
@@ -16,7 +16,8 @@ import { treatmentHelp, treatmentName, treatmentToSave, type ForecastTreatment, 
 import { isLinked } from "./effectiveTarget";
 import { useLoanActions } from "./Planning";
 import { PrivateAmountInput } from "./ui/privacy";
-import { Modal } from "./forms";
+import { LeaveGuard, Modal } from "./forms";
+import { CancelButton, Unsaved, type Leaving } from "./Unsaved";
 import {
   ordinaryTarget,
   removeTargetChange,
@@ -68,7 +69,10 @@ export function TargetEditor({
   month,
   currentMonth,
   beside,
+  leaving,
 }: {
+  /** The open form's way out, for what's around it that would close it (LeaveGuard). */
+  leaving?: RefObject<Leaving | null>;
   /** What stands beside its button while it's closed: the month's Snooze. */
   beside?: ReactNode;
   category: Category;
@@ -281,6 +285,8 @@ export function TargetEditor({
     );
   const changesId = `target-changes-${category.id}`;
   return (
+    <LeaveGuard close={() => onOpenChange(false)} outside={leaving}>
+    <Unsaved key={JSON.stringify([opening, view])} ready={loaded} draft={[amount, untouched, from, treatment]} />
     <form ref={form} className="target-editor" onSubmit={save} aria-label={t("Target for {name}", { name: category.name })}>
       <div className="target-editor-head">
         <h3>{view.kind === "new" ? t("Change from a later month") : has ? t("Edit target") : t("Create target")}</h3>
@@ -388,9 +394,7 @@ export function TargetEditor({
             </button>
           )
         )}
-        <button type="button" className="secondary small" onClick={() => (view.kind === "month" ? onOpenChange(false) : show({ kind: "month" }))}>
-          {t("Cancel")}
-        </button>
+        <CancelButton className="secondary small" onLeave={() => (view.kind === "month" ? onOpenChange(false) : show({ kind: "month" }))} />
         <button className="primary small" disabled={saving || !loaded}>
           {t("Save target")}
         </button>
@@ -411,6 +415,7 @@ export function TargetEditor({
           document.body,
         )}
     </form>
+    </LeaveGuard>
   );
 }
 
@@ -496,13 +501,18 @@ export function useTreatmentRead(categoryId: string, budget: Budget | undefined,
 export async function saveWithTreatment(b: Budget, categoryId: string, before: Record<string, unknown>[], form: TargetForm | null, treatment: TreatmentChoice): Promise<Step[]> {
   const steps = before.map(workflow);
   if (!form?.amount) return [...steps, workflow({ type: "removeTarget", categoryId })];
-  // The other edits leave its target and treatment as they are.
+  return [...steps, await targetStep(b, categoryId, form, treatment, steps)];
+}
+
+/** The step that saves the category's own target from `form` with its Forecast treatment, on `b` once `steps` are made. */
+export async function targetStep(b: Budget, categoryId: string, form: TargetForm, treatment: TreatmentChoice, steps: Step[]): Promise<Step> {
+  // The steps before it leave its treatment as it is.
   const category = b.categories.find((c) => c.id === categoryId);
   if (!category) throw new Error(t("Category not found."));
   const change = treatment !== "automatic" || savedTreatment(category) !== "automatic"
     ? treatmentToSave(await api.forecastTreatment(b, categoryId, today(), form, undefined, steps), treatment)
     : null;
-  return [...steps, workflow({ ...setTarget(categoryId, form), ...(change ? { treatment: change } : {}) })];
+  return workflow({ ...setTarget(categoryId, form), ...(change ? { treatment: change } : {}) });
 }
 
 /** The Forecast treatment's choice, or a dormant or stale one said and reset on Save. */

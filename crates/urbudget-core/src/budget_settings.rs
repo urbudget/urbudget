@@ -107,8 +107,14 @@ pub fn set_bank_link(b: &mut Budget, action: &Value) -> Result<(), String> {
     let bank = text("bankId").filter(|id| !id.is_empty()).ok_or_else(|| t!("Invalid bank identifiers"))?;
     let from = text("from").filter(|d| crate::domain::valid_date(d)).ok_or_else(|| t!("Invalid date"))?;
     let index = b.accounts.iter().position(|a| a.id == account && !a.archived).ok_or_else(|| t!("Choose an account."))?;
+    if action["requireUnlinked"] == true && b.accounts.iter().any(|a| a.extra.get("simplefin").is_some_and(|l| l["id"] == bank)) {
+        return Err(t!("Invalid bank identifiers"));
+    }
     let mut link = b.accounts[index].extra.get("simplefin").filter(|l| l["id"] == bank)
         .and_then(Value::as_object).cloned().unwrap_or_default();
+    // Persist the request in the budget. A crash or incomplete download must
+    // not cancel a deliberate backfill. Only a successful import sets lastSync.
+    if action["backfill"] == true { link.remove("lastSync"); }
     link.insert("id".into(), json!(bank));
     link.insert("from".into(), json!(from));
     if let Some(flip) = action.get("flipSigns").filter(|v| !v.is_null()) {

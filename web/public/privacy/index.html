@@ -97,7 +97,7 @@
 
     <div class="container page-body">
       <article class="legal">
-        <p class="updated">Last updated: December 6, 2026</p>
+        <p class="updated">Last updated: December 26, 2026</p>
 
         <div class="notice notice-info operator">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -140,7 +140,7 @@
         <p>Polar processes your payment as the merchant of record and collects the details it needs for that, including your payment details, name or country where required for tax, and email address. From Polar we receive what we need to deliver your purchase: your email address, what you bought, transaction and subscription identifiers, and their status (for example active, canceled or refunded). We never see or store your full card number.</p>
         <p>For purchases made through <strong>Google Play</strong>, Google processes your payment. The app sends Google an obscured identifier derived from your UrBudget account ID to bind the purchase to that account. The app sends our server the purchase token and product identifier; we verify these with Google and store the token, its account association, product and internal entitlement identifiers, purchase state, expiry and acknowledgment state. We use this information to grant or restore Sync access and respond to renewals, cancellations and refunds. Google handles payment details; we do not receive your full card number.</p>
         <p>For purchases made through the <strong>App Store</strong>, Apple processes your payment. The app gives Apple an identifier derived from your UrBudget account ID (an app account token) to bind the purchase to that account. The app sends our server the transaction Apple signed, and Apple sends our server notifications about it, such as renewals, billing problems, expiry and refunds. The signed transaction includes its identifiers, the product, purchase and expiry dates, the App Store country and price, and the app account token. We store the transaction identifiers, the app account token, the product, the purchase, expiry and refund dates, the auto-renewal and billing-retry status, and whether it was a test purchase. We use this information to grant or restore Sync access and respond to renewals, cancellations and refunds. Apple handles payment details and your Apple Account; we do not receive your full card number.</p>
-        <h3>Sync (only if you subscribe)</h3>
+        <h3>Sync (when you use it)</h3>
         <p>Each device encrypts your budgets before uploading them, with a key made from your recovery code, or from your sync passphrase if you set sync up with one. We store:</p>
         <ul>
           <li>the <strong>encrypted budget files</strong> and their encrypted names, which we cannot read;</li>
@@ -149,6 +149,7 @@
           <li>if you replace your recovery code, a copy of the key encrypted with the new code, which we cannot open;</li>
           <li>while you add a device, for up to five minutes, a copy of the key encrypted with a one-time code that only your own devices show, which we cannot open either.</li>
         </ul>
+        <p>To show which devices sync with your account and which need an update, we store a random ID for each installation, its device name, when it joined, when it last contacted Sync and which sync features it supports. Newer apps also report their platform, UrBudget version and when they last finished syncing. Removing a device from this list retires its registration. It keeps its local budgets and stays signed in.</p>
         <p>We never receive your recovery code, your passphrase or the key, so we cannot decrypt your budgets, or recover them if you lose every way to unlock sync.</p>
         <p>On a phone, the app uses the camera only when you scan the one-time code that adds a device. The picture is read on the phone to find the code; it isn't saved or sent anywhere, and you can type the code instead.</p>
         <h3>Email</h3>

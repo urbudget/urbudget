@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1580,30 +1581,40 @@ internal fun Treemap(items: List<TreemapItem>, picked: String?, onPick: (Treemap
 /**
  * Small columns, one group a month, scaled to the largest value; negatives hang below the line in
  * red. The highest and latest columns say their figure (with [MiniBarsModel.short]). With
- * [onSelect], a finger picks a month (pressing, dragging or tapping) and the others fade.
+ * [onSelect], a finger picks a month (pressing, dragging or tapping) and the others fade. [narrow],
+ * beside a card's figure rather than under it, there's no room for a word to each column: only the
+ * first and last months are named, and the figures are the card's to say.
  */
 @Composable
-internal fun MiniBars(model: MiniBarsModel, modifier: Modifier = Modifier, selected: Int = -1, onSelect: ((Int) -> Unit)? = null) {
+internal fun MiniBars(model: MiniBarsModel, modifier: Modifier = Modifier, selected: Int = -1, narrow: Boolean = false, onSelect: ((Int) -> Unit)? = null) {
     // As ColumnChart's: a card's columns of amounts are concealed while they're hidden, labelled or
     // not (Income's two series have no short labels, and their heights would still compare them).
-    if (AmountPrivacy.hidden) ConcealedChart(60.dp, modifier) else MiniBarsView(model, modifier, selected, onSelect)
+    Column(modifier.fillMaxWidth()) {
+        if (AmountPrivacy.hidden) ConcealedChart(miniBarsHeight(model, narrow), narrow = narrow) else MiniBarsView(model, selected, narrow, onSelect)
+        // Two or more series say which colour is which. It has no figures, so it stays while they're hidden and the card keeps its height.
+        if (model.series.size > 1) ChartLegend(remember(model) { model.series.map { LegendItem(it.label, it.color) } }, if (narrow) Modifier.offset(y = (-4).dp) else Modifier)
+    }
 }
 
+/** Whether the highest and latest columns say their figure over them. */
+private fun miniBarsLabelled(model: MiniBarsModel, narrow: Boolean) = !narrow && model.series.size == 1 && model.short.isNotEmpty()
+
+/** The columns and the months under them, which is also the room kept while they're concealed. */
+private fun miniBarsHeight(model: MiniBarsModel, narrow: Boolean): Dp = if (narrow) 66.dp else if (miniBarsLabelled(model, narrow)) 104.dp else 90.dp
+
 @Composable
-private fun MiniBarsView(model: MiniBarsModel, modifier: Modifier, selected: Int, onSelect: ((Int) -> Unit)?) {
+private fun MiniBarsView(model: MiniBarsModel, selected: Int, narrow: Boolean, onSelect: ((Int) -> Unit)?) {
     val palette = reportPalette()
     val measurer = rememberTextMeasurer()
     val haptics = LocalHapticFeedback.current
-    val legend = remember(model) { if (model.series.size > 1) model.series.map { LegendItem(it.label, it.color) } else emptyList() }
     val both = stringResource(R.string.chart_and)
     val description = stringResource(R.string.chart_by_month, model.series.map { it.label }.reduceOrNull { a, b -> both.format(a, b) }.orEmpty())
     val n = model.labels.size
-    val labelled = model.series.size == 1 && model.short.isNotEmpty()
+    val labelled = miniBarsLabelled(model, narrow)
     val current by rememberUpdatedState(selected)
-    Column(modifier.fillMaxWidth()) {
     // Months run left to right in either language, so each label stays under its columns.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-    Column(Modifier.fillMaxWidth().height(if (labelled) 104.dp else 90.dp).padding(top = 6.dp)) {
+    Column(Modifier.fillMaxWidth().height(miniBarsHeight(model, narrow)).padding(top = if (narrow) 0.dp else 6.dp)) {
         Box(Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = spokenAmounts(description) }
             .then(if (onSelect == null) Modifier else Modifier
                 .pointerInput(n) {
@@ -1621,7 +1632,7 @@ private fun MiniBarsView(model: MiniBarsModel, modifier: Modifier, selected: Int
                 })
             .drawWithCache {
                 val count = max(1, n)
-                val colGap = 6.dp.toPx()
+                val colGap = (if (narrow) 5.dp else 6.dp).toPx()
                 val colWidth = (size.width - colGap * (count - 1)) / count
                 val headroom = if (labelled) 16.dp.toPx() else 0f
                 val range = (model.top - model.bottom).takeIf { it != 0L } ?: 1L
@@ -1630,9 +1641,9 @@ private fun MiniBarsView(model: MiniBarsModel, modifier: Modifier, selected: Int
                 val downHeight = plot * -model.bottom / range
                 val base = headroom + upHeight
                 val ns = max(1, model.series.size)
-                val barGap = 3.dp.toPx()
+                val barGap = (if (narrow) 2.dp else 3.dp).toPx()
                 val barWidth = min(22.dp.toPx(), (colWidth - barGap * (ns - 1)) / ns)
-                val radius = 4.dp.toPx()
+                val radius = (if (narrow) 3.dp else 4.dp).toPx()
                 val bars = ArrayList<Bar>()
                 val tops = FloatArray(n) { base }
                 for (i in 0 until n) {
@@ -1681,7 +1692,11 @@ private fun MiniBarsView(model: MiniBarsModel, modifier: Modifier, selected: Int
                     }
                 }
             })
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (narrow) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            listOf(0, n - 1).distinct().filter { it >= 0 }.forEach { i ->
+                Text(model.labels[i], color = if (i == selected) ur.text else ur.muted, fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+            }
+        } else Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             model.labels.forEachIndexed { i, label ->
                 Text(label, Modifier.weight(1f), color = if (i == selected) ur.text else ur.text2, fontSize = 12.5.sp,
                     fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal, textAlign = TextAlign.Center, maxLines = 1)
@@ -1689,16 +1704,13 @@ private fun MiniBarsView(model: MiniBarsModel, modifier: Modifier, selected: Int
         }
     }
     }
-    // Two or more series say which colour is which.
-    if (legend.isNotEmpty()) ChartLegend(legend)
-    }
 }
 
 /** The month's spending as one bar, split by category in the list's colours. */
 @Composable
-internal fun SegmentBar(rows: List<SpendRow>, modifier: Modifier = Modifier) {
+internal fun SegmentBar(rows: List<SpendRow>, modifier: Modifier = Modifier, height: Dp = 28.dp) {
     val palette = reportPalette()
-    Row(modifier.fillMaxWidth().padding(vertical = 6.dp).height(28.dp).clip(RoundedCornerShape(8.dp)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(modifier.fillMaxWidth().padding(vertical = 6.dp).height(height).clip(RoundedCornerShape(8.dp)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         rows.forEach { row -> Box(Modifier.weight(max(1f, row.weight.toFloat())).fillMaxHeight().background(palette.color(row.color))) }
     }
 }

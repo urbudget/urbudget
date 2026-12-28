@@ -57,6 +57,16 @@ fn recovery_file(runtime: &Runtime) -> PathBuf {
     let status = ok(runtime, "native_budget_status", json!({}));
     Path::new(status["databasePath"].as_str().unwrap()).with_file_name("recovery.json")
 }
+/// A reply's change as the apps put it in their copy: the patch, then the rows that follow the ones
+/// a growing list kept (`edit_history::patch_reply`).
+fn apply_reply(app: &mut Budget, reply: &Value) {
+    serde_json::from_value::<Patch>(reply.clone()).unwrap().apply(app);
+    for (key, tail) in reply["extras"]["append"].as_object().into_iter().flatten() {
+        let list = app.extra.get_mut(key).and_then(Value::as_array_mut).unwrap();
+        list.truncate(tail["from"].as_u64().unwrap() as usize);
+        list.extend(tail["rows"].as_array().unwrap().iter().cloned());
+    }
+}
 fn row(budget: &Value, id: &str) -> Value {
     budget["transactions"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap_or_else(|| panic!("no {id}")).clone()
 }
@@ -284,9 +294,8 @@ fn every_command(strict: bool) {
         let known = ids(&before);
         let expected = engine_command(method, &before, &params);
         let reply = edited(&runtime, json!([{"method":method,"params":params}]));
-        let patch: Patch = serde_json::from_value(reply["patch"].clone()).unwrap();
-        assert!(!patch.is_empty(), "{label} did nothing, so it tests nothing");
-        patch.apply(&mut app);
+        assert_ne!(reply["patch"], json!({}), "{label} did nothing, so it tests nothing");
+        apply_reply(&mut app, &reply["patch"]);
 
         let stored = saved(&runtime);
         assert_eq!(token(&runtime), reply["token"], "{label}");

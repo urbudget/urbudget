@@ -18,6 +18,8 @@
     "report.investments.performance": ["investment performance", "how are my investments doing", "returns"],
     "report.investments.allocation": ["allocation", "asset allocation"],
     "report.investments.earnings": ["dividends", "interest earned", "investment income"],
+    "report.savings.balances": ["savings", "savings report", "savings accounts", "savings interest", "certificates", "term deposits", "certificates of deposit"],
+    "report.savings.liquidity": ["liquidity", "cash i can spend now", "money locked in certificates", "locked money"],
     "report.forecast.forecast": ["forecast", "whats coming up", "future balances"],
     "report.forecast.age": ["cash age", "age of money"],
     "budget.month": ["budget", "go to month"],

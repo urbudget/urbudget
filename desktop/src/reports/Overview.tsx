@@ -8,7 +8,7 @@ import { PageProgress, SlowSpinner, type WarmOptions } from "../ui";
 import { chosen, type Hidden } from "./filters";
 import { forecastView, useForecast, warmForecast } from "./Forecast";
 import { holdingAccounts, usePortfolio, warmPortfolio } from "./portfolio";
-import { SERIES, fmt, signed, type ReportData } from "./shared";
+import { SERIES, averagedOver, fmt, signed, type ReportData } from "./shared";
 import { engineRead } from "../bridge";
 import { usePageData } from "../ui";
 import { isSavingsAccount, reportGroupOf } from "../accounts";
@@ -90,7 +90,7 @@ export function Overview<K extends string>({
         return data && last
           ? {
               figure: fmt(last.spending),
-              note: `${t("This month")} · ${t("Monthly Average")} ${fmt(data.spendingPerMonth)}`,
+              note: [t("This month"), `${t("Monthly Average")} ${fmt(data.spendingPerMonth)}`, averagedOver(data)].filter(Boolean).join(" · "),
               points: months.map(m => ({ key: m.month, text: fmt(m.spending) })),
               chart: <Spark selected={index} kind="columns" series={[{ color: SERIES(0), values: months.map((m) => m.spending) }]} />,
             }

@@ -1,13 +1,14 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { CloudOff, FilePenLine, FolderOpen, Trash2, Users } from "lucide-react";
 import { Modal } from "./forms";
+import { CancelButton, Unsaved } from "./Unsaved";
 import { api, type BudgetListing } from "./bridge";
 import { BudgetFormatFields, type FormatValue } from "./BudgetFormatFields";
 import { newBudget, type BudgetStart } from "./newBudget";
 import { chosenTemplate, DEFAULT_TEMPLATE, TemplateSelect, useBudgetTemplates } from "./TemplatePicker";
 import { errorText, numberFormatFor } from "./format";
 import { BusyLabel, SlowSpinner, useOpenWhenReady, usePageData, useToast } from "./ui";
-import { localDate, t } from "./i18n";
+import { localDate, t, tn } from "./i18n";
 import type { Budget } from "./types";
 import { cloud } from "./cloud";
 import { useAmountsHidden } from "./ui/privacy";
@@ -63,6 +64,8 @@ export function NewBudgetDialog({
   ];
   return (
     <Modal title={t("New budget")} close={() => { if (!pending.current) close(); }}>
+      {/* Once it's made there's nothing left to lose: only opening it is left. */}
+      {!created && <Unsaved draft={[name, localOnly, format, start, templateId]} />}
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -132,9 +135,7 @@ export function NewBudgetDialog({
           </p>
         )}
         <div className="modal-actions">
-          <button type="button" className="secondary" disabled={busy} onClick={close}>
-            {t("Cancel")}
-          </button>
+          <CancelButton disabled={busy} />
           <button className="primary" disabled={busy}>
             <BusyLabel busy={busy} idle={created ? t("Open created budget") : t("Create budget")} working={created ? t("Opening…") : t("Creating…")} />
           </button>
@@ -143,6 +144,12 @@ export function NewBudgetDialog({
     </Modal>
   );
 }
+
+/** A budget in Trash that's only on this device, or a copy kept after a reset or a deletion elsewhere:
+ * it can be deleted for good. One in the account stays until its deletion has synced. */
+const onDeviceOnly = (b: BudgetListing) => ["trashed", "recovery"].includes(b.lifecycle ?? "") && b.scope !== "account";
+/** What Empty Trash deletes: a kept copy is deleted on its own, by its row. */
+const emptied = (b: BudgetListing) => b.lifecycle === "trashed" && b.scope !== "account";
 
 /** One account library, including downloads and recoverable trash. */
 export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: {
@@ -169,6 +176,8 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
   const reviewing = budgets?.find(b => b.id === destination && !b.closed && b.lifecycle !== "trashed" && !b.updateRequired);
   const backToList = () => { setDestination(""); setDrafts(null); setDiscarding(null); };
   const [confirm, setConfirm] = useState<BudgetListing | null>(null);
+  // Asked before a budget is deleted for good, or ("trash") all of those Trash holds here.
+  const [purging, setPurging] = useState<BudgetListing | "trash" | null>(null);
   const [busy, setBusy] = useState(false);
   const syncing = usePageData<boolean>("automaticLibrary", "", async () => (await cloud.status()).sync.protocol === 2, [], { service: true });
   const automaticLibrary = !!syncing.data;
@@ -193,7 +202,7 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
       setPreviousSecret("");
     }
   }, [budgets, lockedCopy]);
-  const action = async (kind: "trash" | "restore" | "evict" | "recover", entry: BudgetListing) => {
+  const action = async (kind: "trash" | "restore" | "evict" | "recover" | "purge", entry: BudgetListing) => {
     if (busy) return;
     setBusy(true);
     try {
@@ -203,6 +212,7 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
       setLockedCopy(null);
       setBudgets(result.library.entries);
       setConfirm(null);
+      setPurging(null);
       if (kind === "recover" && result.recoveredId) {
         setDestination(result.recoveredId);
         setDrafts(await editorDrafts(result.recoveredId));
@@ -210,6 +220,19 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
       await changed?.();
     } catch (e) { fail(e); } finally { setPreviousSecret(""); setBusy(false); }
   };
+  const emptyTrash = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const { library: left, deleted, failed } = await api.emptyTrash();
+      setBudgets(left.entries);
+      setPurging(null);
+      if (failed.length) fail(failed[0].error);
+      else toast({ message: tn(deleted, "{count} budget deleted", "{count} budgets deleted"), tone: "success" });
+      await changed?.();
+    } catch (e) { fail(e); } finally { setBusy(false); }
+  };
+  const inTrash = budgets?.filter(emptied).length ?? 0;
   // It opens once the list and sync's settings are read (a few ms), so it doesn't open empty and
   // then grow, and then grow again; if they take longer, it opens and says it's reading them.
   const shown = useOpenWhenReady(budgets !== null && readSync);
@@ -232,6 +255,17 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
         <button className="secondary" disabled={busy} onClick={() => setConfirm(null)}>{t("Cancel")}</button>
         <button className="danger" disabled={busy} onClick={() => void action("trash", confirm)}>{t("Move to Trash")}</button>
       </div>
+    </> : purging ? <>
+      <p><strong>{purging === "trash" ? t("Empty Trash?") : t("Delete {arg1} permanently?", { arg1: purging.name })}</strong></p>
+      <p>{purging === "trash"
+        ? tn(inTrash, "{count} budget is deleted from this device with its backups and assistant chats. This can't be undone.", "{count} budgets are deleted from this device with their backups and assistant chats. This can't be undone.")
+        : t("It's deleted from this device with its backups and assistant chats. This can't be undone.")}</p>
+      <div className="modal-actions">
+        <button className="secondary" disabled={busy} onClick={() => setPurging(null)}>{t("Cancel")}</button>
+        <button className="danger" disabled={busy} onClick={() => void (purging === "trash" ? emptyTrash() : action("purge", purging))}>
+          {purging === "trash" ? t("Empty Trash") : t("Delete permanently")}
+        </button>
+      </div>
     </> : <>
       {!reviewing && <>
       {groups.map(({ title, rows }, at) => <Fragment key={title || at}>
@@ -253,8 +287,9 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
           </div>
           <div className="row-actions">
             {readable && !trashed && !recovery && !b.current && !b.updateRequired && (!b.missing || online) && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await open(b.id); close(); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Open")}</button>}
-            {readable && manageable && b.lifecycle === "trashed" && !resuming && <button disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
-            {((recovery && readable) || (readable && manageable && trashed && !b.missing)) && <button disabled={busy} onClick={() => b.previousKey ? setLockedCopy(b) : void action("recover", b)}>{t("Recover as a copy")}</button>}
+            {readable && manageable && b.lifecycle === "trashed" && !resuming && <button className="secondary" disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
+            {((recovery && readable) || (readable && manageable && trashed && !b.missing)) && <button className="secondary" disabled={busy} onClick={() => b.previousKey ? setLockedCopy(b) : void action("recover", b)}>{t("Recover as a copy")}</button>}
+            {onDeviceOnly(b) && <button className="secondary danger-text" disabled={busy} onClick={() => setPurging(b)}>{t("Delete permanently")}</button>}
             {readable && !recovery && !trashed && !online && !b.missing && !b.updateRequired && b.access?.canWrite !== false &&
               <button className="icon-button" disabled={busy} title={t("Recover unfinished edits")} aria-label={t("Recover unfinished edits")} onClick={async () => {
                 setBusy(true);
@@ -268,6 +303,10 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: 
           </div>
         </li>;
       })}</ul>
+      {rows.some(emptied) && <div className="empty-trash">
+        <small>{t("Restore a budget, or delete it permanently.")}</small>
+        <button className="secondary danger-text" disabled={busy} onClick={() => setPurging("trash")}>{t("Empty Trash")}</button>
+      </div>}
       </Fragment>)}
       {!budgets && !library.error && <SlowSpinner wait={0} label={t("Budgets")} />}
       {budgets?.length === 0 && <p>{t("Your library is empty.")}</p>}

@@ -1,7 +1,7 @@
 import type { SubcategorySelector } from "../categories";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { money, plusMoney } from "../format";
-import { ltr, t } from "../i18n";
+import { ltr, t, tn } from "../i18n";
 import { tableWidth, textWidth, useColumns } from "../ui/columns";
 import { useChanged } from "../ui/page";
 import type { Budget } from "../types";
@@ -102,6 +102,8 @@ export type ReportFigures = {
   incomeTakenOut: number;
   biggestSource: string | null;
   incomeMonths: number;
+  /** How many months every monthly average is over: the ones shown that the budget was in use. */
+  averageMonths: number;
   spendingPerMonth: number;
   /** Income, the surplus (`netIncome`) and the net flow a month, over the same months. */
   incomePerMonth: number;
@@ -193,6 +195,12 @@ export type ReportData = ReportFigures & {
  * name. Figures stay keyed by the engine's key, so a group named "Needs a category" stays apart.
  */
 export const groupLabel = (key: string) => (key === UNCATEGORIZED_CATEGORY ? t(NEEDS_CATEGORY) : key);
+/** How many months a monthly average is over, said when that's fewer than the months shown. */
+export const averagedOver = (data: ReportData) =>
+  data.averageMonths > 0 && data.averageMonths < data.months.length ? tn(data.averageMonths, "over {count} month", "over {count} months") : undefined;
+/** An amount a month, as a figure's note, and over how many when that needs saying: "1,200 a month · over 3 months".
+ * For the first of a page's figures: the others are over the same months. */
+export const aMonth = (data: ReportData, amount: string) => [t("{amount} a month", { amount }), averagedOver(data)].filter(Boolean).join(" · ");
 /** A rate in thousandths of a percent (the engine's) as a percentage with `digits` decimals; `signed` puts + before a rise: "+12%". */
 export const rateText = (rate: number, digits = 1, signed = false) => ltr(`${signed && rate >= 0 ? "+" : ""}${(rate / 1000).toFixed(digits)}%`);
 

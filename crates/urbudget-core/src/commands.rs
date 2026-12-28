@@ -325,6 +325,7 @@ fn record(mut budget: Budget, method: &str, p: &Value, writes: &mut CommandWrite
 pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
     match method {
         "validate" => Ok(Value::Null),
+        "categoryReview" => Ok(crate::filing::pending(budget)),
         "calculate" => {
             let month: String = required(p, "month")?;
             // With a day (`asOfDate` or `context`), day rules apply too (funding.rs).
@@ -414,6 +415,7 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             encode(crate::forecast_treatment::read(budget, &category, &required::<String>(p, "today")?, draft.as_ref())?)
         }
         "targetFields" => crate::target_changes::form::opening_read(budget, p),
+        "targetGoal" => crate::target_changes::form::goal_read(budget, p),
         // Each outflow's funding through `through`: funded, short or unknown, with its evidence (funding.rs).
         "fundingReservations" => encode(crate::funding::reservations(
             budget,
@@ -447,6 +449,10 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "widgetSnapshot" => encode(crate::widgets::snapshot_request(budget, p)?),
         // Whether The usual's subcategory still holds when its widget button is tapped (widgets.rs).
         "widgetUsualChild" => crate::widgets::usual_child_request(budget, p),
+        // The bill reminders a phone plans (widgets.rs), and the payments that repeat in the register
+        // without a schedule (repeating.rs).
+        "billReminders" => crate::widgets::reminders_request(budget, p),
+        "repeatingPayments" => crate::repeating::request(budget, p),
         // What needs a category through the local day, and what needs attention (attention.rs).
         "needsCategory" => encode(crate::attention::needs_category_request(budget, p)?),
         "attention" => encode(crate::attention::attention_request(budget, p)?),
@@ -697,6 +703,13 @@ pub(crate) struct Save {
 // inputs. A collector for generated rows is needed for imports, schedules,
 // structural workflows, bank claims and holdings revaluation.
 impl Step {
+    /// The `deleteCategory` a step carries.
+    fn deleting_category(&self) -> Option<&Value> {
+        match self {
+            Step::Command { method, params } if method == "workflow" => Some(&params["action"]).filter(|a| a["type"] == "deleteCategory"),
+            _ => None,
+        }
+    }
     fn ledger_targets(&self, before: &Budget) -> Result<Option<Vec<String>>, String> {
         if before.extra.contains_key(crate::savings::KEY) || before.extra.contains_key(crate::deposits::KEY)
             || before.extra.contains_key(crate::investments::KEY)
@@ -1090,8 +1103,18 @@ pub(crate) fn execute_save(
     let mut actions = Vec::new();
     let mut patch = Patch::default();
     let mut inverse = Patch::default();
-    let count = steps.len();
     for step in steps {
+        if let Some(action) = step.deleting_category() {
+            let prior = result.as_ref().unwrap_or(before);
+            let mut after = prior.clone();
+            if crate::category_replace::move_plans(&mut after, action)? {
+                crate::store::finalize_local(prior, &mut after, true)?;
+                patch = Patch::capture(prior, &after, None);
+                inverse = patch.inverse(prior, &after);
+                actions.push(Action::command(prior, patch.clone(), &inverse, CommandWrites::Planning)?);
+                result = Some(after);
+            }
+        }
         let prior = result.as_ref().unwrap_or(before);
         let targets = if linked {
             step.ledger_targets(prior)?
@@ -1123,7 +1146,7 @@ pub(crate) fn execute_save(
     let budget = result.unwrap_or_else(|| before.clone());
     // SQLite and the UI expose one atomic save and one inverse. They never
     // reconstruct the command sequence from this coalesced view.
-    if count > 1 {
+    if actions.len() > 1 {
         patch = Patch::diff(before, &budget);
         inverse = patch.inverse(before, &budget);
     }
@@ -1251,7 +1274,7 @@ mod tests {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountUpdatePreview", "cardPaymentPreview", "loanSummary", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv", "reimbursementPreview", "payeeRulePreview", "categoryReplacementPreview", "widgetUsualChild", "targetFields", "categoryActivity", "accountView"].into_iter().chain(crate::loan_views::METHODS.iter().copied()) {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountUpdatePreview", "cardPaymentPreview", "loanSummary", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv", "reimbursementPreview", "payeeRulePreview", "categoryReplacementPreview", "widgetUsualChild", "targetFields", "targetGoal", "categoryActivity", "accountView", "billReminders", "repeatingPayments"].into_iter().chain(crate::loan_views::METHODS.iter().copied()) {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
             // Every read has an arm here, so mobile and the desktop's loan_read reach it.

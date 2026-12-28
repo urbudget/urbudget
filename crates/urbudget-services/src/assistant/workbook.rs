@@ -617,7 +617,7 @@ fn spending(from: &str, to: &str, account_ids: &[String], category_ids: &[String
             let mut row = vec![text_cell(group), Cell::Text(name)];
             row.extend(values.into_iter().map(Cell::Money));
             row.push(Cell::Money(total));
-            row.push(Cell::Money((total as f64 / months.len().max(1) as f64).round() as i64));
+            row.push(Cell::Money((total as f64 / r.figures.average_months.max(1) as f64).round() as i64));
             Some(row)
         })
         .collect();

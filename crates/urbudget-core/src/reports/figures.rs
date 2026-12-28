@@ -5,6 +5,7 @@
 //!
 //! Money is in cents; a rate is in thousandths of a percent (25000 is 25%), as loan rates are; an
 //! average of cents is rounded half up. Spending is positive and refunds negative, as in the report.
+use std::ops::Range;
 use super::{Month, Report};
 use crate::domain::Budget;
 use crate::ledger;
@@ -323,7 +324,10 @@ pub struct Figures {
     pub income_taken_out: i64,
     pub biggest_source: Option<String>,
     pub income_months: usize,
-    /// Spending a month over the range's months.
+    /// How many months the monthly averages are over: the range's, from the budget's first
+    /// transaction through this month (`in_use`).
+    pub average_months: usize,
+    /// Spending a month over those months.
     pub spending_per_month: i64,
     /// Income, the surplus (`netIncome`), the net flow, money in and money out a month, over the
     /// same months.
@@ -478,9 +482,10 @@ fn folded(parts: &[(String, i64, &[i64], i64)]) -> Option<Other> {
     })
 }
 
-/// Each category's rows by subcategory, from the months' own (`Month::subcategories`); `compared`
-/// says how many of the months the comparison is over, the last of them against the rest.
-fn subcategories(index: &Index, months: &[Month], days: usize, compared: Option<usize>) -> BTreeMap<String, Subcategories> {
+/// Each category's rows by subcategory, from the months' own (`Month::subcategories`). `used` is the
+/// months averages are over (`in_use`), and `compared` how many of those from its start the
+/// comparison is over, the last of them against the rest.
+fn subcategories(index: &Index, months: &[Month], used: Range<usize>, days: usize, compared: Option<usize>) -> BTreeMap<String, Subcategories> {
     let parents: std::collections::BTreeSet<&String> = months.iter().flat_map(|m| m.subcategories.keys()).collect();
     parents.into_iter().map(|parent| {
         let each: Vec<Option<&BTreeMap<Option<String>, i64>>> = months.iter().map(|m| m.subcategories.get(parent)).collect();
@@ -496,8 +501,8 @@ fn subcategories(index: &Index, months: &[Month], days: usize, compared: Option<
                 bucket: Bucket::of(index, key.as_deref().and_then(|id| index.get(id))),
                 slot: key.as_deref().and_then(|id| slots.get(id).copied()).filter(|i| *i < SLOTS),
                 amount,
-                average: round_div(amount, values.len() as i64),
-                change: compared.and_then(|n| against(values[n - 1], values[..n - 1].iter().sum(), n as i64 - 1)),
+                average: round_div(amount, used.len() as i64),
+                change: compared.map(|n| &values[used.start..used.start + n]).and_then(|v| against(v[v.len() - 1], v[..v.len() - 1].iter().sum(), v.len() as i64 - 1)),
                 months: values,
             }
         }).collect();
@@ -535,6 +540,19 @@ fn biggest<'a>(values: impl Iterator<Item = (&'a String, &'a i64)>) -> Option<St
             _ => Some((k, *n)),
         })
         .map(|(k, _)| k.clone())
+}
+
+/// The range's months the budget was in use: from its first transaction's month, whatever the
+/// report's filters, through `today`'s or the last one with a transaction. A month before the
+/// budget began, or one still to come, isn't a month nothing was spent, and would only thin every
+/// average. All of them when none was in use.
+fn in_use(b: &Budget, months: &[Month], today: Option<&str>) -> Range<usize> {
+    let dates = || b.transactions.iter().filter_map(|t| t.date.get(..7));
+    let Some(first) = dates().min() else { return 0..months.len() };
+    let last = today.and_then(|d| d.get(..7)).map(|now| dates().max().map_or(now, |last| last.max(now)));
+    let start = months.partition_point(|m| m.month.as_str() < first);
+    let end = last.map_or(months.len(), |last| months.partition_point(|m| m.month.as_str() <= last));
+    if start < end { start..end } else { 0..months.len() }
 }
 
 /// Fills a report's figures; `today` ("YYYY-MM-DD") ends the calendar and says which month is
@@ -630,7 +648,11 @@ pub(super) fn fill(b: &Budget, report: &mut Report, today: Option<&str>, index: 
     f.biggest_source = biggest(report.income_sources.iter());
     f.income_months = months.iter().filter(|m| m.income > 0).count();
 
-    let count = (months.len() as i64).max(1);
+    // Averages, and one month against others, are over the months the budget was in use.
+    let range = in_use(b, months, today);
+    let used = &months[range.clone()];
+    f.average_months = used.len();
+    let count = (used.len() as i64).max(1);
     f.spending_per_month = round_div(report.spending, count);
     f.income_per_month = round_div(report.income, count);
     f.surplus_per_month = round_div(f.net_income, count);
@@ -668,10 +690,10 @@ pub(super) fn fill(b: &Budget, report: &mut Report, today: Option<&str>, index: 
     f.average_per_transaction =
         (report.transaction_count > 0).then(|| round_div(all_payees, report.transaction_count as i64));
 
-    let half = months.len() / 2;
+    let half = used.len() / 2;
     f.trend = (half > 0).then(|| {
-        let recent: i64 = months[months.len() - half..].iter().map(|m| m.spending).sum();
-        let earlier: i64 = months[..half].iter().map(|m| m.spending).sum();
+        let recent: i64 = used[used.len() - half..].iter().map(|m| m.spending).sum();
+        let earlier: i64 = used[..half].iter().map(|m| m.spending).sum();
         Trend {
             months: half,
             recent: round_div(recent, half as i64),
@@ -686,7 +708,7 @@ pub(super) fn fill(b: &Budget, report: &mut Report, today: Option<&str>, index: 
     });
 
     // The calendar, over the days so far.
-    let days = match (months.first(), months.last()) {
+    let days = match (used.first(), used.last()) {
         (Some(first), Some(last)) => days_in(&first.month, &last.month, today),
         _ => vec![],
     };
@@ -723,11 +745,11 @@ pub(super) fn fill(b: &Budget, report: &mut Report, today: Option<&str>, index: 
 
     // The last month against the ones before it; this month, still going, isn't compared.
     let this_month = today.and_then(|d| d.get(..7));
-    let compared: &[Month] = match months.last() {
-        Some(last) if Some(last.month.as_str()) == this_month && months.len() > 2 => &months[..months.len() - 1],
-        _ => months,
+    let compared: &[Month] = match used.last() {
+        Some(last) if Some(last.month.as_str()) == this_month && used.len() > 2 => &used[..used.len() - 1],
+        _ => used,
     };
-    f.subcategories = subcategories(index, months, days.len(), (compared.len() > 1).then_some(compared.len()));
+    f.subcategories = subcategories(index, months, range, days.len(), (compared.len() > 1).then_some(compared.len()));
     if let [earlier @ .., last] = compared {
         if !earlier.is_empty() {
             let n = earlier.len() as i64;
@@ -957,6 +979,31 @@ mod tests {
         // With no days, none.
         let none = figures(&b, vec![month("2027-01", 0)], Some("2026-12-20"), |r| r.categories = map(&[("food", 10)]));
         assert!(none.averages.groups_per_day.is_empty() && !none.averages.groups.is_empty());
+    }
+
+    #[test]
+    fn averages_are_over_the_months_the_budget_was_in_use() {
+        // Started in September, looked at on 10 November with a year's range that runs ahead.
+        let mut b = crate::test_support::sample();
+        b.transactions.push(crate::domain::Transaction { date: "2026-09-20".into(), ..crate::test_support::purchase() });
+        let year = |spent: &[(&str, i64)]| (1..=12).map(|n| {
+            let name = format!("2026-{n:02}");
+            let spending = spent.iter().find(|(m, _)| *m == name).map_or(0, |(_, n)| *n);
+            month(&name, spending)
+        }).collect::<Vec<_>>();
+        let months = || year(&[("2026-09", 300), ("2026-10", 600), ("2026-11", 900)]);
+        let f = figures(&b, months(), Some("2026-11-10"), |r| { r.categories = map(&[("food", 1_800)]); r.spending = 1_800; });
+        assert_eq!((f.average_months, f.spending_per_month, f.averages.categories["food"]), (3, 600, 600));
+        // The last month over is compared with September alone, not with the empty ones before it.
+        let changes = f.changes.unwrap();
+        assert_eq!((changes.month.as_str(), changes.months), ("2026-10", 1));
+        assert_eq!(f.calendar.days, 30 + 31 + 10, "from the first month used through today");
+        // One entered ahead of today counts its month, as the report does.
+        b.transactions.push(crate::domain::Transaction { id: "ahead".into(), date: "2026-12-05".into(), ..crate::test_support::purchase() });
+        assert_eq!(figures(&b, months(), Some("2026-11-10"), |_| {}).average_months, 4);
+        // A range before the budget began, or a budget with nothing in it: its own months.
+        assert_eq!(figures(&b, vec![month("2025-01", 0), month("2025-02", 0)], Some("2026-11-10"), |_| {}).average_months, 2);
+        assert_eq!(figures(&Budget::default(), year(&[]), Some("2026-11-10"), |_| {}).average_months, 12);
     }
 
     #[test]

@@ -232,6 +232,17 @@ it("lists what is due now with its original due date and where it's counted", as
   expect(rows.filter((r) => r.includes("planned loan payment"))).toHaveLength(2);
 });
 
+it("says whose money is missing because the account it pays into is closed", async () => {
+  const budget = { ...demoBudget(), currency: "USD" };
+  configureFormat(budget);
+  const { forecast } = dueNowFixture as unknown as { forecast: object };
+  read.mockResolvedValue({ ...forecast, dueNow: [], closedPayouts: [{ accountId: "cd", name: "One-year certificate", destination: "Old savings" }] });
+  render(<Forecast budget={budget} accounts={new Set(["cash", "savings"])} inspect={vi.fn()} />);
+  expect((await screen.findByText(/One-year certificate/)).textContent).toBe(
+    "One-year certificate pays into Old savings, which is closed, so its money is missing here.",
+  );
+});
+
 // A6-F4, A6-F51: a scheduled transfer with no payee has the register's name for it in Due now
 // and Coming up alike, and the payee column takes the table's spare width, with the whole line
 // (what the row is and when it was due) in the cell's tooltip.

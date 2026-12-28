@@ -227,12 +227,12 @@ private fun SmsReadingStatus(reading: SmsReadings.Reading, connection: JSONObjec
     val live = reading.live
     val tallest = remember(reading.since) { IntArray(2) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.sms_reading_by, connection?.let { reader(it) }.orEmpty()), style = MaterialTheme.typography.titleMedium, color = ur.text)
+        Text(if (reading.local) stringResource(R.string.sms_reading_local) else stringResource(R.string.sms_reading_by, connection?.let { reader(it) }.orEmpty()), style = MaterialTheme.typography.titleMedium, color = ur.text)
         // What the assistant is doing and the time so far: a long answer shouldn't look stuck. Figures keep their
         // width as they count, and a line that wrapped keeps its room, so nothing under it moves.
         val seconds by produceState(0L, reading.since) { while (true) { value = (System.currentTimeMillis() - reading.since) / 1000; delay(1000) } }
         Row(Modifier.keepTallest(tallest), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(smsLiveText(live, reading.part), Modifier.weight(1f).testTag("sms-live"), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2)
+            Text(if (reading.local) stringResource(R.string.sms_live_ready) else smsLiveText(live, reading.part), Modifier.weight(1f).testTag("sms-live"), style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2)
             Text("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}", style = MaterialTheme.typography.bodySmall.merge(Tabular), color = ur.muted)
         }
         Column {
@@ -391,7 +391,6 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
     var collecting by remember { mutableStateOf(false) }
     var showCards by remember { mutableStateOf(false) }
     var showFormats by remember { mutableStateOf(false) }
-    var revoke by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
     var discarding by remember { mutableStateOf(false) }
     var forgetting by remember { mutableStateOf(false) }
@@ -454,7 +453,7 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
     }, contentKey = { it != null }, label = "bank messages review") { open ->
     if (open != null) SmsReview(budget, vm, open, stored.mappings, close = page::close, change = page::edit,
         saveCards = page::cards, finish = { ids, rest, outcomes -> page.finish(ids, rest = rest, outcomes = outcomes) }, again = { note -> page.prepare(open.messages, note) }, discard = { discarding = true },
-        edited = page::edited, accuracy = stored.templates.accuracy)
+        canAsk = ready && consented, edited = page::edited, accuracy = stored.templates.accuracy)
     else Box(Modifier.fillMaxSize()) {
         // The room kept under the list for what's over its foot (the choosing bar, the dock) eases as that changes.
         val footRoom by animateDpAsState(when { selecting -> 120.dp; disclosing -> 48.dp; else -> DockRoom }, tween(220), label = "inbox foot")
@@ -464,19 +463,11 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
         // What fails (a reading the assistant refused, a save) is said above the card. Added there, it would open
         // above the screen's edge as the list holds the card in place, and the page would seem to do nothing:
         // a list at its top stays there, and one scrolled down (choosing texts) goes up to it.
-        KeepAtTop(list, Triple(page.error != null, looked && !ready, page.allowed))
+        KeepAtTop(list, (page.error != null) to page.allowed)
         LaunchedEffect(page.error) { if (page.error != null && list.canScrollBackward) list.animateScrollToItem(0) }
         LazyColumn(Modifier.fillMaxSize().testTag("sms-inbox"), list, contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 8.dp,
             bottom = footRoom),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            // The assistant reads every text, so without one the page can do nothing: said first, before SMS access is asked for,
-            // with the way there.
-            if (looked && !ready) item(key = "assistant") { Box(pageItem()) {
-                if (connection == null) Notice(stringResource(R.string.sms_assistant_unknown), Modifier.testTag("sms-assistant-unknown"),
-                    action = stringResource(R.string.assistant_try_again), onAction = page::retry)
-                else Notice(stringResource(R.string.sms_connect_assistant), Modifier.testTag("sms-connect-assistant"), tone = "info",
-                    action = stringResource(R.string.sms_open_assistant), onAction = { PageRequests.page.value = "Assistant" })
-            } }
             if (!page.allowed) item(key = "intro") { Box(pageItem()) {
                 ListCard { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(R.string.sms_intro_title), style = MaterialTheme.typography.titleMedium, color = ur.text)
@@ -529,11 +520,11 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                                 if (templated > 0 || kept > 0) Text(listOfNotNull(
                                     templated.takeIf { it > 0 }?.let { countText(R.plurals.sms_by_template, it, Money.count((open.messages.size - it - kept).toLong())) },
                                     kept.takeIf { it > 0 }?.let { countText(R.plurals.sms_kept_on_phone, it) },
-                                ).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = ur.muted, modifier = Modifier.testTag("sms-by-template"))
+                                ).let(Money::joined), style = MaterialTheme.typography.bodySmall, color = ur.muted, modifier = Modifier.testTag("sms-by-template"))
                                 PrimaryButton(stringResource(R.string.sms_review_open), page::open, Modifier.fillMaxWidth().testTag("sms-review"))
                                 if (waitingCount > 0) {
                                     Text(countText(R.plurals.sms_more_waiting, waitingCount), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
-                                    if (ready) SecondaryButton(countText(R.plurals.sms_read_more, waitingCount), { page.prepare(waiting, base = batch) },
+                                    SecondaryButton(countText(R.plurals.sms_read_more, waitingCount), { page.prepare(waiting, base = batch) },
                                         Modifier.fillMaxWidth().testTag("sms-read-more"), enabled = !page.busy && waiting.isNotEmpty())
                                 }
                                 TextButton({ discarding = true }, Modifier.align(Alignment.CenterHorizontally).testTag("sms-discard"), enabled = !page.busy) {
@@ -543,12 +534,13 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                             SmsCardStage.Waiting -> {
                                 Text(countText(R.plurals.sms_new_messages, waitingCount), style = MaterialTheme.typography.titleMedium, color = ur.text)
                                 Text(stringResource(R.string.sms_from, names), style = MaterialTheme.typography.bodyMedium, color = ur.text2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                if (ready) {
-                                    PrimaryButton(if (consented) countText(R.plurals.sms_read_count, waitingCount) else stringResource(R.string.sms_read_with, connection?.let { reader(it) }.orEmpty()),
-                                        { page.prepare(waiting) }, Modifier.fillMaxWidth().testTag("sms-prepare"), enabled = !page.busy && waiting.isNotEmpty())
-                                    if (waitingCount > SmsBatchSize) Text(sizeText(smsReadingSize(waitingCount, stored.pace, stored.templates.count > 0), brings = false), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
-                                    Text(stringResource(R.string.sms_reads_note), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-                                }
+                                // With an assistant that hasn't been allowed yet, the first reading chooses who reads.
+                                val chooses = ready && !consented && !page.local
+                                PrimaryButton(if (chooses) stringResource(R.string.sms_read_with, connection?.let { reader(it) }.orEmpty()) else countText(R.plurals.sms_read_count, waitingCount),
+                                    { if (connection != null && !ready) page.readHere(waiting) else page.prepare(waiting) }, Modifier.fillMaxWidth().testTag("sms-prepare"), enabled = !page.busy && waiting.isNotEmpty())
+                                if (chooses) SecondaryButton(stringResource(R.string.sms_read_here), { page.readHere(waiting) }, Modifier.fillMaxWidth().testTag("sms-read-here"), enabled = !page.busy && waiting.isNotEmpty())
+                                if (!page.local && ready && waitingCount > SmsBatchSize) Text(sizeText(smsReadingSize(waitingCount, stored.pace, stored.templates.count > 0), brings = false), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
+                                Text(stringResource(R.string.sms_reads_note), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                             }
                             SmsCardStage.UpToDate -> {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -590,7 +582,14 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                         ListRow(stringResource(R.string.sms_senders), subtitle = names, onClick = { if (reading == null && !page.busy) pickSenders = true }, divider = true)
                         ListRow(stringResource(R.string.sms_collecting), Modifier.testTag("sms-collecting"), subtitle = smsCollectingText(stored),
                             onClick = { if (reading == null && !page.busy) collecting = true }, divider = true)
-                        if (consented) ListRow(stringResource(R.string.sms_auto), subtitle = stringResource(R.string.sms_auto_detail), onClick = {
+                        // Who reads them: the assistant, once sending to it is agreed to, or this phone alone. A permission for
+                        // another assistant, or from before reading on open, no longer counts: turning this on asks again.
+                        val free = reading == null && !page.busy
+                        if (ready) SwitchRow(stringResource(R.string.sms_use_assistant), consented, { on -> if (on) page.assisted() else page.revoke() }, Modifier.testTag("sms-ai"),
+                            subtitle = stringResource(R.string.sms_use_assistant_help), enabled = free, divider = true, subtitleLines = 5)
+                        else ListRow(stringResource(R.string.sms_use_assistant), Modifier.testTag("sms-connect-assistant"), subtitle = stringResource(R.string.sms_connect_assistant), onClick = { if (free) page.assisted() },
+                            divider = true, subtitleLines = 5)
+                        if (consented || page.local) ListRow(stringResource(R.string.sms_auto), subtitle = stringResource(R.string.sms_auto_detail), onClick = {
                             if (stored.auto) page.auto(false)
                             else if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                                 notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -605,8 +604,6 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                             learned.filled.takeIf { it > 0 }?.let { stringResource(R.string.sms_templates_confirmed, Money.count((learned.confirmed * 100L) / it)) },
                         ).joinToString(" · "), modifier = Modifier.testTag("sms-formats"), onClick = { if (learned.count > 0) showFormats = true }, divider = true,
                             chevron = learned.count > 0)
-                        // A permission for another assistant, or from before reading on open, no longer counts: the next reading asks.
-                        if (consented) ListRow(stringResource(R.string.sms_sending), subtitle = stringResource(R.string.sms_sending_allowed), onClick = { revoke = true }, divider = true)
                         ListRow(stringResource(R.string.sms_stop), titleColor = ur.negative, onClick = { if (reading == null && !page.busy) clear = true }, chevron = false)
                     } }
                 } }
@@ -632,7 +629,7 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
                 SecondaryButton(countText(R.plurals.sms_dismiss_count, selected.size), { dismissing = true }, Modifier.weight(1f).testTag("sms-dismiss-selected"),
                     enabled = selected.isNotEmpty() && !page.busy)
                 PrimaryButton(countText(R.plurals.sms_read_count, selected.size), { page.prepare(waiting.filter { it.id in selected }, base = batch) }, Modifier.weight(1f).testTag("sms-prepare-selected"),
-                    enabled = selected.isNotEmpty() && ready && reading == null && !page.busy)
+                    enabled = selected.isNotEmpty() && reading == null && !page.busy)
             }
         }
         }
@@ -710,16 +707,13 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
             Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(stringResource(R.string.sms_send_notice, reader(request.connection)), style = MaterialTheme.typography.bodyMedium, color = ur.text, modifier = Modifier.testTag("sms-consent"))
-                Text(sizeText(smsReadingSize(request.messages.size, stored.pace, stored.templates.count > 0), brings = false), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
+                if (request.messages.isNotEmpty()) Text(sizeText(smsReadingSize(request.messages.size, stored.pace, stored.templates.count > 0), brings = false), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
                 Text(stringResource(R.string.sms_send_later), style = MaterialTheme.typography.bodySmall, color = ur.muted)
             }
             PrimaryButton(stringResource(R.string.sms_send_confirm, smsProvider(request.connection)), { page.allow(request) },
                 Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 20.dp).testTag("sms-consent-allow"))
         }
     }
-    if (revoke) AlertDialog(onDismissRequest = { revoke = false }, title = { Text(stringResource(R.string.sms_revoke_title)) }, text = { Text(stringResource(R.string.sms_revoke_detail)) },
-        confirmButton = { TextButton({ revoke = false; page.revoke() }) { Text(stringResource(R.string.sms_revoke)) } },
-        dismissButton = { TextButton({ revoke = false }) { Text(stringResource(R.string.common_cancel)) } })
     if (clear) AlertDialog(onDismissRequest = { clear = false }, title = { Text(stringResource(R.string.sms_stop)) }, text = { Text(stringResource(R.string.sms_stop_detail)) },
         confirmButton = { TextButton({ clear = false; page.clear() }) { Text(stringResource(R.string.sms_stop), color = ur.negative) } },
         dismissButton = { TextButton({ clear = false }) { Text(stringResource(R.string.common_cancel)) } })
@@ -837,7 +831,7 @@ internal fun SmsSenderPicker(sources: List<SmsSource>, close: () -> Unit, save: 
     val matching = found.orEmpty().filter { it.address.contains(search, ignoreCase = true) }.sortedByDescending { smsSenderKey(it.address) in picked }
     val (people, banks) = matching.partition { smsPersonal(it.address) }
     fun toggle(sender: SmsSender, on: Boolean) { chosen = if (on) chosen + sender.address else chosen - sender.address }
-    LazyFormDialog(stringResource(R.string.sms_senders), close, confirm = stringResource(R.string.common_save),
+    LazyFormDialog(stringResource(R.string.sms_senders), rememberLeave(changed(chosen), close), confirm = stringResource(R.string.common_save),
         // While a save is under way there's nothing more to save.
         enabled = !busy && found != null && chosen.isNotEmpty() && chosen.size <= 50 && (sources.isNotEmpty() || start.valid), onConfirm = {
         // A sender added later collects from where the others do; the setting changes it for all.

@@ -750,6 +750,7 @@ private struct NewBudgetForm: View {
     @State private var sample = false
     @State private var localOnly = false
     @State private var template = BudgetTemplate.defaultID
+    @State private var edits = FormEdits()
 
     /// `currency` is the open budget's, which a new budget starts on from the sheet's first
     /// frame; with no budget open, it's the device's.
@@ -759,7 +760,7 @@ private struct NewBudgetForm: View {
 
     var body: some View {
         FormSheet(title: String(localized: "New budget"), confirm: String(localized: "Create"),
-                  enabled: LibrarySettings.validName(name) && LibraryCurrencies.valid(currency)) {
+                  enabled: LibrarySettings.validName(name) && LibraryCurrencies.valid(currency), edits: edits) {
             let options = (name, currency, sample, localOnly, template)
             try await store.perform { repository in
                 ((), try await repository.create(name: options.0, currency: options.1, sample: options.2, localOnly: options.3, template: options.4))
@@ -776,6 +777,7 @@ private struct NewBudgetForm: View {
                 Text("The new budget opens with its own accounts, categories and history. This one stays in the library.")
             }
         }
+        .notingEdits(edits, ["name": .string(name), "currency": .string(currency), "sample": .bool(sample), "localOnly": .bool(localOnly), "template": .string(template)])
         .sheetDetents([.medium, .large])
     }
 }
@@ -784,6 +786,7 @@ private struct FreshStartForm: View {
     var onCreate: (String, String) -> Void
     @State private var name: String
     @State private var asOf = Dates.today
+    @State private var edits = FormEdits()
 
     /// The name starts on the one suggested, so the sheet's first frame has it.
     init(defaultName: String, onCreate: @escaping (String, String) -> Void) {
@@ -792,7 +795,7 @@ private struct FreshStartForm: View {
     }
 
     var body: some View {
-        FormSheet(title: String(localized: "Make a fresh start"), confirm: String(localized: "Create"), enabled: LibrarySettings.validName(name)) {
+        FormSheet(title: String(localized: "Make a fresh start"), confirm: String(localized: "Create"), enabled: LibrarySettings.validName(name), edits: edits) {
             onCreate(name, asOf)
         } content: {
             Section {
@@ -802,6 +805,7 @@ private struct FreshStartForm: View {
                 Text("The shared engine carries account balances, categories, targets and pending activity into a separate budget. Cleared transactions up to the start date become opening balances. Your original remains in this library.")
             }
         }
+        .notingEdits(edits, ["name": .string(name), "asOf": .string(asOf)])
         .sheetDetents([.medium, .large])
     }
 }

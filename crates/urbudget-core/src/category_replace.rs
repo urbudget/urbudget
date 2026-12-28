@@ -103,16 +103,44 @@ pub struct Counts {
     /// Active certificates with a principal category or earmarked amount.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub term_deposits: Option<usize>,
+    /// The savings goals set on it, which `move_plans` takes to the replacement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub savings_goals: Option<usize>,
     /// The category's own subcategories, which go with it.
     pub subcategories: usize,
 }
 impl Counts {
     fn used(&self) -> bool {
-        self.term_deposits.is_some() || self.lines + self.schedules + self.payees + self.rules + self.assignments + self.loans + self.subcategories > 0
+        self.term_deposits.is_some() || self.savings_goals.is_some() || self.lines + self.schedules + self.payees + self.rules + self.assignments + self.loans + self.subcategories > 0
     }
 }
 
-/// What the category is used by, without changing anything.
+/// Everything that uses the category, for whoever is about to delete it.
+fn uses(b: &Budget, id: &str) -> Counts {
+    let goals = crate::savings::category_usage(b, id);
+    Counts { savings_goals: (goals > 0).then_some(goals), ..usage(b, id) }
+}
+/// The certificates and savings goals of a category about to be replaced, moved to `replacement`.
+///
+/// Every device carries a replacement out for itself (`execute`), by a rule that can't change while
+/// an earlier version may be one of them, and that rule knows no savings goals and no rate finer
+/// than a basis point. So these are written first, as an ordinary change of the same edit
+/// (`commands::execute_save`), and every version ends up with the same budget. Whether anything moved.
+pub(crate) fn move_plans(b: &mut Budget, action: &Value) -> Result<bool, String> {
+    let r = read(action)?;
+    if !r.explicit || !b.categories.iter().any(|c| c.id == r.id) {
+        return Ok(false);
+    }
+    let goals = crate::savings::category_usage(b, &r.id) > 0;
+    if goals {
+        crate::savings::replace_category(b, &r.id, r.replacement.as_deref())?;
+    }
+    let rates = crate::deposits::move_finer_rates(b, &r.id, r.replacement.as_deref())?;
+    Ok(goals || rates)
+}
+
+/// What the replacement rule finds using the category, without changing anything. Other versions
+/// decide by the same list (`execute`): what it leaves out is in `uses`.
 fn usage(b: &Budget, id: &str) -> Counts {
     let mut c = Counts::default();
     for t in &b.transactions {
@@ -133,7 +161,7 @@ fn usage(b: &Budget, id: &str) -> Counts {
 }
 /// Nothing uses the category yet, so it can be deleted without a replacement.
 pub fn unused(b: &Budget, id: &str) -> bool {
-    !usage(b, id).used()
+    !uses(b, id).used()
 }
 fn list<'a>(b: &'a Budget, key: &str) -> impl Iterator<Item = &'a Value> {
     b.extra.get(key).and_then(Value::as_array).into_iter().flatten()
@@ -538,7 +566,7 @@ pub fn preview(b: &Budget, p: &Value) -> Result<Value, String> {
                 .collect()
         })
         .unwrap_or_default();
-    let usage = usage(b, &r.id);
+    let usage = uses(b, &r.id);
     let funded = planned(b, &r.id);
     let destination = replacement.and_then(|id| b.categories.iter().find(|c| c.id == id));
     let mut out = json!({
@@ -553,20 +581,26 @@ pub fn preview(b: &Budget, p: &Value) -> Result<Value, String> {
         "fundedLoans": funded,
         "replacementTarget": destination.map(target_of),
     });
-    match result(b, &r) {
+    // Its certificates and savings goals go first (`move_plans`): the rest is told apart from them.
+    let mut base = std::borrow::Cow::Borrowed(b);
+    if usage.savings_goals.is_some() || usage.term_deposits.is_some() {
+        move_plans(base.to_mut(), p)?;
+    }
+    match result(&base, &r) {
         Ok((after, counts)) => {
+            let counts = Counts { term_deposits: usage.term_deposits, savings_goals: usage.savings_goals, ..counts };
             let months = months(b, &after, &r.id, replacement)?;
             // Keeping a subcategory never changes money: the same replacement without it gives
             // the same figures.
             let same_as_plain = match r.keep {
                 Some(_) => {
                     let plain = Request { keep: None, ..r.clone() };
-                    let (other, _) = result(b, &plain)?;
+                    let (other, _) = result(&base, &plain)?;
                     months == self::months(b, &other, &r.id, replacement)?
                 }
                 None => true,
             };
-            let mut patch = serde_json::to_value(crate::patch::Patch::diff(b, &after)).unwrap_or(Value::Null);
+            let mut patch = serde_json::to_value(crate::patch::Patch::diff(&base, &after)).unwrap_or(Value::Null);
             strip_times(&mut patch);
             let body = json!({"request": normalized(p), "patch": patch, "months": months});
             let key = {
@@ -626,6 +660,12 @@ pub(crate) fn delete_recorded(b: &mut Budget, action: &Value) -> Result<Request,
             ));
         }
     }
+    if !r.explicit && uses(b, &r.id).used() {
+        // Refused as `perform` refuses the rest, savings goals included.
+        let name = b.categories.iter().find(|c| c.id == r.id).map(|c| c.name.clone()).unwrap_or_default();
+        return Err(t!("{name} is still used. Choose where its history goes before deleting it.", name));
+    }
+    move_plans(b, action)?;
     let funded = !planned(b, &r.id).is_empty();
     let before = funded.then(|| b.clone());
     perform(b, &r)?;

@@ -29,7 +29,7 @@ export const ACCOUNT_TYPES: { group: string; kind: Account["kind"]; types: [stri
     kind: "tracking",
     types: [
       ["investment", msg("Investment")],
-      ["termDeposit", msg("Term deposits")],
+      ["termDeposit", msg("Term deposit")],
       ["retirement", msg("Retirement")],
       ["property", msg("Property")],
       ["vehicle", msg("Vehicle")],

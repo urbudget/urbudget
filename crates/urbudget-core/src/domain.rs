@@ -27,15 +27,13 @@ pub struct Budget {
     pub assignments: Vec<Assignment>,
 }
 /// The schema of a budget the app makes from nothing: a blank or template budget, setup's, an
-/// import from YNAB, a fresh start (Request 35, the owner's decision of 19 December 2026).
+/// import from YNAB, or a fresh start.
 pub const NEW_BUDGET_SCHEMA: u32 = crate::format::NEW_BUDGET_SCHEMA;
 /// The schema of a budget whose file or copy doesn't say one: what every budget had before.
 pub const ABSENT_BUDGET_SCHEMA: u32 = crate::format::DEFAULT_BUDGET_SCHEMA;
 
 impl Budget {
-    /// An empty budget the app is making from nothing, at [`NEW_BUDGET_SCHEMA`]: its file is at
-    /// schema 3 / storage protocol 4 from its first save. Not for a copy of an existing budget,
-    /// which keeps the schema it says.
+    /// A blank budget starts at the compatible floor. Copies keep their original schema.
     pub fn brand_new() -> Self {
         Self { schema_version: NEW_BUDGET_SCHEMA, ..Self::default() }
     }
@@ -162,12 +160,21 @@ pub struct Assignment {
     pub amount: i64,
 }
 
+/// Whether `value` is a day as budgets write one ("2026-10-05"). Every check of a budget asks this
+/// of every row, so it reads the digits where they stand.
 pub(crate) fn valid_date(value: &str) -> bool {
-    value.len() == 10 && NaiveDate::parse_from_str(value, "%Y-%m-%d")
-        .is_ok_and(|date| date.to_string() == value)
+    let b = value.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' { return false; }
+    let (Some(year), Some(month), Some(day)) = (digits(&b[..4]), digits(&b[5..7]), digits(&b[8..])) else { return false };
+    NaiveDate::from_ymd_opt(year as i32, month, day).is_some()
 }
+/// Whether `value` is a month as budgets write one ("2026-10").
 pub fn valid_month(value: &str) -> bool {
-    value.len() == 7 && valid_date(&format!("{value}-01"))
+    let b = value.as_bytes();
+    b.len() == 7 && b[4] == b'-' && digits(&b[..4]).is_some() && digits(&b[5..]).is_some_and(|m| (1..=12).contains(&m))
+}
+fn digits(text: &[u8]) -> Option<u32> {
+    text.iter().try_fold(0, |n, c| c.is_ascii_digit().then(|| n * 10 + u32::from(c - b'0')))
 }
 /// Currencies written without decimals (the desktop's `usesWholeUnits` has the same). Amounts in
 /// them are still kept in hundredths.
@@ -207,9 +214,33 @@ pub(crate) fn valid_posting_text(row:&Transaction) -> bool {
 }
 
 pub fn validate(b: &Budget) -> Result<(), String> {
+    if KNOWN_VALID.with_borrow(|known| known.iter().any(|k| std::ptr::eq(*k, b))) {
+        return Ok(());
+    }
     validate_part(b, Usage::default())?;
     crate::savings::validate(b)?;
     crate::deposits::validate(b)
+}
+
+thread_local! {
+    /// The budgets `known_valid` is running with, on this thread.
+    static KNOWN_VALID: std::cell::RefCell<Vec<*const Budget>> = const { std::cell::RefCell::new(vec![]) };
+}
+/// Runs `f`, in which `validate(b)` answers at once: its caller has just checked `b`, or it's what
+/// the budget's file holds, which is checked before it's written. An edit's totals and a page's
+/// facts then don't each go over every transaction again. Only for this very value, which stays
+/// borrowed and so can't change until `f` is done. A copy is checked as usual.
+/// Debug assertions also check the caller's precondition on entry.
+pub fn known_valid<T>(b: &Budget, f: impl FnOnce() -> T) -> T {
+    #[cfg(debug_assertions)]
+    if let Err(e) = validate(b) { panic!("known_valid: {e}"); }
+    struct Leave;
+    impl Drop for Leave {
+        fn drop(&mut self) { KNOWN_VALID.with_borrow_mut(|known| known.pop()); }
+    }
+    KNOWN_VALID.with_borrow_mut(|known| known.push(b));
+    let _leave = Leave;
+    f()
 }
 
 /// Contributions from records outside a transaction-only projection. The same
@@ -231,6 +262,44 @@ impl Usage {
             amount: self.amount.checked_sub(part.amount).filter(|n| *n >= 0)?,
         })
     }
+}
+
+#[test]
+fn dates_are_read_as_the_calendar_library_reads_them() {
+    let library = |v: &str| v.len() == 10 && NaiveDate::parse_from_str(v, "%Y-%m-%d").is_ok_and(|d| d.to_string() == v);
+    for year in ["0000", "0001", "1900", "2000", "2023", "2024", "2100", "9999", "+202", " 202", "-001", "20a4"] {
+        for month in 0..=14 {
+            for dash in ["-", "/"] {
+                let m = format!("{year}{dash}{month:02}");
+                assert_eq!(valid_month(&m), library(&format!("{m}-01")), "{m}");
+                for day in 0..=33 {
+                    let d = format!("{m}{dash}{day:02}");
+                    assert_eq!(valid_date(&d), library(&d), "{d}");
+                }
+            }
+        }
+    }
+    for odd in ["", "2024-1-01 ", "2024-01-1 ", "2024-01-+1", "2024-+1-01", "2024-01", "\u{662}\u{660}\u{662}\u{664}-\u{660}\u{661}", "2024-01-\u{e9}", "2024-01-010"] {
+        assert_eq!(valid_date(odd), library(odd), "{odd}");
+        assert_eq!(valid_month(odd), odd.len() == 7 && library(&format!("{odd}-01")), "{odd}");
+    }
+}
+#[test]
+fn a_known_valid_budget_is_that_value_only_and_only_meanwhile() {
+    let good = crate::test_support::sample();
+    let mut bad = good.clone();
+    bad.name.clear();
+    known_valid(&good, || {
+        assert!(validate(&good).is_ok());
+        assert!(validate(&bad).is_err(), "another budget is still checked");
+        assert!(known_valid(&good.clone(), || validate(&good)).is_ok());
+    });
+    assert!(KNOWN_VALID.with_borrow(Vec::is_empty));
+    #[cfg(debug_assertions)]
+    assert!(std::panic::catch_unwind(|| known_valid(&bad, || ())).is_err());
+    let _ = std::panic::catch_unwind(|| known_valid(&good, || panic!("inside")));
+    assert!(KNOWN_VALID.with_borrow(Vec::is_empty), "a panic leaves nothing behind");
+    assert!(validate(&bad).is_err(), "ordinary validation still runs outside the scope");
 }
 
 #[test]

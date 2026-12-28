@@ -242,7 +242,7 @@ pub(crate) fn day_in(month: NaiveDate, day: u32) -> Option<NaiveDate> {
 /// The day of the largest income into these accounts in the latest of the last three months with
 /// any, or else in this month so far: a new budget's first salary.
 fn learned_payday(b:&Budget, entries: &[Cow<Transaction>], ids: &HashSet<String>, today: NaiveDate) -> Option<u32> {
-    let profits=crate::savings::interest_and_deposit_ids(b);
+    let profits=crate::savings::income_apart(b);
     let today_text = today.to_string();
     for back in [1, 2, 3, 0] {
         let month = today.with_day(1)?.checked_sub_months(Months::new(back))?.format("%Y-%m").to_string();

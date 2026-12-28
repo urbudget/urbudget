@@ -43,7 +43,9 @@ class DepositsTest {
     @After fun resetFormat() = Money.configure(JSONObject().put("currency", "SAR"))
 
     @Test fun ratesKeepTheDecimalsTheyHave() {
-        assertEquals("4.50%", plain(Deposits.certificateRate(450)))
+        assertEquals("4.50%", plain(Deposits.certificateRate(JSONObject().put("ratePpm", 45_000))!!))
+        assertEquals("4.125%", plain(Deposits.certificateRate(JSONObject().put("ratePpm", 41_250))!!))
+        assertNull("only its profit was given", Deposits.certificateRate(JSONObject().put("ratePpm", 0)))
         assertEquals("4.20%", plain(Deposits.savingsRate(42_000)))
         assertEquals("4.1375%", plain(Deposits.savingsRate(41_375)))
         assertEquals("0.71%", plain(Deposits.yieldRate(deposits("savings").rows("accounts")[0])!!))
@@ -77,7 +79,7 @@ class DepositsTest {
         assertTrue(view.canCombine)
         // Nothing to link on an account outside the budget.
         assertTrue(view.certificates.all { it.links.isEmpty() && it.free == null })
-        assertEquals(listOf("New Deposits"), view.year.map { it.title }.take(1))
+        assertEquals(listOf("New certificates"), view.year.map { it.title }.take(1))
     }
 
     @Test fun aMaturedCertificatesButtonOpensTheFormForWhatWasPlanned() {
@@ -135,7 +137,7 @@ class DepositsTest {
         // A lone certificate's card says the rest itself.
         assertEquals("On budget" to 0, view.lockedNote to view.stats.size)
         assertEquals(listOf("Emergency" to "9,000.00"), card.links.map { it.name to it.amount })
-        assertEquals("6,000.00 not linked", card.free)
+        assertEquals("6,000.00 not in a category", card.free)
         // Its monthly profit is due: said once, with the button that records it.
         assertEquals("Payment due", card.standing)
         assertEquals(listOf(DepositAsk("termDeposit", "payout", "t7755")), view.issues.single().answers.map { it.ask })
@@ -276,8 +278,8 @@ class DepositsTest {
     @Test fun liquidityReadsAsTheForecastDoes() {
         val view = Liquidity.view(deposits("liquidity"), "USD")
         assertNull(view.warning)
-        assertEquals(listOf("Accessible Cash" to "16,214.10", "Locked in Certificates" to "15,000.00", "Lowest Balance" to "16,214.10", "Next Maturity" to "2026-10-20"), view.tiles.map { it.label to plain(it.value) })
-        assertEquals(listOf("6,000.00 not linked", "today", "Certificate 0007 · 4 days left"), view.tiles.drop(1).map { plain(it.note!!) })
+        assertEquals(listOf("Cash you can spend now" to "16,214.10", "Locked in Certificates" to "15,000.00", "Lowest Balance" to "16,214.10", "Next Maturity" to "2026-10-20"), view.tiles.map { it.label to plain(it.value) })
+        assertEquals(listOf("6,000.00 not in a category", "today", "Certificate 0007 · 4 days left"), view.tiles.drop(1).map { plain(it.note!!) })
         // A balance a day from today, named at today and at each month's first day.
         val chart = view.chart!!
         assertEquals(listOf("2026-10-16", "2027-01-14"), listOf(chart.keys.first(), chart.keys.last()))

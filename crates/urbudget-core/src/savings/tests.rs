@@ -81,6 +81,7 @@ fn projections_use_dated_terms_compounding_and_destination() {
     assert_eq!(f.closing_balances["bank"], 5000000 + 4200 + 5800);
     assert_eq!(f.closing_balances["save"], 3650000);
     assert_eq!(f.savings_interest[0].amount, 4200);
+    assert!(!f.events.is_empty() && f.events.iter().all(|e| e.expected));
     assert_eq!(b.transactions.len(), 0);
     let b = write(
         b,
@@ -302,4 +303,88 @@ fn goal_only_savings_do_not_imply_interest_is_measured() {
     assert_eq!(data["balancesOnly"], true);
     assert_eq!(data["goals"][0]["available"], 50000);
     assert_eq!(report(&configured(), &p).unwrap()["balancesOnly"], false);
+}
+
+fn into(b: &mut Budget, account: &str, date: &str, payee: &str, amount: i64) {
+    b.transactions.push(serde_json::from_value(json!({"id":format!("{account}-{date}-{payee}"),"accountId":account,"date":date,"payee":payee,"memo":"",
+        "amount":amount,"status":"cleared","splits":[{"amount":amount,"categoryId":null}]})).unwrap());
+}
+#[test]
+fn interest_forecast_from_its_rate_is_not_usual_income_too() {
+    let mut b = configured();
+    for month in ["2024-02", "2024-03", "2024-04"] {
+        into(&mut b, "bank", &format!("{month}-01"), "Employer", 400000);
+        into(&mut b, "save", &format!("{month}-28"), "INTEREST PAYMENT", 3000);
+    }
+    let usual = |b: &Budget| reports::forecast(b, "2024-05-02", "2024-05-31").unwrap().ahead.income_monthly;
+    assert_eq!(usual(&b), 400000);
+    // Nothing forecasts the interest without a rate: it's income like any other.
+    let mut plain = b.clone();
+    plain.extra.remove(KEY);
+    assert_eq!(usual(&plain), 403000);
+    // Interest somewhere else is somebody else's.
+    into(&mut b, "bank", "2024-04-20", "Bond interest", 30000);
+    assert_eq!(usual(&b), 410000);
+}
+#[test]
+fn an_account_interest_is_paid_into_stays_open() {
+    let mut b = write(sample(), json!({"mode":"configure","rate":"1","date":"2024-01-01","destination":"bank"}));
+    let close = |b: &Budget, id: &str| commands::apply(b.clone(), "accountUpdate", &json!({"id":id,"archived":true}));
+    assert_eq!(close(&b, "bank").err().unwrap(), "The interest on Rainy day is paid into this account. Choose another account for it first.");
+    assert!(close(&b, "save").is_ok());
+    b.accounts[1].archived = true;
+    let f = serde_json::to_value(reports::forecast(&b, "2024-02-01", "2024-02-29").unwrap()).unwrap();
+    assert_eq!(f["closedPayouts"], json!([{"accountId":"save","name":"Rainy day","destination":"Checking"}]));
+}
+#[test]
+fn a_goal_goes_with_its_category() {
+    let replace = |b: &Budget, to: Value| {
+        commands::apply(b.clone(), "workflow", &json!({"action":{"type":"deleteCategory","id":"home","replacement":to}})).unwrap().budget
+    };
+    let b = write(configured(), json!({"mode":"goal","categoryId":"home","target":"2000"}));
+    let shown = commands::read(&b, "categoryReplacementPreview", &json!({"id":"home","replacement":"trip"})).unwrap();
+    assert_eq!((&shown["used"], &shown["usage"]["savingsGoals"], &shown["counts"]["savingsGoals"]), (&json!(true), &json!(1), &json!(1)));
+    let goals = |b: &Budget| jan(b)["goals"].as_array().unwrap().iter().map(|g| (g["category"].clone(), g["target"].clone(), g["available"].clone())).collect::<Vec<_>>();
+    assert_eq!(goals(&replace(&b, json!("trip"))), [(json!("Trip"), json!(200000), json!(50000))]);
+    assert_eq!(goals(&replace(&b, json!("__rta"))), []);
+    // The replacement's own goal stays as it is.
+    let both = write(b.clone(), json!({"mode":"goal","categoryId":"trip","target":"30"}));
+    assert_eq!(goals(&replace(&both, json!("trip"))), [(json!("Trip"), json!(3000), json!(50000))]);
+    // Used by a goal alone, it isn't deleted as if nothing used it.
+    let mut idle = b.clone();
+    idle.assignments.clear();
+    assert!(!crate::category_replace::unused(&idle, "home"));
+    assert!(commands::apply(idle, "workflow", &json!({"action":{"type":"deleteCategory","id":"home"}})).is_err());
+    // One an earlier version left behind isn't shown by its id.
+    let mut old = b.clone();
+    old.categories.retain(|c| c.id != "home");
+    old.assignments.clear();
+    assert_eq!(goals(&old), []);
+    // Nor does it keep the account from becoming another type.
+    let change = |b: Budget| commands::apply(b, "accountUpdate", &json!({"id":"save","accountType":"checking"}));
+    let goal_only = |mut b: Budget| { b.extra.get_mut(KEY).unwrap()[0]["terms"] = json!([]); b };
+    assert!(change(goal_only(b)).is_err(), "a goal that still shows does");
+    let changed = change(goal_only(old)).unwrap().budget;
+    assert!(!changed.extra.contains_key(KEY));
+}
+#[test]
+fn only_a_savings_accounts_own_interest_is_taken_out_of_usual_income() {
+    let mut b = write(sample(), json!({"mode":"configure","rate":"1","date":"2024-01-01","destination":"bank"}));
+    let into = |id: &str, account: &str, payee: &str| serde_json::from_value(json!({"id":id,"date":"2024-01-31","accountId":account,"payee":payee,"memo":"","amount":3056,"status":"cleared","splits":[{"amount":3056,"memo":""}]})).unwrap();
+    b.transactions = vec![into("plain", "bank", "Interest"), into("paid", "bank", "INTEREST PAYMENT"), into("named", "bank", "Rainy day interest"), into("own", "save", "Bond interest"),
+        into("bond", "bank", "Bond interest"), into("loan", "bank", "Interest from Sam"), into("salary", "bank", "Salary")];
+    let mut out: Vec<_> = income_apart(&b).into_iter().collect();
+    out.sort();
+    assert_eq!(out, ["named", "own", "paid", "plain"]);
+    // The planner, the forecast and the reports leave the same out.
+    let history = crate::engine::calculate_history(&b, "2024-01").unwrap();
+    let january = history.get("2024-01").unwrap();
+    assert_eq!((january.income, january.deposit_income), (7 * 3056, 4 * 3056));
+}
+#[test]
+fn an_account_with_no_rate_pays_into_none() {
+    let close = |b: Budget| commands::apply(b, "accountUpdate", &json!({"id":"bank","archived":true}));
+    let at = |rate: &str| write(sample(), json!({"mode":"configure","rate":rate,"date":"2024-01-01","destination":"bank"}));
+    assert!(close(at("1")).is_err());
+    assert!(close(at("0")).is_ok());
 }

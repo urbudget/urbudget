@@ -218,10 +218,12 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
             } else toast(Words[R.string.reimburse_unlinked], true)
         }
     }
-    UrSheet(close) {
+    // The account and the deposit it starts on are the engine's reading, not something typed.
+    val leave = rememberLeave(changed(howMuch, pad.text, source, account.takeIf { it != read?.text("accountId") }.orEmpty(), date, from, memo), close)
+    UrSheet(leave) {
         // Paid back in full there's nothing to record: Done closes it.
-        if (read != null && remaining == 0L) SheetHeader(stringResource(R.string.reimburse_action), close, null, null)
-        else SheetHeader(stringResource(R.string.reimburse_action), close,
+        if (read != null && remaining == 0L) SheetHeader(stringResource(R.string.reimburse_action), leave, null, null)
+        else SheetHeader(stringResource(R.string.reimburse_action), leave,
             stringResource(if (reduced == null) R.string.reimburse_record else R.string.reimburse_confirm_record), { record() }, enabled = valid && !saving)
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {

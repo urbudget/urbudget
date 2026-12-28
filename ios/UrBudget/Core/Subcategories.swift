@@ -72,6 +72,12 @@ struct SubcategoryIndex: Sendable {
     private let onBudget: [String: Bool]
     private let invested: Set<String>
 
+    /// Whether a category is only where an import put what has none: spending in it still needs
+    /// one (domain.rs `placeholder`).
+    static func placeholder(id: String, name: String) -> Bool {
+        id == "local-uncategorized" || name == "Uncategorized" || name == "Uncategorized Transactions"
+    }
+
     init(budget: JSON) {
         list = budget.rows("subcategories").compactMap { d in
             guard let id = stringAt(d, "id"), let categoryId = stringAt(d, "categoryId"), let name = stringAt(d, "name") else { return nil }
@@ -94,8 +100,7 @@ struct SubcategoryIndex: Sendable {
             guard let id = stringAt(c, "id") else { continue }
             let name = stringAt(c, "name") ?? ""
             names[id] = name
-            let placeholder = id == "local-uncategorized" || name == "Uncategorized" || name == "Uncategorized Transactions"
-            if stringAt(c, "paymentAccountId") == nil && !placeholder { ordinary.insert(id) }
+            if stringAt(c, "paymentAccountId") == nil && !Self.placeholder(id: id, name: name) { ordinary.insert(id) }
         }
         categoryNames = names
         self.ordinary = ordinary

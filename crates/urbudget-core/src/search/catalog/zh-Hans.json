@@ -83,6 +83,19 @@
       "投资收入",
       "分红"
     ],
+    "report.savings.balances": [
+      "储蓄",
+      "储蓄报告",
+      "储蓄账户",
+      "已赚利息",
+      "存单",
+      "定期存款"
+    ],
+    "report.savings.liquidity": [
+      "流动性",
+      "现在能花的钱",
+      "存单锁定的钱"
+    ],
     "report.forecast.forecast": [
       "预测",
       "未来收支",

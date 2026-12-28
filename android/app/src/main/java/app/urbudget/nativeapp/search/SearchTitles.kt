@@ -28,6 +28,8 @@ object SearchTitles {
         "report.investments.performance" to listOf(R.string.section_investments, R.string.reports_performance),
         "report.investments.allocation" to listOf(R.string.section_investments, R.string.reports_allocation),
         "report.investments.earnings" to listOf(R.string.section_investments, R.string.ibkr_income_costs),
+        "report.savings.balances" to listOf(R.string.savings_deposits, R.string.deposit_balances),
+        "report.savings.liquidity" to listOf(R.string.savings_deposits, R.string.deposit_liquidity),
         "report.forecast.forecast" to listOf(R.string.report_forecast, R.string.reports_view_balances),
         "report.forecast.age" to listOf(R.string.report_cash_age),
         // Budget

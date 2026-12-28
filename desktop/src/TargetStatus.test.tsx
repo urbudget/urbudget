@@ -165,7 +165,7 @@ it("waits for the engine's fields before the editor can save, and says when they
     expect(screen.queryByLabelText("Target behavior")).toBeNull();
     expect(screen.getByRole("button", { name: "Save target" })).toHaveProperty("disabled", true);
     const fields = { behaviour: "TB" as const, cadence: 1, interval: 1, weekday: 0, monthDay: 0, due: `${month}-28`, start: month };
-    await act(async () => answer({ fields, amount: 10000, defaultFrom: "2026-11", kindWords: "Balance target", ahead: [] }));
+    await act(async () => answer({ fields, amount: 10000, defaultFrom: "2026-11", kindWords: "Balance target", words: { text: "Balance target", amounts: [], months: [] }, ahead: [] }));
     expect(screen.getByLabelText("Target behavior")).toHaveProperty("value", "TB");
     expect(screen.getByRole("button", { name: "Save target" })).toHaveProperty("disabled", false);
     view.unmount();

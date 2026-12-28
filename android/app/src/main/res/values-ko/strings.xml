@@ -340,7 +340,6 @@
     <string name="fold_side_title">열린 항목이 여기에 표시돼요</string>
     <string name="fold_side_detail">카테고리, 어시스턴트 또는 새 거래가 접히는 부분을 피해 여기에 열려요.</string>
     <string name="transaction_unsaved_title">변경 사항을 버릴까요?</string>
-    <string name="transaction_unsaved_message">이 거래에 저장되지 않은 변경 사항이 있어요.</string>
     <string name="transaction_unsaved_discard">버리기</string>
     <string name="transaction_unsaved_keep">계속 편집</string>
     <string name="bulk_categorize">%1$s건 분류</string>
@@ -400,11 +399,9 @@
     <string name="split_add_line">항목 추가</string>
     <string name="split_two_lines">분할 항목을 두 개 이상 추가하세요.</string>
     <string name="split_must_equal_total">분할 금액의 합계가 거래 총액과 같아야 해요.</string>
-    <string name="bulk_change">변경</string>
     <string name="bulk_cleared_status">정산 상태</string>
     <string name="bulk_duplicate">복제</string>
     <string name="bulk_duplicate_help">선택한 각 거래의 사본을 만들어요.</string>
-    <string name="bulk_delete_confirm">선택한 거래와 이체 양쪽 내역을 모두 삭제해요</string>
     <string name="target_funded">배정 완료</string>
     <string name="ordinal_ends_1">%1$s일</string>
     <string name="ordinal_ends_2">%1$s일</string>
@@ -432,10 +429,7 @@
     <string name="month_back_to">%1$s(으)로 돌아가기</string>
     <string name="month_previous">이전 달</string>
     <string name="month_next">다음 달</string>
-    <string name="future_assigned">미래 월에 배정됨: %1$s.</string>
-    <string name="future_short_by">%1$s에 %2$s 부족해요.</string>
     <string name="future_move_back">미래 월에서 자금을 되돌려 오세요.</string>
-    <string name="future_held_back">해당 달을 위해 보관되었으므로 이번 달 미배정에는 포함되지 않아요.</string>
     <string name="budget_empty_title">계획 시작하기</string>
     <string name="budget_empty_detail">고정비, 일상 지출, 저축 목표를 위한 카테고리를 만드세요.</string>
     <string name="category_add">카테고리 추가</string>
@@ -454,7 +448,6 @@
     <string name="arrange_no_categories">카테고리 없음</string>
     <string name="arrange_hidden_note">숨김 카테고리는 원래 위치를 유지해요.</string>
     <string name="arrange_saved">카테고리를 정리했어요.</string>
-    <string name="arrange_discard_message">새 정렬 순서가 저장되지 않았어요.</string>
     <string name="arrange_reorder_groups">그룹 순서 변경</string>
     <string name="arrange_drag_named">드래그하여 %1$s 이동</string>
     <string name="arrange_clear">지우기</string>
@@ -847,7 +840,6 @@
     <string name="report_lead_more">평균적으로 버는 것보다 더 많이 지출하고 있어요.</string>
     <string name="report_lead_less">평균적으로 버는 것보다 적게 지출하고 있어요.</string>
     <string name="report_forecast">예측</string>
-    <string name="report_known_only">파악된 거래만</string>
     <string name="report_today">오늘</string>
     <string name="report_today_lower">오늘</string>
     <string name="report_entered_suffix">%1$s · 입력됨</string>
@@ -1319,7 +1311,6 @@
     <string name="bank_currency_differs">이 은행 계좌는 다른 통화를 사용해요.</string>
     <string name="bank_budget_account">예산 계좌</string>
     <string name="bank_first_import">최초 가져오기 시작일</string>
-    <string name="bank_reverse_signs">은행 금액 부호 반전</string>
     <string name="bank_history_note">최대 1년 치 내역을 45일 단위로 다운로드해요. 단위당 요청 1회가 사용돼요.</string>
     <string name="bank_unlink">계좌 연결 해제</string>
     <string name="bank_review_title">은행 활동 검토</string>
@@ -1481,9 +1472,7 @@
     <string name="ynab_dmy">일 / 월 / 년</string>
     <string name="ynab_ymd">년 / 월 / 일</string>
     <string name="ynab_preview">파일 가져오기 미리 보기</string>
-    <string name="ynab_replace_note">이 예산을 교체해도 복구할 수 있도록 이전 예산이 보관돼요.</string>
     <string name="ynab_budget_changed">예산이 변경되었어요. 이 파일들을 다시 미리 보기하세요.</string>
-    <string name="ynab_accept_replace">미리 보기 수락 및 교체</string>
     <string name="ynab_difference_values">YNAB %1$s · 계산됨 %2$s</string>
     <string name="guard_budget_switched">열려 있는 예산이 변경되었어요. 원래 예산에서 이 편집기를 다시 여세요.</string>
     <string name="guard_values_changed">이 작업을 저장하기 전에 편집한 값이 변경되었어요. 편집기를 다시 열어 최신 값을 확인하세요.</string>
@@ -1668,19 +1657,17 @@
     <string name="sms_title">은행 문자</string>
     <string name="sms_detail">은행 문자를 거래로 변환</string>
     <string name="sms_intro_title">은행 문자를 거래로 변환</string>
-    <string name="sms_intro">UrBudget이 이 휴대폰으로 오는 은행 문자를 수집해요. 어시스턴트가 문자를 읽어 거래를 준비하면 추가 전에 직접 확인할 수 있어요. SMS와 텍스트 전용 MMS를 읽으며 RCS 채팅 메시지는 읽지 않아요.</string>
-    <string name="sms_disclosure">은행 문자를 거래로 변환하기 위해 UrBudget은 사용자가 선택한 발신자의 문자를 연결한 어시스턴트의 AI 제공업체로 전송해요. 은행 문자를 열 때, 자동 수신을 켠 경우 문자가 도착할 때, 그리고 어시스턴트에게 문자에 대해 질문할 때 전송돼요.\n\n이를 위해 UrBudget은 앱이 닫혀 있을 때도 발신자 목록을 불러오고 선택한 발신자의 문자를 수집할 수 있도록 SMS 접근 권한이 필요해요. Android는 모든 문자에 대한 권한을 부여하지만 UrBudget은 선택한 발신자의 문자만 보관해요.\n\n직접 추가한 거래만 예산과 선택적 동기화에 반영돼요.</string>
+    <string name="sms_intro">UrBudget이 이 휴대폰으로 오는 은행 문자를 읽어 거래를 준비하면 추가 전에 직접 확인할 수 있어요. SMS와 텍스트 전용 MMS를 읽으며 RCS 채팅 메시지는 읽지 않아요.</string>
+    <string name="sms_disclosure">"AI는 선택 사항이에요. 허용하면 은행 문자를 열 때, 수신 시(활성화한 경우) 또는 어시스턴트에게 질문할 때 UrBudget이 선택한 발신자의 문자를 AI 제공업체에 보낼 수 있어요.\n\n이를 위해 UrBudget은 앱이 닫혀 있을 때도 발신자 목록을 불러오고 선택한 발신자의 문자를 수집할 수 있도록 SMS 접근 권한이 필요해요. Android는 모든 문자에 대한 권한을 부여하지만 UrBudget은 선택한 발신자의 문자만 보관해요.\n\n직접 추가한 거래만 예산과 선택적 동기화에 반영돼요."</string>
     <string name="sms_allow">SMS 접근 허용</string>
     <string name="sms_open_settings">앱 설정 열기</string>
     <string name="sms_not_now">나중에</string>
     <string name="sms_permission_needed">SMS 접근이 꺼져 있어요. 발신자를 선택하고 문자를 읽으려면 앱 설정에서 허용하세요.</string>
     <string name="sms_receive_needed">아직 백그라운드에서 새 문자를 수집할 수 없어요. SMS 접근을 허용하거나 이 화면을 열어 최신 문자를 불러오세요.</string>
     <string name="sms_read_failed">문자를 읽지 못했어요. SMS 접근 권한을 확인하고 다시 시도하세요.</string>
-    <string name="sms_connect_assistant">이 문자는 어시스턴트가 읽어요. 먼저 더보기 → 어시스턴트에서 연결하세요.</string>
-    <string name="sms_open_assistant">어시스턴트 열기</string>
-    <string name="sms_assistant_unknown">어시스턴트 연결을 확인하지 못했어요.</string>
+    <string name="sms_connect_assistant">사용하려면 더 보기 → 어시스턴트에서 어시스턴트를 연결하세요. 그전까지는 문자를 이 휴대폰에서 읽어요.</string>
     <string name="sms_choose_bank_title">은행 발신자 선택</string>
-    <string name="sms_choose_bank_detail">은행에서 문자를 보내는 발신자를 선택하세요. 해당 발신자의 문자만 수집되며 어시스턴트가 이를 읽어 거래를 준비해요.</string>
+    <string name="sms_choose_bank_detail">은행에서 문자를 보내는 발신자를 선택하세요. 해당 발신자의 문자만 수집돼요.</string>
     <string name="sms_choose_senders">발신자 선택</string>
     <string name="sms_senders">발신자</string>
     <string name="sms_sender_help">은행에서 문자를 보내는 발신자를 선택하세요. 해당 발신자의 문자만 수집돼요. 발신자를 제거하면 대기 중인 해당 문자가 UrBudget에서 삭제돼요.</string>
@@ -1728,16 +1715,11 @@
     <string name="sms_card">끝자리 %1$s</string>
     <string name="sms_account_gone">닫힌 계좌</string>
     <string name="sms_forget">기억 삭제</string>
-    <string name="sms_sending">어시스턴트로 전송</string>
-    <string name="sms_sending_allowed">묻지 않고 허용됨</string>
-    <string name="sms_revoke_title">전송 전에 다시 물어볼까요?</string>
-    <string name="sms_revoke_detail">다음에 문자를 준비할 때 어시스턴트로 보내기 전에 UrBudget이 먼저 물어봐요.</string>
-    <string name="sms_revoke">다시 묻기</string>
     <string name="sms_stop">수집 중지 및 문자 삭제</string>
     <string name="sms_stop_detail">이 예산의 문자 수집을 중지하고 관련 문자, 검토, 기억된 카드, 발신자 및 전송 권한을 이 휴대폰에서 제거해요. 이미 추가한 거래와 문자 앱의 원본 문자는 그대로 남아요.</string>
     <string name="sms_send_title">어시스턴트로 보낼까요?</string>
-    <string name="sms_send_notice">UrBudget은 문자를 읽을 때(은행 문자를 열 때, 그리고 자동 수신을 켠 경우 도착할 때) 선택한 발신자의 문자를 %1$s(으)로 전송해요.\n\n함께 전송되는 항목:\n• 계좌 및 카테고리 이름\n• 거래처를 분류한 방식\n• 최근 1년간 계좌 간 이체 내역 및 최근 금액\n• 결제 내역이 포함된 인증번호 문자(인증번호는 숨김 처리)\n\n이 내용은 어시스턴트 대화에 저장되지 않으며 제공업체의 자체 데이터 설정이 적용돼요.\n\n어시스턴트에게 은행 문자에 대해 질문하면 이 휴대폰에서 선택한 발신자의 문자를 검색할 수도 있으며 검색 결과는 삭제할 때까지 해당 대화에 보관돼요.\n\n직접 검토하기 전에는 예산에 아무것도 추가되지 않아요.</string>
-    <string name="sms_send_later">이 어시스턴트에 대해서는 다시 묻지 않아요. 다시 묻도록 바꾸려면 은행 문자에서 어시스턴트로 전송 설정을 여세요.</string>
+    <string name="sms_send_notice">"UrBudget은 문자를 읽을 때(은행 문자를 열 때, 그리고 자동 수신을 켠 경우 도착할 때) 선택한 발신자의 문자를 %1$s(으)로 전송해요.\n\n함께 전송되는 항목:\n• 계좌 및 카테고리 이름\n• 거래처를 분류한 방식\n• 최근 1년간 계좌 간 이체 내역 및 최근 금액\n\n이 내용은 어시스턴트 대화에 저장되지 않으며 제공업체의 자체 데이터 설정이 적용돼요.\n\n어시스턴트에게 은행 문자에 대해 질문하면 이 휴대폰에서 선택한 발신자의 문자를 검색할 수도 있으며 검색 결과는 삭제할 때까지 해당 대화에 보관돼요.\n\n직접 검토하기 전에는 예산에 아무것도 추가되지 않아요."</string>
+    <string name="sms_send_later">이 어시스턴트에 대해서는 다시 묻지 않아요. 은행 문자에서 끌 수 있어요.</string>
     <string name="sms_send_confirm">%1$s(으)로 보내기</string>
     <string name="sms_default_model">기본 모델</string>
     <string name="sms_review_title">검토</string>
@@ -1825,14 +1807,14 @@
     <string name="sms_tick_from_day">특정 날짜부터 선택</string>
     <string name="sms_from_template">이 기기의 템플릿으로 읽고 어시스턴트가 확인했어요.</string>
     <string name="sms_templates_title">학습된 형식</string>
-    <string name="sms_templates_none">아직 없음: 어시스턴트가 읽으면서 작성해요</string>
+    <string name="sms_templates_none">학습된 형식 없음</string>
     <string name="sms_templates_confirmed">검토에서 %1$s%% 확인됨</string>
     <string name="sms_templates_forget_title">학습된 형식을 잊을까요?</string>
-    <string name="sms_templates_forget_detail">어시스턴트가 모든 형식을 처음부터 다시 읽고 읽으면서 다시 학습해요.</string>
+    <string name="sms_templates_forget_detail">형식을 지우고 새 메시지에서 다시 학습할까요?</string>
     <string name="sms_templates_forget">기억 삭제</string>
     <string name="sms_templates_forget_one">이 형식 잊기</string>
     <string name="sms_templates_forget_all">모든 형식 잊기</string>
-    <string name="sms_templates_help">어시스턴트가 문자를 읽으며 만든 형식이에요. 이 형식의 문자는 이 기기에서 먼저 읽고 어시스턴트가 확인하며, 새 형식만 전체를 읽어요. 건너뛰는 형식은 충분히 확인된 뒤 이 기기에만 남아요.</string>
+    <string name="sms_templates_help">수정한 내용과 어시스턴트가 읽은 내용에서 학습해요. 이 형식의 문자는 이 휴대폰에서 읽어요.</string>
     <string name="sms_templates_drifting">%1$s의 문자 형식이 바뀐 것 같아요. 최근 문자 중 새 형식이 많아요. 어시스턴트가 전체를 읽고 새로 학습해요.</string>
     <string name="sms_templates_trusted">이 기기에 유지</string>
     <string name="sms_templates_unreviewed">아직 검토되지 않음</string>
@@ -1970,7 +1952,6 @@
     <string name="assistant_notes_none">아직 노트가 없어요.</string>
     <string name="assistant_categorize">어시스턴트로 카테고리 지정</string>
     <string name="assistant_categorize_one">%1$s에서 새 거래의 카테고리를 지정하세요.</string>
-    <string name="assistant_cover">어시스턴트로 보전</string>
     <string name="assistant_cover_prompt">이번 달 초과 지출된 카테고리를 보전해 줘요.</string>
     <string name="bank_texts_nothing_new">대기 중인 새 문자가 없어요. 열린 검토를 다시 읽으려면 참고 메모를 입력하세요.</string>
     <string name="page_ibkr_detail">투자 계좌의 보유 종목과 평가액</string>
@@ -2520,9 +2501,6 @@
     <plurals name="bulk_edit_title">
         <item quantity="other">거래 %1$s건 편집</item>
     </plurals>
-    <plurals name="needs_category_notice">
-        <item quantity="other">거래 %1$s건에 카테고리가 필요해요. 카테고리를 지정할 때까지 %2$s은(는) 초과 지출로 계산돼요.</item>
-    </plurals>
     <plurals name="arrange_selected">
         <item quantity="other">%1$s개 선택됨</item>
     </plurals>
@@ -2531,9 +2509,6 @@
     </plurals>
     <plurals name="move_to_group_count">
         <item quantity="other">카테고리 %1$s개 이동 대상</item>
-    </plurals>
-    <plurals name="overspent_categories">
-        <item quantity="other">초과 지출 카테고리</item>
     </plurals>
     <plurals name="cadence_option_every_months">
         <item quantity="other">%1$s개월마다</item>
@@ -2836,7 +2811,7 @@
         <item quantity="other">이 기기에서 %1$s건 건너뜀</item>
     </plurals>
     <plurals name="sms_kept_on_phone">
-        <item quantity="other">전송 없이 이 기기에서 %1$s건 건너뜀</item>
+        <item quantity="other">이 휴대폰에서 문자 %1$s건 처리됨</item>
     </plurals>
     <plurals name="sms_balance_more">
         <item quantity="other">외 계좌 %1$s개 더</item>
@@ -4097,8 +4072,6 @@
     <string name="library_recover_by_tapping">탭하여 저장한 작업을 별도 사본으로 복구하세요.</string>
     <string name="library_review_saved_work">저장한 작업 확인</string>
     <string name="no_unfinished_edits">완료되지 않은 편집 내용이 없어요.</string>
-    <string name="deposit_accessible_cash">바로 쓸 수 있는 현금</string>
-    <string name="deposit_actual_profit_of_each_certificate">정기 예금별 실제 이자</string>
     <string name="deposit_add_each_deposit_your_bank_is_holding_to">은행에 맡긴 정기 예금을 추가하면 만기일과 이자를 확인할 수 있어요.</string>
     <string name="deposit_add_interest_rate">이자율 추가</string>
     <string name="deposit_add_its_interest_rate_to_see_the_next">이자율을 추가하면 다음 이자와 1년간 예상 금액을 확인할 수 있어요.</string>
@@ -4107,7 +4080,6 @@
     <string name="deposit_amount_isnt_in_a_certificate">%1$s 정기 예금 미등록</string>
     <string name="deposit_amount_locked">%1$s 잠김</string>
     <string name="deposit_amount_moved_here_on_date_isnt_in_a">%2$s에 이 계좌로 옮긴 %1$s은(는) 아직 정기 예금에 등록되지 않았어요.</string>
-    <string name="deposit_amount_not_linked">%1$s 연결 안 됨</string>
     <string name="deposit_amount_on_budget">예산 포함 %1$s</string>
     <string name="deposit_amount_short_of_whats_locked">잠긴 금액보다 %1$s 부족</string>
     <string name="deposit_amount_to_go_of_target">%2$s까지 %1$s 남음</string>
@@ -4121,7 +4093,6 @@
     <string name="deposit_categories_with_locked_money">잠긴 자금이 있는 카테고리</string>
     <string name="deposit_certificates">정기 예금</string>
     <string name="deposit_checking_savings_and_cash_accounts">입출금, 저축 및 현금 계좌</string>
-    <string name="deposit_combined_credit">합산 입금</string>
     <string name="deposit_coming_up">예정</string>
     <string name="deposit_decide_at_maturity">만기 시 결정</string>
     <string name="deposit_deposit_profit">정기 예금 이자</string>
@@ -4150,7 +4121,6 @@
     <string name="deposit_locked_in_certificates">정기 예금에 잠긴 금액</string>
     <string name="deposit_matures">만기</string>
     <string name="deposit_net_earnings">순수익</string>
-    <string name="deposit_new_deposits">신규 예치</string>
     <string name="deposit_next_interest">다음 이자</string>
     <string name="deposit_next_maturity">다음 만기</string>
     <string name="deposit_next_payment_date_about_amount">다음 이자 지급 %1$s: 약 %2$s</string>
@@ -4183,7 +4153,6 @@
     <string name="deposit_the_certificates_come_to_amount_more_than">정기 예금 합계가 이 계좌의 잔액보다 %1$s 많아요.</string>
     <string name="deposit_the_rest_of_this_report_covers_investment">이 보고서의 나머지 부분은 투자 계좌만 다뤄요.</string>
     <string name="deposit_total_balance">총 잔액</string>
-    <string name="deposit_use_existing_balance">기존 잔액 사용</string>
     <string name="deposit_what_are_you_saving_for">무엇을 위해 저축하고 있나요?</string>
     <string name="deposit_interest_and_goals">이자와 목표</string>
     <string name="deposit_locked">잠긴 금액</string>
@@ -4202,7 +4171,116 @@
     <string name="deposit_savings">저축</string>
     <string name="unfinished_edits">완료되지 않은 편집</string>
     <string name="account_status_closed">닫힘</string>
-    <string name="review_title_save">이 변경 사항을 저장할까요?</string>
     <string name="unassigned_covers_all">모든 목표를 채우고 %1$s이(가) 남아요</string>
     <string name="unassigned_covers_part">더 필요한 %2$s 중 %1$s을(를) 충당할 수 있어요</string>
+    <string name="filing_ask">이전 선택을 바탕으로 이 구매 내역의 카테고리를 추천해 주세요. 불확실한 추천은 표시하고 거래를 승인하지 마세요.</string>
+    <string name="filing_price">비슷한 금액</string>
+    <string name="filing_suggested">추천</string>
+    <string name="categorized_transactions">%1$s의 카테고리를 지정했어요.</string>
+    <string name="filing_account">같은 계좌</string>
+    <string name="filing_all_done">모든 구매에 카테고리가 있어요</string>
+    <string name="filing_ask_help">이 구매들과 함께 어시스턴트를 열어요. 보내기를 누르기 전에는 아무것도 전송되지 않아요.</string>
+    <plurals name="filing_have_suggestion">
+        <item quantity="other">이 중 %1$s건에 제안된 카테고리가 있어요</item>
+    </plurals>
+    <string name="filing_newest">%2$s건 중 최신 %1$s건을 표시해요.</string>
+    <string name="filing_none">제안 없음</string>
+    <string name="filing_open_detail">지난 구매를 바탕으로 한 제안을 보고 나머지를 선택하세요</string>
+    <string name="filing_rule">거래처 규칙에서</string>
+    <plurals name="filing_same_times">
+        <item quantity="other">최근 %1$s번과 같음</item>
+    </plurals>
+    <plurals name="filing_save">
+        <item quantity="other">구매 %1$s건 카테고리 지정</item>
+    </plurals>
+    <plurals name="filing_some_times">
+        <item quantity="other">최근 %2$s번 중 %1$s번</item>
+    </plurals>
+    <string name="filing_suggest">카테고리 제안</string>
+    <string name="filing_suggest_help">같은 거래처에 전에 선택한 카테고리를 바탕으로 제안해요. 거래처 규칙이 항상 먼저 적용돼요.</string>
+    <plurals name="filing_use_more">
+        <item quantity="other">이 거래처의 다른 %1$s건에도 사용</item>
+    </plurals>
+    <string name="filing_last_time">지난번과 같음</string>
+    <string name="sms_read_here">이 휴대폰에서 읽기</string>
+    <string name="sms_read_local">이 휴대폰에서 읽었고 어시스턴트에 보내지 않았어요.</string>
+    <string name="sms_reading_local">이 휴대폰에서 문자를 읽고 있어요</string>
+    <string name="sms_use_assistant">어시스턴트로 읽기</string>
+    <string name="sms_use_assistant_help">새로운 형식을 읽고 불분명한 금액을 확인할 수 있어요. 끄면 문자를 이 휴대폰에서 읽고 아무것도 보내지 않아요.</string>
+    <string name="review_title_save">이 변경 사항을 저장할까요?</string>
+    <string name="bank_backfill">이전 거래 확인</string>
+    <string name="bank_backfill_help">다음 동기화는 이 날짜까지 거슬러 올라가요. 이미 예산에 있는 거래는 건너뛰어요.</string>
+    <string name="bank_estimate">예상 시작 잔액</string>
+    <string name="bank_have_account">기존 계좌</string>
+    <string name="bank_latest">최근: %1$s</string>
+    <string name="bank_no_balance">잔액을 확인할 수 없어요. 직접 계좌를 만들거나 다시 시도하세요.</string>
+    <plurals name="bank_preview_cost">
+        <item quantity="other">SimpleFIN 요청을 %1$s회 사용해요.</item>
+    </plurals>
+    <string name="bank_preview_help">추가하기 전에 시작 잔액을 확인하세요.</string>
+    <string name="bank_resumed">이전에 선택한 내용을 복원했어요.</string>
+    <string name="bank_retained">계좌 연결과 가져온 거래는 예산에 남아요. 접근을 중단하려면 SimpleFIN Bridge에서 은행을 제거하세요.</string>
+    <string name="bank_unlink_help">예산 계좌에는 이미 가져온 거래가 유지돼요. 이 은행 계좌의 다운로드가 중단돼요.</string>
+    <string name="bank_reverse_help">결제 내역이 입금으로 들어오는 카드의 부호를 반전해요.</string>
+    <string name="bank_synced_through">%1$s까지 동기화되었어요. 다음 다운로드는 그 일주일 전부터 시작해요.</string>
+    <string name="bank_unlink_title">%1$s 연결을 해제할까요?</string>
+    <plurals name="needs_counts_as_overspending">
+        <item quantity="other">카테고리를 지정할 때까지 %1$s은(는) 초과 지출로 계산돼요.</item>
+    </plurals>
+    <string name="unassigned_later_months">이후 달을 위해 %1$s 따로 둠</string>
+    <string name="needs_to_cover">%1$s 채워야 함</string>
+    <string name="needs_month_short">%1$s에 %2$s 부족해요</string>
+    <plurals name="bulk_applies">
+        <item quantity="other">선택한 거래 %1$s건 모두에 적용돼요. 실행 취소할 수 있어요.</item>
+    </plurals>
+    <string name="bulk_approved">%1$s을(를) 승인했어요.</string>
+    <string name="bulk_memo_empty">비워 두면 메모가 지워져요.</string>
+    <string name="bulk_change_memo">메모 변경</string>
+    <string name="bulk_change_payee">거래처 변경</string>
+    <string name="bulk_duplicated">%1$s을(를) 복제했어요.</string>
+    <string name="transactions_approve_all">모두 승인</string>
+    <string name="account_import">가져오기</string>
+    <string name="ynab_add_budget">새 예산으로 추가</string>
+    <string name="ynab_created">YNAB 내보내기 파일에서 “%1$s” 예산을 만들고 열었어요.</string>
+    <string name="ynab_replace_message">이 예산의 모든 내용이 YNAB 내보내기로 대체돼요. 실행 취소할 수 있어요.</string>
+    <string name="ynab_import_named">“%1$s” 가져오기</string>
+    <string name="ynab_replace_title">이 예산을 덮어쓸까요?</string>
+    <string name="ynab_replace_this">이 예산 덮어쓰기…</string>
+    <string name="ynab_replace_with">“%1$s”(으)로 덮어쓰기</string>
+    <string name="bill_lead_three">3일 전</string>
+    <string name="bill_still_needs">%1$s. 아직 %2$s이(가) 더 필요해요.</string>
+    <string name="bill_reminders">청구서 알림</string>
+    <plurals name="bills_due_three">
+        <item quantity="other">3일 뒤 납부할 청구서 %1$s건</item>
+    </plurals>
+    <plurals name="bills_due_today">
+        <item quantity="other">오늘 납부할 청구서 %1$s건</item>
+    </plurals>
+    <plurals name="bills_due_tomorrow">
+        <item quantity="other">내일 납부할 청구서 %1$s건</item>
+    </plurals>
+    <string name="repeating_found">거래에서 찾은 항목</string>
+    <string name="bill_still_needs_money">아직 돈이 더 필요해요.</string>
+    <string name="bill_due_three">%1$s 납부일이 3일 남았어요</string>
+    <string name="bill_due_today">%1$s 납부일이 오늘이에요</string>
+    <string name="bill_due_tomorrow">%1$s 납부일이 내일이에요</string>
+    <string name="bills_in_all">%1$s. 모두 %2$s이에요.</string>
+    <string name="repeating_next">다음 %1$s</string>
+    <string name="bill_lead_day">당일</string>
+    <string name="bill_reminders_help">하루 최대 한 번, 열려 있는 예산에 대해 알려드려요.</string>
+    <string name="repeating_found_help">반복되지만 아직 예약되지 않은 결제예요.</string>
+    <string name="bill_lead_before">하루 전</string>
+    <string name="repeating_was">이전 %1$s</string>
+    <string name="bill_lead_off">끔</string>
+    <string name="deposit_use_existing_balance">이 잔액에 이미 포함된 예금 추가</string>
+    <string name="deposit_amount_not_linked">%1$s 카테고리 없음</string>
+    <string name="deposit_accessible_cash">지금 쓸 수 있는 현금</string>
+    <string name="forecast_closed_payout">%1$s의 입금 계좌 %2$s이(가) 닫혀 있어서 그 돈이 여기에 빠져 있어요.</string>
+    <string name="deposit_new_certificates">새 정기 예금</string>
+    <string name="deposit_combined_credit">여러 건을 한 번에 입금</string>
+    <string name="report_known_only">예약된 것만</string>
+    <string name="deposit_profit_paid_on_each">예금별 지급 이자</string>
+    <string name="bank_reverse_signs">결제 내역이 입금으로 들어옴</string>
+    <string name="category_usage_savings_goals">저축 목표</string>
+    <string name="account_type_term_deposit_one">정기 예금</string>
 </resources>

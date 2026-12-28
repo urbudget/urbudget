@@ -46,7 +46,7 @@ internal fun BudgetSettingsDialog(budget: JSONObject, vm: BudgetViewModel, close
     var format by remember { mutableStateOf(SetupFormat.of(budget)) }
     retainEditorDraft(vm, "budgetSettings", opened, JSONObject().put("name", name).put("currency", format.currency).put("decimal", format.decimal).put("group", format.group)
         .put("symbol", format.symbol).put("dateFormat", format.date))
-    FormDialog(stringResource(R.string.budget_settings), close, enabled = !state.busy && name.isNotBlank(), onConfirm = {
+    FormDialog(stringResource(R.string.budget_settings), rememberLeave(changed(name, format), close), enabled = !state.busy && name.isNotBlank(), onConfirm = {
         if (identity != state.budgetIdentity) vm.notifyError(Words[R.string.budget_settings_changed])
         else withCurrentBudget(opened, vm) {
             // The engine's `setBudgetSettings` checks each and merges the number format, keeping what this app doesn't show.
@@ -92,7 +92,7 @@ internal fun FlagNamesDialog(budget: JSONObject, vm: BudgetViewModel, close: () 
     val identity = remember { vm.state.value.budgetIdentity }
     var names by remember { mutableStateOf(flagColors.associateWith { budget.optJSONObject("flagNames")?.text(it).orEmpty() }) }
     retainEditorDraft(vm, "flagNames", opened, JSONObject(names))
-    FormDialog(stringResource(R.string.settings_flag_names), close, enabled = !state.busy, onConfirm = {
+    FormDialog(stringResource(R.string.settings_flag_names), rememberLeave(changed(names), close), enabled = !state.busy, onConfirm = {
         if (identity != state.budgetIdentity) vm.notifyError(Words[R.string.editor_budget_switched])
         else withCurrentBudget(opened, vm) {
             // Each colour's name as typed: the engine trims it, an empty one takes the name away, and colours this app doesn't know stay.

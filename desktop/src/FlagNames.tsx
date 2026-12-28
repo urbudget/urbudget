@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Modal } from "./forms";
+import { CancelButton, Unsaved } from "./Unsaved";
 import { FLAGS, FlagIcon } from "./TransactionRow";
 import type { Budget } from "./types";
 import { t } from "./i18n";
@@ -25,6 +26,7 @@ export function FlagNamesDialog({
   };
   return (
     <Modal title={t("Flag names")} close={close}>
+      <Unsaved draft={names} />
       <form onSubmit={submit}>
         <p className="help">{t("Name the flags the way you use them, like Reimburse or Tax. A flag without a name goes by its color.")}</p>
         <div className="flag-names">
@@ -42,9 +44,7 @@ export function FlagNamesDialog({
           ))}
         </div>
         <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
-            {t("Cancel")}
-          </button>
+          <CancelButton />
           <button className="primary">{t("Save names")}</button>
         </div>
       </form>

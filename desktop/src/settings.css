@@ -166,6 +166,19 @@
 .budget-list small {
   color: var(--muted);
 }
+/* Trash's own last line: what can be done with what's in it, and all of it at once. */
+.empty-trash {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+.empty-trash small {
+  color: var(--muted);
+}
 .budget-list .row-actions {
   display: flex;
   flex-wrap: wrap;

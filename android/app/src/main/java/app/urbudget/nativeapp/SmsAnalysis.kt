@@ -657,13 +657,41 @@ internal fun smsRequestSize(lanes: List<String>?, most: Int = SmsBatchSize, fres
  * reader alike: one reading at a time, saved after every request, so stopping, or a request that
  * fails, keeps what's been read and the rest wait.
  */
+// One durable field chooses the reader. Old v2 consent still belongs to the
+// exact provider, model and address. A local selection grants no assistant tools.
+internal const val SmsDeviceOnly = "on-device-v1"
+
+internal fun smsReaderConnection(saved: String?, status: JSONObject?): JSONObject? =
+    status?.takeIf { it.optBoolean("ready") && smsConsented(saved, it) }
+
+internal suspend fun smsAvailable(analyzer: SmsAnalyzer): JSONObject? = try {
+    withTimeoutOrNull(5_000) { analyzer.status() }
+} catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+
+/** Cancelling, losing permission and changing budget must never become retries. */
+internal suspend fun smsReadPart(analyzer: SmsAnalyzer, request: JSONObject, assisted: Boolean,
+                                 retryReview: Boolean, live: (SmsLive) -> Unit): Pair<JSONObject,Boolean> {
+    if (assisted) {
+        try { return analyzer.analyze(request, live) to false }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (failure: Exception) {
+            // Preparing again must not replace a person's existing choices with a fallback.
+            if (retryReview) throw failure
+        }
+    }
+    currentCoroutineContext().ensureActive()
+    val local = JSONObject()
+    for (key in listOf("budgetId","messages","templates","payees","trusted")) local.put(key, request.get(key))
+    return analyzer.device(local) to true
+}
+
 internal object SmsReadings {
     /**
      * A reading under way: [read] of [total] texts done, [part] being sent now (0 while it's planned),
      * what the assistant is doing with them, when the reading began, and the texts it reads ([ids]).
      */
     data class Reading(val budget: String, val read: Int, val total: Int, val part: Int = 0, val live: SmsLive? = null,
-                       val since: Long = System.currentTimeMillis(), val ids: Set<String> = emptySet())
+                       val since: Long = System.currentTimeMillis(), val ids: Set<String> = emptySet(), val local: Boolean = false)
     private val current = kotlinx.coroutines.flow.MutableStateFlow<Reading?>(null)
     val state: kotlinx.coroutines.flow.StateFlow<Reading?> = current
     private val lock = kotlinx.coroutines.sync.Mutex()
@@ -701,10 +729,12 @@ internal object SmsReadings {
         val inbox = SmsInbox.get(context)
         job = currentCoroutineContext()[Job]
         try {
-            current.value = Reading(identity, 0, messages.size, ids = messages.mapTo(HashSet()) { it.id })
+            current.value = Reading(identity, 0, messages.size, local = !connection.optBoolean("ready"), ids = messages.mapTo(HashSet()) { it.id })
             var read = base
             var remaining = messages
             // The most texts a request reads in full: halved when one fails after running a while.
+            val retryReview = base == null && withContext(smsStorageLane) { inbox.state(identity, "draft") != null }
+            var assisted = connection.optBoolean("ready")
             var most = SmsBatchSize
             while (remaining.isNotEmpty()) {
                 check(still()) { context.getString(R.string.sms_permission_needed) }
@@ -712,18 +742,25 @@ internal object SmsReadings {
                 // assistant reviews the rest of what they read, and reads only new formats in full. What one
                 // request teaches makes the next one smaller, so each is planned when it's sent.
                 val (templates, payees, trusted) = withContext(smsStorageLane) { Triple(inbox.templates(identity), inbox.payees(identity), inbox.trusted(identity)) }
-                fun request(texts: List<BankSms>) = JSONObject().put("budgetId", identity).put("provider", connection.getString("provider"))
+                fun request(texts: List<BankSms>) = JSONObject().put("budgetId", identity).put("localFirst", true)
+                    .put("approvedAddress", smsServiceAddress(connection)).put("provider", connection.opt("provider"))
                     .put("model", connection.opt("model") ?: JSONObject.NULL).put("messages", JSONArray(texts.map { it.json() })).put("note", note)
                     .put("templates", templates).put("payees", payees).put("trusted", trusted)
                 val probe = remaining.take(SmsRequestTexts)
                 // A sender the budget has no format for yet is read fewer at a time: its first request teaches the rest.
                 val known = (0 until templates.length()).mapTo(HashSet()) { templates.getJSONObject(it).optString("sender") }
-                val lanes = analyzer.lanes(request(probe))
+                // Recheck at every part, including a job queued before the mode changed.
+                if (assisted) assisted = withContext(smsStorageLane) { smsReaderConnection(inbox.state(identity,"consent"),connection) != null }
+                val lanes = if (assisted) analyzer.lanes(request(probe)) else null
+                currentCoroutineContext().ensureActive()
+                check(still()) { context.getString(R.string.sms_permission_needed) }
                 val part = probe.take(if (lanes == null) minOf(SmsBatchSize, most) else smsRequestSize(lanes, most, probe.map { smsSenderKey(it.sender) !in known }))
-                current.value = current.value?.copy(part = part.size, live = null)
+                current.value = current.value?.copy(part = part.size, live = null, local = !assisted)
                 val began = System.currentTimeMillis()
                 val result = try {
-                    analyzer.analyze(request(part)) { live -> current.value = current.value?.copy(live = live) }
+                    val (answer, local) = smsReadPart(analyzer, request(part), assisted, retryReview) { live -> current.value = current.value?.copy(live = live) }
+                    if (local) assisted = false
+                    answer
                 } catch (cancel: CancellationException) { throw cancel
                 } catch (failure: Exception) {
                     // Too much for one request (it ran out of time, or its answer never passed the check):
@@ -740,10 +777,11 @@ internal object SmsReadings {
                 val grown = read?.plus(part, result) ?: SmsBatch(part, result)
                 // A request whose texts the assistant saw a hundred or more of says how long reading takes ("pace",
                 // milliseconds a text sent); junk read on the phone alone would say it takes no time.
-                val seen = learning?.let { it.optInt("read") + it.optInt("reviewed") } ?: part.size
+                val seen = if (!assisted) 0 else learning?.let { it.optInt("read") + it.optInt("reviewed") } ?: part.size
                 val pace = (System.currentTimeMillis() - began).takeIf { seen >= 100 }?.div(part.size)
                 withContext(smsStorageLane) {
-                    inbox.saveState(identity, "draft", grown.saved())
+                    // Keep the previous review intact through all parts of a re-read.
+                    if (!retryReview || remaining.size == part.size) inbox.saveState(identity, "draft", grown.saved())
                     pace?.let { inbox.saveState(identity, "pace", it.toString()) }
                     learning?.let { inbox.learn(identity, it) }
                 }
@@ -772,6 +810,9 @@ internal data class SmsLive(val stage: String, val thought: String, val written:
 }
 
 internal interface SmsAnalyzer {
+    suspend fun device(request: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        NativeServices.call("assistant_sms_device", JSONObject().put("request", request)) as JSONObject
+    }
     suspend fun status(): JSONObject
     /** Reads a request; [live] hears what the assistant is doing until it answers. */
     suspend fun analyze(request: JSONObject, live: (SmsLive) -> Unit = {}): JSONObject
@@ -810,10 +851,16 @@ internal object NativeSmsAnalyzer : SmsAnalyzer {
  */
 internal fun smsConsented(saved: String?, connection: JSONObject): Boolean = runCatching {
     val consent = JSONObject(saved ?: return false)
-    consent.optInt("v") == 2 && consent.text("provider") == connection.text("provider") && consent.text("model") == connection.text("model") &&
+    val provider = connection.text("provider")
+    if (provider.isBlank() || (provider in setOf("custom", "local") && smsServiceAddress(connection).isBlank())) return false
+    consent.optInt("v") == 2 && consent.text("provider") == provider && consent.text("model") == connection.text("model") &&
         consent.text("address") == smsServiceAddress(connection)
 }.getOrDefault(false)
 internal fun smsConsent(connection: JSONObject): String = JSONObject().put("v", 2).put("provider", connection.text("provider")).put("model", connection.text("model"))
     .apply { smsServiceAddress(connection).takeIf(String::isNotEmpty)?.let { put("address", it) } }.toString()
 /** Where another service the user added is: two of them can offer a model of the same name. Empty for the others. */
-private fun smsServiceAddress(connection: JSONObject): String = if (connection.text("provider") == "custom") connection.text("customAddress") else ""
+private fun smsServiceAddress(connection: JSONObject): String = when (connection.text("provider")) {
+    "custom" -> connection.text("customAddress")
+    "local" -> connection.text("localAddress")
+    else -> ""
+}

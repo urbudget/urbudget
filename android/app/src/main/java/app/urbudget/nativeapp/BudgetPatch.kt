@@ -10,7 +10,7 @@ import org.json.JSONObject
  */
 
 internal fun JSONObject.shallowCopy(): JSONObject {
-    val copy = JSONObject()
+    val copy = if (this is BudgetWindow) BudgetWindow(authoringLimit) else JSONObject()
     keys().forEach { copy.put(it, get(it)) }
     return copy
 }
@@ -34,6 +34,16 @@ internal fun applyBudgetPatch(base: JSONObject, patch: JSONObject): JSONObject {
     patch.optJSONObject("extras")?.let { extras ->
         extras.optJSONArray("delete").strings().forEach(next::remove)
         extras.optJSONObject("set")?.let { set -> set.keys().forEach { next.put(it, set.get(it)) } }
+        // A list that only grows comes as its new rows, after the first `from` (edit_history.rs).
+        extras.optJSONObject("append")?.let { append ->
+            append.keys().forEach { key ->
+                val tail = append.getJSONObject(key)
+                val (kept, rows, list) = Triple(next.optJSONArray(key), tail.getJSONArray("rows"), JSONArray())
+                for (i in 0 until minOf(tail.getInt("from"), kept?.length() ?: 0)) list.put(kept!!.get(i))
+                for (i in 0 until rows.length()) list.put(rows.get(i))
+                next.put(key, list)
+            }
+        }
     }
     return next
 }

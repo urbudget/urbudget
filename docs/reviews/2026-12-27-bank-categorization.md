@@ -1,0 +1,28 @@
+# Bank categorization in 1.2.0
+
+## What a user sees
+
+SimpleFIN and bank statements go through the same spending review on desktop, Android and iOS. One switch, **Suggest categories**, is on by default and stays on this device. Off hides what past purchases suggest and leaves saved payee defaults and rules in effect. A choice made by hand during this review survives the switch.
+
+* A purchase's category is in its row, chosen with the app's own category picker, with the reason beside it ("Same as the last 6 times"). A weaker match shows **Needs a category** with the suggestion next to it, taken with one click or tap. A purchase can be left without one and stays in the review queue.
+* After a choice made by hand, "Use for N more from this payee" fills the other gaps with the same bank payee in this review. It leaves rules, manual choices, skipped rows and matches alone, creates no future rule, and is never offered for a payment processor such as PayPal.
+* Import still requires the usual confirmation. Added purchases still await approval. A category is independent of approval.
+* **Needs a category** lists ordinary purchases awaiting a category, including those that predate the upgrade: from Settings › Import on desktop, Bank connections on phones, and the notice above the filtered transactions. It shows up to 200 of the most recent at a time, in sections by what's suggested. What's ticked is saved as one change, with Undo.
+* **Categorize with the assistant** offers a draft for selected purchases, to look over before sending. Opening a review and importing a file make no model request. Existing provider, consent, attachment caps, privacy and proposal review controls still apply if you send the draft. The assistant may use its existing budget tools. The hints contain counts, category and confidence for selected purchases, without raw examples of historical purchases.
+
+## One decision across the apps
+
+1. SMS and bank reviews use the shared Rust spending history. SMS keeps its sender-specific corrections, rules and existing recognition fallback. Bank imports require their own evidence for a prefill. An unapproved import may establish a payee spelling but cannot count as approval of its suggested category.
+2. The index belongs to one budget revision. It retains at most 32 observations per normalized merchant name, including original bank aliases. It ignores future entries, unapproved purchases, transfers, split transactions, income, starting balances, non-budget accounts, payment categories, hidden categories and placeholders. Numbers alone and generic processors give no evidence. A correction takes effect on the next review.
+3. The compact SimpleFIN download shares a lazily built index between linked accounts. Statements use the same review code. Existing duplicate, transfer, repayment, match and scheduled-payment decisions take precedence. A saved payee or rule can fill the category before this logic runs.
+4. Mixed merchants can use an account-specific pattern or a recurring amount within 2%. The three most recent observations have four times the vote of older observations. A prefill requires unanimity in the relevant group across at least four days, with an amount within a factor of three of the observed range. Competing aliases can veto a prefill. A child category also needs unanimous active evidence. The counts explain the selected evidence group. They are not a probability.
+5. Each client sends a decision only for an eligible new purchase. The engine recomputes a history decision on save. A stale decision or an invalid category stops the edit. Cleanup checks the exact selected IDs and requires each still to be ordinary uncategorized spending. New rows cannot join a selection during sync.
+6. The index and suggestion are disposable. Only the ordinary category pair goes into the ledger. Legacy choices with no decision retain their behavior. No budget migration, protocol switch, service rollout or account re-enrollment is required for this feature.
+
+## Failure and upgrade checks
+
+* Closing a preview drops unsaved choices. Reopen to recalculate. No transaction changes until import. A crash after a successful local save uses the existing journal and duplicate checks.
+* The local FILING-UPGRADE scenario in web/scripts/sync-v2-checks.mjs queues a 1.1.1 import offline and kills the writer. It upgrades in place and verifies the old row retains its original category. It then queues a 1.2.0 history choice, kills the writer again and verifies exactly one unapproved purchase after reopen and sync. The old client detects the reimport and can save its own next purchase.
+* Engine tests cover stale evidence, invalid choices, explicit clearing, repeated imports, conflicting merchants, account and price differences, outliers, same-day duplicates, hidden categories, rename retention, unapproved feedback and bulk conflicts. The SimpleFIN test uses a synthetic account. The assistant test checks selected IDs and memo exclusion without a provider.
+* For a local accuracy check, run the filing_backtest example in urbudget-core against one JSON budget per line on standard input. It prints aggregate counts only. Remove overlapping backups and future entries first. It processes complete days in order, scores before learning each day and separates the earliest 60%, following 20% and latest 20% by transaction position. The score covers parent categories on eligible approved purchases. Rules, transfer detection, child categories, approval rate and model quality are separate questions.
+* Track prefill precision and coverage separately. A confident prefill is still editable. Broader unattended filing needs independent testing on additional labeled bank feeds.

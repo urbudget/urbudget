@@ -4,6 +4,12 @@ import android.content.Context
 
 class NativePreferences(context: Context) {
     private companion object {
+        const val BILL_LEAD = "bills.reminder.lead"
+        const val BILL_HOUR = "bills.reminder.hour"
+        const val BILL_MINUTE = "bills.reminder.minute"
+        const val BILL_PLANNED = "bills.reminder.planned"
+        const val BILL_SEEN = "bills.reminder.seen"
+        const val REPEATING_DISMISSED = "repeating.dismissed"
         const val SUBCATEGORIES_CLOSED = "budget.subcategoriesClosed"
         const val SETUP_DRAFT = "setup.draft"
         const val SETUP_MARK = "setup.mark"
@@ -121,6 +127,22 @@ class NativePreferences(context: Context) {
     var guideReminderShown: Long
         get() = preferences.getLong(GuideMemory.REMINDER_SHOWN, 0L)
         set(value) { preferences.edit().putLong(GuideMemory.REMINDER_SHOWN, value).apply() }
+
+    /** The bills' reminders (BillReminders.kt), chosen on this phone: off unless turned on; the time is kept while they're off. */
+    internal var billReminder: BillReminder
+        get() = BillReminder.of(preferences.getString(BILL_LEAD, null), number(BILL_HOUR), number(BILL_MINUTE))
+        set(value) { preferences.edit().putString(BILL_LEAD, value.lead.key).putInt(BILL_HOUR, value.hour).putInt(BILL_MINUTE, value.minute).apply() }
+    /** The time a job waits for (epoch milliseconds; 0 for none), and the last day the bills were looked at for one (a date). */
+    var billReminderPlanned: Long
+        get() = preferences.getLong(BILL_PLANNED, 0L)
+        set(value) { preferences.edit().putLong(BILL_PLANNED, value).apply() }
+    var billReminderSeen: String
+        get() = preferences.getString(BILL_SEEN, null).orEmpty()
+        set(value) { preferences.edit().putString(BILL_SEEN, value).apply() }
+
+    /** The repeating payments someone said "Not now" to on the Scheduled page (the engine's keys), by the budget's key. */
+    fun repeatingDismissed(budget: String): Set<String> = preferences.getStringSet(GuideMemory.forBudget(REPEATING_DISMISSED, budget), null)?.toSet().orEmpty()
+    fun setRepeatingDismissed(budget: String, value: Set<String>) { preferences.edit().putStringSet(GuideMemory.forBudget(REPEATING_DISMISSED, budget), value).apply() }
 
     /** The forms whose tour has started by itself on this device (FormTours' names): each does once. */
     var guideForms: Set<String>

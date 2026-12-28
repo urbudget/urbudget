@@ -100,6 +100,7 @@ export function RegisterToolbar({
   onSync,
   onExport,
   upcoming,
+  onApproveAll,
   onSchedules,
   showUpcoming,
   onShowUpcoming,
@@ -129,6 +130,8 @@ export function RegisterToolbar({
   onExport: () => void;
   /** Scheduled transactions that could be listed. */
   upcoming: number;
+  /** Approves every listed transaction still waiting for it: offered while Needs approval lists them. */
+  onApproveAll?: () => void;
   /** Opens the list of scheduled transactions (SchedulesModal). */
   onSchedules: () => void;
   showUpcoming: boolean;
@@ -208,6 +211,11 @@ export function RegisterToolbar({
         {chips ? chips : null}
       </button>
       {views}
+      {onApproveAll && (
+        <button className="secondary fresh approve-all" disabled={pending} onClick={onApproveAll}>
+          <Check size={14} aria-hidden /> {t("Approve all")}
+        </button>
+      )}
       {(anyFilter(filters) || scope) && (
         // Fades in (.fresh) rather than popping in beside the filter it clears.
         <button className="link-button fresh" onClick={() => (scope?.onClear(), onChange({ ...emptyFilters() }))}>
@@ -347,16 +355,21 @@ function ValuePopover({
   label,
   onClose,
   onApply,
+  required = false,
 }: {
   open: boolean;
   anchor: RefObject<HTMLElement | null>;
   label: string;
   onClose: () => void;
   onApply: (value: string) => void;
+  /** Nothing typed can't be applied: a memo can be cleared this way, a payee's name can't. */
+  required?: boolean;
 }) {
   const [value, setValue] = useState("");
+  const missing = required && !value.trim();
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (missing) return;
     onApply(value);
     setValue("");
     onClose();
@@ -369,7 +382,7 @@ function ValuePopover({
           <input value={value} onChange={(e) => setValue(e.target.value)} />
         </label>
         {/* Full height, as the field it sits beside. */}
-        <button className="primary">{t("Apply")}</button>
+        <button className="primary" disabled={missing}>{t("Apply")}</button>
       </form>
     </Popover>
   );
@@ -481,6 +494,7 @@ export function BulkBar({
           open={open === "payee"}
           anchor={moreButton}
           label={t("Payee")}
+          required
           onClose={close}
           onApply={(value) => onRun("payee", value, t("Changed the payee of {transactions}.", { transactions: n }))}
         />

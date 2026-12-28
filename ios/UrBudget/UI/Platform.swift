@@ -306,9 +306,19 @@ extension View {
 /// `barTitle`: the bar's small title, or in its place the tab's large one at the start of the row.
 /// Both ways the page is the same view with the same modifiers, so a register switching to a
 /// selection's small title keeps its place in the list.
-private struct BarTitle: ViewModifier {
+struct BarTitle: ViewModifier {
     var title: Text
     var large: Bool
+
+    /// Whether the bar's small title has to cut a name short, between Back and a page's two buttons
+    /// on a phone.
+    static func cuts(_ name: String) -> Bool {
+        #if canImport(UIKit)
+        (name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 17, weight: .semibold)]).width > 180
+        #else
+        name.count > 24
+        #endif
+    }
 
     func body(content: Content) -> some View {
         #if os(iOS)

@@ -481,6 +481,9 @@ struct TransactionsList: View {
     /// A savings or certificate account's own page, pushed the same way (DepositPages.swift), and
     /// the form a step on its card opened.
     @State private var depositsOpen = false
+    /// What past purchases suggest for the ones that need a category, while only those are listed.
+    @State private var suggested = FilingCounts()
+    @State private var filing = false
     @State private var depositDesk = DepositDesk()
     @State private var deposits: DepositsRequest?
     /// A positions file or a typed value being brought into an investment account (HoldingsSetup.swift).
@@ -1075,6 +1078,15 @@ struct TransactionsList: View {
                 // Its count is the held rows' until theirs arrive.
                 .heldStill(shown.held || standing != nil)
             }
+            if suggested.suggested > 0 && !selecting {
+                Section {
+                    Notice(text: String(localized: "\(suggested.suggested) of these have a suggested category", locale: .app), tone: "info", icon: "tag.fill",
+                           action: String(localized: "Review")) { filing = true }
+                }
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 10, trailing: 16))
+                .listRowBackground(Color.groupedBackground)
+            }
             if !schedules.isEmpty && !selecting {
                 Section {
                     if scheduledOpen {
@@ -1153,6 +1165,9 @@ struct TransactionsList: View {
         .navigationDestination(isPresented: $depositsOpen) {
             if store.supportsDeposits, let account { DepositPageView(account: account) }
         }
+        // Every account's, so an account's own list doesn't offer it.
+        .filingCounts($suggested, wanted: category == NeedsCategory && target.account.isEmpty && !store.viewOnly)
+        .needsCategorySheet($filing)
         .sheet(item: $depositDesk.form) { DepositFormSheet(request: $0) }
         .sheet(item: $deposits) { request in DepositsReview(request: request) {} }
         .holdingsSetup($holdingsSetup) { connectingBroker = true }
@@ -1700,7 +1715,7 @@ private struct TransactionRow: View, Equatable {
         // Approving is a labelled button under the amount, so it never reads as a second cleared mark.
         if !line.approved && !selecting {
             Button(action: approve) {
-                Label("Approve", systemImage: "checkmark").font(.footnote.weight(.semibold)).labelStyle(.titleAndIcon)
+                Label("Approve", systemImage: "checkmark").font(.footnote.weight(.semibold))
                     .foregroundStyle(Color.urAccent)
                     .padding(.horizontal, 9).frame(minHeight: 26)
                     .background(Color.urAccent.opacity(0.12), in: Capsule())
@@ -1953,6 +1968,7 @@ private struct ScheduleLine: View {
 /// An account's balances above its transactions: working balance (and a card's credit left), cleared and uncleared, and its actions.
 private struct AccountSummary: View {
     @Environment(BudgetStore.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
     var account: JSON
     var reconcile: () -> Void
     var edit: () -> Void
@@ -1968,11 +1984,15 @@ private struct AccountSummary: View {
         // What the account is for, the engine's: its type (an imported one counts), whether it
         // takes a card payment and whether it has loan details.
         let read = AccountsKeep.shared.latest(store)?.account(account.text("id"))
+        let name = account.text("name"), type = AccountTypes.label(read?.type ?? account.text("accountType"))
+        // The bar says the name; one it has to cut short is whole here.
+        let cut = BarTitle.cuts(name)
         VStack(alignment: .leading, spacing: 12) {
-            // The whole name, which the bar may have to cut short, over the type of account it is.
-            VStack(alignment: .leading, spacing: 1) {
-                Text(account.text("name")).font(.headline).lineLimit(2)
-                Text(read.map { AccountTypes.label($0.type) } ?? " ").font(.subheadline).foregroundStyle(Color.secondary)
+            if cut || type != name {
+                VStack(alignment: .leading, spacing: 1) {
+                    if cut { Text(name).font(.headline).lineLimit(2) }
+                    if type != name { Text(type.isEmpty ? " " : type).font(.subheadline).foregroundStyle(Color.secondary) }
+                }
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text("Working balance").font(.footnote).foregroundStyle(Color.secondary)
@@ -2012,11 +2032,13 @@ private struct AccountSummary: View {
     }
 
     /// One of the card's actions: an outlined capsule, its symbol beside its name, as on Android.
+    /// At the accessibility text sizes the name needs the symbol's room.
     private func action(_ title: LocalizedStringKey, _ symbol: String) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).font(.footnote.weight(.semibold))
+            if !typeSize.isAccessibilitySize { Image(systemName: symbol).font(.footnote.weight(.semibold)) }
             Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
         }
+        .padding(.horizontal, 8)
         .foregroundStyle(Color.primary)
         .frame(maxWidth: .infinity, minHeight: 40)
         .overlay { Capsule().strokeBorder(Color.urHairline, lineWidth: 1) }
@@ -2154,11 +2176,12 @@ private struct BulkTextSheet: View {
     var count: Int
     var apply: (String) async throws -> Void
     @State private var value = ""
+    @State private var edits = FormEdits()
 
     var body: some View {
         FormSheet(title: request.operation == "payee" ? String(localized: "Change payee") : String(localized: "Change memo"),
                   confirm: String(localized: "Apply"),
-                  enabled: request.operation == "memo" || !value.trimmingCharacters(in: .whitespaces).isEmpty) {
+                  enabled: request.operation == "memo" || !value.trimmingCharacters(in: .whitespaces).isEmpty, edits: edits) {
             try await apply(value.trimmingCharacters(in: .whitespaces))
         } content: {
             Section {
@@ -2168,6 +2191,7 @@ private struct BulkTextSheet: View {
                 Text("Applies to all \(count) selected transactions. You can undo it.")
             }
         }
+        .notingEdits(edits, .string(value))
         .sheetDetents([.medium])
     }
 }

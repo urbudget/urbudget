@@ -160,6 +160,7 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
     // The statement as the review read it, and the budget it was checked against.
     var reviewed by remember { mutableStateOf<BankStatement?>(null) }
     var previewBudget by remember { mutableStateOf<JSONObject?>(null) }
+    val filing = rememberFiling(previewBudget ?: budget, rows)
     val decisions = remember { mutableStateMapOf<Int, String>() }
     var error by remember { mutableStateOf<String?>(null) }
     // Why the file's lines or the review didn't read: gone once they read again.
@@ -201,7 +202,7 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
 
     // The lines that need attention (or were changed), read again after each change; in the
     // review, its own reading of the file is the statement.
-    LaunchedEffect(session, content, budget) {
+    LaunchedEffect(session, content, budget, languageKey(), AmountPrivacy.hidden) {
         if (session == null || content == null || draft.view == "review") return@LaunchedEffect
         try {
             val reply = vm.ask("bankStatement", read { put("problemsOnly", true) })
@@ -213,10 +214,13 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
     }
 
     // The review, and again whenever the budget or the import changes.
-    LaunchedEffect(draft.view, session, content, budget) {
+    var clearedFor by remember { mutableStateOf<List<Any?>?>(null) }
+    val sourceKey = listOf(draft.view, session, content, budget)
+    LaunchedEffect(draft.view, session, content, budget, languageKey(), AmountPrivacy.hidden) {
         if (draft.view != "review" || session == null || content == null) return@LaunchedEffect
+        val sameSource = clearedFor == sourceKey
         // A review of the import before this change is never the one imported.
-        rows = null; summary = null
+        if (!sameSource) { rows = null; summary = null }
         try {
             val reply = vm.ask("bankImportPreview", read { put("problemsOnly", true) })
             val review = reply.getJSONObject("review")
@@ -224,7 +228,8 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
                 val list = prepareBankReview(review.rows("items"), budget, true, review.optJSONArray("candidateSets"))
                 Triple(list, summarizeBankReview(list), parseStatement(reply.getJSONObject("statement")))
             }
-            rows = prepared.first; summary = prepared.second; reviewed = prepared.third; statement = prepared.third; previewBudget = budget; decisions.clear()
+            rows = prepared.first; summary = prepared.second; reviewed = prepared.third; statement = prepared.third; previewBudget = budget
+            if (!sameSource) { decisions.clear(); clearedFor = sourceKey }
             readError = null
         } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) { readError = failure.message }
     }
@@ -276,12 +281,13 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
         }
         loading = true
         saving = true
+        val mode = filing.mode; val categoryPicks = filing.picks.toMap()
         val imported = rows.orEmpty(); val selected = decisions.toMap(); val accountId = draft.account; val source = previewBudget
         // The account keeps how its own file read for the next one, not how the assistant's did.
         val remember = reviewed?.remember?.takeIf { draft.prepared == null }
         scope.launch {
             try {
-                val choices = withContext(Dispatchers.Default) { bankReviewChoices(imported, selected, true) }
+                val choices = withContext(Dispatchers.Default) { bankReviewChoices(imported, selected, true, mode, categoryPicks) }
                 require(source === vm.state.value.budget) { Words[R.string.bank_budget_changed_review] }
                 val failures = vm.operationFailureEpoch
                 vm.runCommand("bankApply", JSONObject().put("accountId", accountId).put("choices", choices).put("remember", remember ?: JSONObject.NULL)) {
@@ -299,7 +305,10 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
 
     val reviewing = rows
     val view = if (st == null) null else draft.view ?: "lines"
-    LazyFormDialog(stringResource(R.string.import_bank_file), close,
+    // What was decided, given a category or put right in this file; the file alone is chosen again in a tap.
+    val firstRead = remember(draft.sessionId, session != null) { session?.optLong("revision") }
+    val leave = rememberLeave(!saving && (decisions.isNotEmpty() || filing.picks.isNotEmpty() || session?.optLong("revision") != firstRead), close)
+    LazyFormDialog(stringResource(R.string.import_bank_file), leave,
         confirm = if (view == "review") (if (saving) stringResource(R.string.bank_importing) else stringResource(R.string.bank_import_count, "$importing"))
             else stringResource(R.string.common_continue),
         onConfirm = when (view) { null -> null; "review" -> ({ if (!busy) importRows() }); else -> ({ if (!busy) update { it.copy(view = "review") } }) },
@@ -343,7 +352,7 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
                     } }
                     all?.let { bankReviewNotes(it, undecided) }
                     suggestedTransfers(reviewing, decisions, !slow && !saving)
-                    bankReviewRows(reviewing, decisions, !slow && !saving) { index, value -> decisions[index] = value }
+                    bankReviewRows(reviewing, decisions, !slow && !saving, filing) { index, value -> decisions[index] = value }
                 }
             }
             else -> statementLines(st, session, draft, accountName, busy, slow, saving, fixWithAssistant,
@@ -353,6 +362,7 @@ internal fun BankImportDialog(budget: JSONObject, vm: BudgetViewModel, draft: Ba
         }
     }
 
+    FilingPicker(filing, previewBudget ?: budget, vm)
     fixing?.let { line ->
         // Done waits while an earlier change applies, rather than closing with nothing changed.
         LineFixSheet(line, budget, vm, !busy, { fixing = null }) { values ->
@@ -550,7 +560,7 @@ private fun StatementLineItem(line: StatementLine, state: String, tone: androidx
 private fun LineFixSheet(line: StatementLine, budget: JSONObject, vm: BudgetViewModel, enabled: Boolean, close: () -> Unit, save: (Map<String, String>) -> Unit) {
     val values = remember(line.id, line.version) { mutableStateMapOf<String, String>().apply { lineFields.forEach { (field, _) -> put(field, line.fields[field].orEmpty()) } } }
     retainEditorDraft(vm, "importLine", budget, JSONObject(values.toMap()).put("lineId", line.id))
-    FormDialog(stringResource(R.string.bank_fix_line), close, confirm = stringResource(R.string.common_done), onConfirm = { if (enabled) save(values.toMap()) }, enabled = enabled) {
+    FormDialog(stringResource(R.string.bank_fix_line), rememberLeave(changed(values.toMap()), close), confirm = stringResource(R.string.common_done), onConfirm = { if (enabled) save(values.toMap()) }, enabled = enabled) {
         Text(stringResource(R.string.bank_in_the_file, Money.joined(line.cells.filter { it.isNotBlank() }).ifBlank { stringResource(R.string.bank_nothing) }), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         if (line.problem.isNotEmpty()) Notice(line.problem, icon = Icons.Outlined.WarningAmber)
         lineFields.forEach { (field, label) ->

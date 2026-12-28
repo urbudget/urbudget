@@ -38,6 +38,7 @@ impl Estimate {
             by_category: vec![],
             due_date: None,
             count: None,
+            expected: true,
         }
     }
 }
@@ -304,6 +305,53 @@ pub(crate) fn project(
     Ok(out)
 }
 
+/// The savings accounts whose interest goes to an account that has been closed since.
+pub(crate) fn closed_payouts(b: &Budget, today: &str, through: &str) -> Result<Vec<crate::deposits::ClosedPayout>, String> {
+    let mut out = vec![];
+    for p in read(b)?.iter().filter(|_| through > today) {
+        let Some(a) = b.accounts.iter().find(|a| a.id == p.id && !a.archived) else { continue };
+        let Some(t) = p.terms_on(through).filter(|t| t.rate_ppm > 0) else { continue };
+        if let Some(to) = crate::deposits::closed(b, &t.destination) {
+            out.push(crate::deposits::ClosedPayout { account_id: a.id.clone(), name: a.name.clone(), destination: to.name.clone() });
+        }
+    }
+    Ok(out)
+}
+/// The interest already in the register that nobody has matched to a savings account, where that
+/// account's own interest is forecast from its rate: counted as usual income too, it would be
+/// expected twice. In another account it's paid into, only what is named for it or as plain
+/// interest: a bond's or a friend's loan's is income of its own.
+pub(crate) fn unmatched_interest(b: &Budget) -> Result<HashSet<String>, String> {
+    let plans = read(b)?;
+    let open = |id: &str| b.accounts.iter().find(|a| a.id == id && a.kind == AccountKind::Cash && a.on_budget() && !a.archived);
+    let mut earning: HashMap<&str, Vec<&Account>> = HashMap::new();
+    for p in &plans {
+        let (Some(a), Some(t)) = (open(&p.id), p.terms.last()) else { continue };
+        if t.rate_ppm > 0 && open(&t.destination).is_some() {
+            for to in p.terms.iter().map(|t| t.destination.as_str()).chain([p.id.as_str()]) {
+                earning.entry(to).or_default().push(a);
+            }
+        }
+    }
+    if earning.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(b.transactions
+        .iter()
+        .filter(|x| eligible(x) && earning.get(x.account_id.as_str()).is_some_and(|from| from.iter().any(|a| {
+            x.payee == interest_name(a)
+                || is_interest_payee(&x.payee) && (a.id == x.account_id || plain_interest(&x.payee) || x.payee.to_lowercase().contains(&a.name.to_lowercase()))
+        })))
+        .map(|x| x.id.clone())
+        .collect())
+}
+
+/// Interest and nothing that says whose, as a bank writes a savings account's.
+fn plain_interest(payee: &str) -> bool {
+    const WITH: &[&str] = &["savings", "payment", "paid", "credit", "earned", "bank"];
+    ["利息", "利子", "이자"].contains(&payee.trim())
+        || payee.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).all(|w| WITH.contains(&w.to_lowercase().as_str()) || is_interest_payee(w))
+}
 /// Recognizes bank-interest payees across all 14 app languages.
 fn is_interest_payee(payee: &str) -> bool {
     const CJK: &[&str] = &["利息", "利子", "이자"];

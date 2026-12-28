@@ -83,6 +83,18 @@
       "ingresos y costos de inversiones",
       "ingresos y costes de inversiones"
     ],
+    "report.savings.balances": [
+      "ahorros",
+      "informe de ahorros",
+      "cuentas de ahorro",
+      "intereses de los ahorros",
+      "depósitos a plazo"
+    ],
+    "report.savings.liquidity": [
+      "liquidez",
+      "dinero que puedo gastar ahora",
+      "dinero bloqueado en depósitos"
+    ],
     "report.forecast.forecast": [
       "proyección",
       "qué viene",

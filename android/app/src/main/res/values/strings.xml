@@ -417,7 +417,6 @@
     <string name="fold_side_title">This side is for what you open</string>
     <string name="fold_side_detail">A category, the assistant or a new transaction opens here, clear of the fold.</string>
     <string name="transaction_unsaved_title">Discard your changes?</string>
-    <string name="transaction_unsaved_message">This transaction has changes that aren\'t saved.</string>
     <string name="transaction_unsaved_discard">Discard</string>
     <string name="transaction_unsaved_keep">Keep editing</string>
     <string name="bulk_categorize">Categorize %1$s</string>
@@ -487,11 +486,9 @@
         <item quantity="one">Edit %1$s transaction</item>
         <item quantity="other">Edit %1$s transactions</item>
     </plurals>
-    <string name="bulk_change">Change</string>
     <string name="bulk_cleared_status">Cleared status</string>
     <string name="bulk_duplicate">Duplicate</string>
     <string name="bulk_duplicate_help">Makes a copy of each selected transaction.</string>
-    <string name="bulk_delete_confirm">Delete the selected transactions and both transfer sides</string>
 
     <!-- Budget: categories, groups, targets -->
     <!-- After an amount, for a loan's linked target whose earliest unpaid installment's date has gone by; %1$s is that date ("November 28th"). -->
@@ -523,14 +520,7 @@
     <string name="month_back_to">Back to %1$s</string>
     <string name="month_previous">Previous month</string>
     <string name="month_next">Next month</string>
-    <string name="future_assigned">Assigned to future months: %1$s.</string>
-    <string name="future_short_by">%1$s is short by %2$s.</string>
     <string name="future_move_back">Move money back from a future month.</string>
-    <string name="future_held_back">It\'s set aside for then, so it isn\'t in this month\'s Unassigned.</string>
-    <plurals name="needs_category_notice">
-        <item quantity="one">%1$s transaction needs a category. %2$s counts as overspending until it has one.</item>
-        <item quantity="other">%1$s transactions need a category. %2$s counts as overspending until they have one.</item>
-    </plurals>
     <string name="budget_empty_title">Start your plan</string>
     <string name="budget_empty_detail">Create categories for bills, everyday spending, and the things you’re saving for.</string>
     <string name="category_add">Add category</string>
@@ -549,7 +539,6 @@
     <string name="arrange_no_categories">No categories</string>
     <string name="arrange_hidden_note">Hidden categories keep their places.</string>
     <string name="arrange_saved">Arranged the categories.</string>
-    <string name="arrange_discard_message">Your new arrangement isn\'t saved.</string>
     <string name="arrange_reorder_groups">Reorder groups</string>
     <string name="arrange_drag_named">Drag to move %1$s</string>
     <string name="arrange_clear">Clear</string>
@@ -578,10 +567,6 @@
     <string name="unassigned_tap_to_assign">Tap to assign</string>
     <string name="unassigned_over_assigned">More is assigned than you have</string>
     <string name="unassigned_all_assigned">All of it is assigned</string>
-    <plurals name="overspent_categories">
-        <item quantity="one">Overspent category</item>
-        <item quantity="other">Overspent categories</item>
-    </plurals>
     <string name="common_show">Show</string>
     <string name="common_expand_all">Expand all</string>
     <string name="common_collapse_all">Collapse all</string>
@@ -1077,7 +1062,6 @@
     <string name="report_lead_more">On average, you\'re spending more than you make.</string>
     <string name="report_lead_less">On average, you\'re spending less than you make.</string>
     <string name="report_forecast">Forecast</string>
-    <string name="report_known_only">Known Transactions Only</string>
     <plurals name="report_chart_forecast">
         <item quantity="one">Forecast balance of budget accounts for the next %1$s month</item>
         <item quantity="other">Forecast balance of budget accounts for the next %1$s months</item>
@@ -1695,7 +1679,6 @@
     <string name="bank_currency_differs">This bank account uses a different currency.</string>
     <string name="bank_budget_account">Budget account</string>
     <string name="bank_first_import">First import from</string>
-    <string name="bank_reverse_signs">Reverse bank amount signs</string>
     <string name="bank_history_note">Up to one year of history, downloaded in 45-day windows. Each window uses one request.</string>
     <string name="bank_unlink">Unlink account</string>
     <string name="bank_review_title">Review bank activity</string>
@@ -1955,9 +1938,7 @@
     <string name="ynab_dmy">Day / month / year</string>
     <string name="ynab_ymd">Year / month / day</string>
     <string name="ynab_preview">Preview file import</string>
-    <string name="ynab_replace_note">Replacing this budget keeps the previous budget for recovery.</string>
     <string name="ynab_budget_changed">Your budget changed. Preview these files again.</string>
-    <string name="ynab_accept_replace">Accept preview and replace</string>
     <!-- YNAB's figure (%1$s), then the one the shared engine calculated (%2$s). -->
     <string name="ynab_difference_values">YNAB %1$s · Calculated %2$s</string>
 
@@ -2192,19 +2173,17 @@
     <string name="sms_title">Bank messages</string>
     <string name="sms_detail">Turn bank texts into transactions</string>
     <string name="sms_intro_title">Turn bank texts into transactions</string>
-    <string name="sms_intro">UrBudget collects the texts your bank sends to this phone. Your assistant reads them and prepares the transactions, and you check them before anything is added. SMS and text-only MMS are read; RCS chat messages aren’t.</string>
-    <string name="sms_disclosure">To turn your bank’s messages into transactions, UrBudget sends messages from the senders you choose to the AI provider of the assistant you connect: when you open Bank messages, as they arrive if you turn that on, and when you ask your assistant about them.\n\nFor that, UrBudget needs SMS access to list senders and to collect messages from the ones you choose, including while the app is closed. Android grants access to all texts; UrBudget keeps only messages from your chosen senders.\n\nOnly the transactions you add become part of your budget and optional sync.</string>
+    <string name="sms_intro">UrBudget reads the texts your bank sends to this phone and prepares the transactions. You check them before anything is added. SMS and text-only MMS are read; RCS chat messages aren’t.</string>
+    <string name="sms_disclosure">"AI is optional. With your permission, UrBudget can send selected senders’ messages to your AI provider when you open Bank messages, when new texts arrive if enabled, or when you ask the assistant.\n\nFor that, UrBudget needs SMS access to list senders and to collect messages from the ones you choose, including while the app is closed. Android grants access to all texts; UrBudget keeps only messages from your chosen senders.\n\nOnly the transactions you add become part of your budget and optional sync."</string>
     <string name="sms_allow">Allow SMS access</string>
     <string name="sms_open_settings">Open app settings</string>
     <string name="sms_not_now">Not now</string>
     <string name="sms_permission_needed">SMS access is off. Allow it in app settings to choose senders and read their messages.</string>
     <string name="sms_receive_needed">New messages can’t be collected in the background yet. Allow SMS access, or open this page to catch up.</string>
     <string name="sms_read_failed">Messages couldn’t be read. Check SMS access and try again.</string>
-    <string name="sms_connect_assistant">Your assistant reads these messages. Connect one in More → Assistant first.</string>
-    <string name="sms_open_assistant">Open Assistant</string>
-    <string name="sms_assistant_unknown">Couldn’t check your assistant’s connection.</string>
+    <string name="sms_connect_assistant">Connect an assistant in More → Assistant to use this. Until then, messages are read on this phone.</string>
     <string name="sms_choose_bank_title">Choose your bank’s senders</string>
-    <string name="sms_choose_bank_detail">Pick the names your bank texts you from. Only their messages are collected, and your assistant reads them to prepare transactions.</string>
+    <string name="sms_choose_bank_detail">Pick the names your bank texts you from. Only their messages are collected.</string>
     <string name="sms_choose_senders">Choose senders</string>
     <string name="sms_senders">Senders</string>
     <string name="sms_sender_help">Choose the names your bank texts you from. Only their messages are collected. Removing a sender deletes its waiting messages from UrBudget.</string>
@@ -2328,16 +2307,11 @@
     <string name="sms_card">Ending in %1$s</string>
     <string name="sms_account_gone">Account no longer open</string>
     <string name="sms_forget">Forget</string>
-    <string name="sms_sending">Sending to your assistant</string>
-    <string name="sms_sending_allowed">Allowed without asking</string>
-    <string name="sms_revoke_title">Ask before sending again?</string>
-    <string name="sms_revoke_detail">Next time you prepare messages, UrBudget asks before sending them to your assistant.</string>
-    <string name="sms_revoke">Ask again</string>
     <string name="sms_stop">Stop and clear messages</string>
     <string name="sms_stop_detail">Stop collecting for this budget and remove its messages, review, remembered cards, senders and sending permission from this phone. Transactions you added and the texts in your messaging app stay as they are.</string>
     <string name="sms_send_title">Send to your assistant?</string>
-    <string name="sms_send_notice">UrBudget sends messages from your chosen senders to %1$s when it reads them: when you open Bank messages, and as they arrive if you turn that on.\n\nSent with them:\n• Your account and category names\n• How you’ve categorized payees\n• The transfers you’ve made between your accounts in the last year, with the latest amount\n• Verification-code texts that say what a payment was for, with the code hidden\n\nThey aren’t saved in your assistant chats, and the provider’s own data settings apply.\n\nWhen you ask your assistant about bank texts, it can also search texts from your chosen senders on this phone, and what it finds is kept in that chat until you delete it.\n\nNothing is added to your budget until you review it.</string>
-    <string name="sms_send_later">UrBudget won’t ask again for this assistant. To be asked again, open Sending to your assistant in Bank messages.</string>
+    <string name="sms_send_notice">"UrBudget sends messages from your chosen senders to %1$s when it reads them: when you open Bank messages, and as they arrive if you turn that on.\n\nSent with them:\n• Your account and category names\n• How you’ve categorized payees\n• The transfers you’ve made between your accounts in the last year, with the latest amount\n\nThey aren’t saved in your assistant chats, and the provider’s own data settings apply.\n\nWhen you ask your assistant about bank texts, it can also search texts from your chosen senders on this phone, and what it finds is kept in that chat until you delete it.\n\nNothing is added to your budget until you review it."</string>
+    <string name="sms_send_later">UrBudget won’t ask again for this assistant. You can turn this off in Bank messages.</string>
     <string name="sms_send_confirm">Send to %1$s</string>
     <string name="sms_default_model">its default model</string>
     <string name="sms_review_title">Review</string>
@@ -2513,7 +2487,7 @@
     </plurals>
     <string name="sms_from_template">Read by a template on this phone and checked by your assistant.</string>
     <string name="sms_templates_title">Learned formats</string>
-    <string name="sms_templates_none">None yet: your assistant writes them as it reads</string>
+    <string name="sms_templates_none">No learned formats yet</string>
     <plurals name="sms_templates_count">
         <item quantity="one">%1$s format</item>
         <item quantity="other">%1$s formats</item>
@@ -2521,11 +2495,11 @@
     <!-- How often the assistant confirmed a template's reading unchanged: "98% confirmed in review". -->
     <string name="sms_templates_confirmed">%1$s%% confirmed in review</string>
     <string name="sms_templates_forget_title">Forget learned formats?</string>
-    <string name="sms_templates_forget_detail">Your assistant will read every format in full again, and learn them again as it reads.</string>
+    <string name="sms_templates_forget_detail">Forget these formats and learn them again from future texts?</string>
     <string name="sms_templates_forget">Forget</string>
     <string name="sms_templates_forget_one">Forget this format</string>
     <string name="sms_templates_forget_all">Forget all formats</string>
-    <string name="sms_templates_help">Formats your assistant wrote as it read. Texts in them are read on this phone first and checked by your assistant, which reads only new formats in full. Formats it skips stay on this phone once it has confirmed them enough.</string>
+    <string name="sms_templates_help">Learned from your corrections and from what your assistant reads. Messages in these formats are read on this phone.</string>
     <!-- %1$s is a sender: "YourBank seems to have changed how it writes…". -->
     <string name="sms_templates_drifting">%1$s seems to have changed how it writes: many of its latest texts are in new formats. Your assistant reads them in full and learns them.</string>
     <string name="sms_templates_trusted">Stays on this phone</string>
@@ -2537,8 +2511,8 @@
     <!-- Under a transaction a template read: "This format's readings were confirmed 98% of the time." -->
     <string name="sms_template_accuracy">This format\'s readings were confirmed %1$s%% of the time.</string>
     <plurals name="sms_kept_on_phone">
-        <item quantity="one">%1$s skipped on this phone without sending</item>
-        <item quantity="other">%1$s skipped on this phone without sending</item>
+        <item quantity="one">%1$s message processed on this phone</item>
+        <item quantity="other">%1$s messages processed on this phone</item>
     </plurals>
     <string name="sms_needs_account">Choose an account</string>
     <string name="sms_needs_transfer">Choose the other account</string>
@@ -2838,7 +2812,6 @@
         <item quantity="one">Categorize these %2$s of the %1$s new transactions in %3$s.</item>
         <item quantity="other">Categorize these %2$s of the %1$s new transactions in %3$s.</item>
     </plurals>
-    <string name="assistant_cover">Cover with the assistant</string>
     <string name="assistant_cover_prompt">Cover my overspent categories this month.</string>
     <!-- Said once a bank file, or a bank sync, has added transactions. -->
     <plurals name="bank_imported_review">
@@ -4800,8 +4773,6 @@
     <string name="library_recover_by_tapping">Tap to recover your saved work as a separate copy.</string>
     <string name="library_review_saved_work">Review saved work</string>
     <string name="no_unfinished_edits">No unfinished edits.</string>
-    <string name="deposit_accessible_cash">Accessible Cash</string>
-    <string name="deposit_actual_profit_of_each_certificate">Actual profit of each certificate</string>
     <string name="deposit_add_each_deposit_your_bank_is_holding_to">Add each deposit your bank is holding to see when it matures and what it earns.</string>
     <string name="deposit_add_interest_rate">Add interest rate</string>
     <string name="deposit_add_its_interest_rate_to_see_the_next">Add its interest rate to see the next payment and what to expect over a year.</string>
@@ -4810,7 +4781,6 @@
     <string name="deposit_amount_isnt_in_a_certificate">%1$s isn\'t in a certificate</string>
     <string name="deposit_amount_locked">%1$s locked</string>
     <string name="deposit_amount_moved_here_on_date_isnt_in_a">%1$s moved here on %2$s isn\'t in a certificate yet.</string>
-    <string name="deposit_amount_not_linked">%1$s not linked</string>
     <string name="deposit_amount_on_budget">%1$s on budget</string>
     <string name="deposit_amount_short_of_whats_locked">%1$s short of what\'s locked</string>
     <string name="deposit_amount_to_go_of_target">%1$s to go of %2$s</string>
@@ -4824,7 +4794,6 @@
     <string name="deposit_categories_with_locked_money">Categories with Locked Money</string>
     <string name="deposit_certificates">Certificates</string>
     <string name="deposit_checking_savings_and_cash_accounts">Checking, savings and cash accounts</string>
-    <string name="deposit_combined_credit">Combined credit</string>
     <string name="deposit_coming_up">Coming Up</string>
     <string name="deposit_decide_at_maturity">Decide at maturity</string>
     <string name="deposit_deposit_profit">Deposit profit</string>
@@ -4853,7 +4822,6 @@
     <string name="deposit_locked_in_certificates">Locked in Certificates</string>
     <string name="deposit_matures">Matures</string>
     <string name="deposit_net_earnings">Net Earnings</string>
-    <string name="deposit_new_deposits">New Deposits</string>
     <string name="deposit_next_interest">Next Interest</string>
     <string name="deposit_next_maturity">Next Maturity</string>
     <string name="deposit_next_payment_date_about_amount">Next payment %1$s: about %2$s</string>
@@ -4886,7 +4854,6 @@
     <string name="deposit_the_certificates_come_to_amount_more_than">The certificates come to %1$s more than this account holds.</string>
     <string name="deposit_the_rest_of_this_report_covers_investment">The rest of this report covers investment accounts only.</string>
     <string name="deposit_total_balance">Total Balance</string>
-    <string name="deposit_use_existing_balance">Use existing balance</string>
     <string name="deposit_what_are_you_saving_for">What are you saving for?</string>
     <string name="deposit_interest_and_goals">Interest and Goals</string>
     <string name="deposit_locked">Locked</string>
@@ -4905,7 +4872,127 @@
     <string name="deposit_savings">Savings</string>
     <string name="unfinished_edits">Unfinished edits</string>
     <string name="account_status_closed">closed</string>
-    <string name="review_title_save">Save this change?</string>
     <string name="unassigned_covers_all">Enough for every target, with %1$s left over</string>
     <string name="unassigned_covers_part">Covers %1$s of the %2$s still needed</string>
+    <string name="filing_ask">Suggest categories for these purchases. Use my previous choices and flag uncertain suggestions. Do not approve transactions.</string>
+    <string name="filing_price">Similar amount</string>
+    <string name="filing_suggested">Suggested</string>
+    <string name="categorized_transactions">Categorized %1$s.</string>
+    <string name="filing_account">Same account</string>
+    <string name="filing_all_done">Every purchase has a category</string>
+    <string name="filing_ask_help">Opens the assistant with these purchases. Nothing is sent until you press Send.</string>
+    <plurals name="filing_have_suggestion">
+        <item quantity="one">%1$s of these has a suggested category</item>
+        <item quantity="other">%1$s of these have a suggested category</item>
+    </plurals>
+    <string name="filing_newest">Showing the newest %1$s of %2$s.</string>
+    <string name="filing_none">No suggestion</string>
+    <string name="filing_open_detail">See what your past purchases suggest, and choose the rest</string>
+    <string name="filing_rule">From your payee rule</string>
+    <plurals name="filing_same_times">
+        <item quantity="one">Same as the last %1$s time</item>
+        <item quantity="other">Same as the last %1$s times</item>
+    </plurals>
+    <plurals name="filing_save">
+        <item quantity="one">Categorize %1$s purchase</item>
+        <item quantity="other">Categorize %1$s purchases</item>
+    </plurals>
+    <plurals name="filing_some_times">
+        <item quantity="one">%1$s of the last %2$s time</item>
+        <item quantity="other">%1$s of the last %2$s times</item>
+    </plurals>
+    <string name="filing_suggest">Suggest categories</string>
+    <string name="filing_suggest_help">From what you chose for the same payee before. Payee rules always come first.</string>
+    <plurals name="filing_use_more">
+        <item quantity="one">Use for %1$s more from this payee</item>
+        <item quantity="other">Use for %1$s more from this payee</item>
+    </plurals>
+    <string name="filing_last_time">Same as last time</string>
+    <string name="sms_read_here">Read on this phone</string>
+    <string name="sms_read_local">Read on this phone, not sent to your assistant.</string>
+    <string name="sms_reading_local">Reading your messages on this phone</string>
+    <string name="sms_use_assistant">Read with your assistant</string>
+    <string name="sms_use_assistant_help">It can read new formats and check unclear amounts. When this is off, messages are read on this phone and nothing is sent.</string>
+    <string name="review_title_save">Save this change?</string>
+    <string name="bank_backfill">Check older activity</string>
+    <string name="bank_backfill_help">The next sync goes back to this day. Transactions already in your budget are skipped.</string>
+    <string name="bank_estimate">Estimated opening balance</string>
+    <string name="bank_have_account">An account you have</string>
+    <string name="bank_latest">Latest: %1$s</string>
+    <string name="bank_no_balance">Balance unavailable. Create the account manually or try again.</string>
+    <plurals name="bank_preview_cost">
+        <item quantity="one">Uses %1$s request to SimpleFIN.</item>
+        <item quantity="other">Uses %1$s requests to SimpleFIN.</item>
+    </plurals>
+    <string name="bank_preview_help">See the opening balance before anything is added.</string>
+    <string name="bank_resumed">Your earlier choices are back.</string>
+    <string name="bank_retained">Account links and imported transactions stay in your budget. Remove the bank at SimpleFIN Bridge to stop its access.</string>
+    <string name="bank_unlink_help">Its budget account keeps the transactions already imported. Downloads stop bringing in this bank account.</string>
+    <string name="bank_reverse_help">Reverse the signs for a card whose purchases arrive as money in.</string>
+    <string name="bank_synced_through">Synced through %1$s; the next download starts a week before that.</string>
+    <string name="bank_unlink_title">Unlink %1$s?</string>
+    <plurals name="needs_counts_as_overspending">
+        <item quantity="one">%1$s counts as overspending until it has one.</item>
+        <item quantity="other">%1$s counts as overspending until they have one.</item>
+    </plurals>
+    <string name="unassigned_later_months">%1$s is set aside for later months</string>
+    <string name="needs_to_cover">%1$s to cover</string>
+    <string name="needs_month_short">%1$s is short by %2$s</string>
+    <plurals name="bulk_applies">
+        <item quantity="one">Applies to the selected transaction. You can undo it.</item>
+        <item quantity="other">Applies to all %1$s selected transactions. You can undo it.</item>
+    </plurals>
+    <string name="bulk_approved">Approved %1$s.</string>
+    <string name="bulk_memo_empty">Leave it empty to clear the memo.</string>
+    <string name="bulk_change_memo">Change memo</string>
+    <string name="bulk_change_payee">Change payee</string>
+    <string name="bulk_duplicated">Duplicated %1$s.</string>
+    <string name="transactions_approve_all">Approve all</string>
+    <string name="account_import">Import</string>
+    <string name="ynab_add_budget">Add as a new budget</string>
+    <string name="ynab_created">Created “%1$s” from YNAB\'s export and opened it.</string>
+    <string name="ynab_replace_message">Everything in this budget is replaced by the YNAB export. You can undo it.</string>
+    <string name="ynab_import_named">Import “%1$s”</string>
+    <string name="ynab_replace_title">Replace this budget?</string>
+    <string name="ynab_replace_this">Replace this budget…</string>
+    <string name="ynab_replace_with">Replace with “%1$s”</string>
+    <string name="bill_lead_three">3 days before</string>
+    <string name="bill_still_needs">%1$s. It still needs %2$s.</string>
+    <string name="bill_reminders">Bill reminders</string>
+    <plurals name="bills_due_three">
+        <item quantity="one">%1$s bill due in 3 days</item>
+        <item quantity="other">%1$s bills due in 3 days</item>
+    </plurals>
+    <plurals name="bills_due_today">
+        <item quantity="one">%1$s bill due today</item>
+        <item quantity="other">%1$s bills due today</item>
+    </plurals>
+    <plurals name="bills_due_tomorrow">
+        <item quantity="one">%1$s bill due tomorrow</item>
+        <item quantity="other">%1$s bills due tomorrow</item>
+    </plurals>
+    <string name="repeating_found">Found in your transactions</string>
+    <string name="bill_still_needs_money">It still needs money.</string>
+    <string name="bill_due_three">%1$s is due in 3 days</string>
+    <string name="bill_due_today">%1$s is due today</string>
+    <string name="bill_due_tomorrow">%1$s is due tomorrow</string>
+    <string name="bills_in_all">%1$s. %2$s in all.</string>
+    <string name="repeating_next">next %1$s</string>
+    <string name="bill_lead_day">On the day</string>
+    <string name="bill_reminders_help">One notification a day at most, for the budget that\'s open.</string>
+    <string name="repeating_found_help">Payments that repeat and aren\'t scheduled yet.</string>
+    <string name="bill_lead_before">The day before</string>
+    <string name="repeating_was">was %1$s</string>
+    <string name="bill_lead_off">Off</string>
+    <string name="deposit_use_existing_balance">Add one already in this balance</string>
+    <string name="deposit_amount_not_linked">%1$s not in a category</string>
+    <string name="deposit_accessible_cash">Cash you can spend now</string>
+    <string name="forecast_closed_payout">%1$s pays into %2$s, which is closed, so its money is missing here.</string>
+    <string name="deposit_new_certificates">New certificates</string>
+    <string name="deposit_combined_credit">One payment for several</string>
+    <string name="report_known_only">Only what\'s scheduled</string>
+    <string name="deposit_profit_paid_on_each">Profit paid on each</string>
+    <string name="bank_reverse_signs">Purchases arrive as money in</string>
+    <string name="category_usage_savings_goals">Savings goals</string>
+    <string name="account_type_term_deposit_one">Term deposit</string>
 </resources>

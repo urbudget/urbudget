@@ -83,6 +83,8 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) takeSyncLink(intent)
         // Debug builds: `--ez reminderNow true` shows the weekly check-in's reminder now, to see it and where it leads.
         if (BuildConfig.DEBUG && intent?.getBooleanExtra("reminderNow", false) == true) WeeklyReminder.showNow(applicationContext)
+        // `--ez billsNow true` shows today's bills' reminder, if a bill is due on the day chosen (the day before while they're off).
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("billsNow", false) == true) lifecycleScope.launch { runCatching { BillReminders.showNow(applicationContext) } }
         // Debug builds: `am start -S --el slowPages 1500` makes every page load that much slower, to see a slow one;
         // `--es failPages bank:status,ibkr` (or "all") makes the first load of those pages fail, to see a failure and its Try again.
         intent?.let(::debugPageTiming)
@@ -165,6 +167,7 @@ class MainActivity : AppCompatActivity() {
         // The weekly check-in's reminder, when it's on, has the right one waiting (WeeklyReminder.kt): after
         // an update or a restore, or leave to notify given in Settings meanwhile. Off, none waits.
         WeeklyReminder.ensure(applicationContext)
+        BillReminders.ensure(applicationContext)
         // The widgets: written again, their midnight redraw kept booked, the weekly note asked for when it's due.
         app.urbudget.nativeapp.widgets.WidgetRefresher.request(applicationContext)
         lifecycleScope.launch(Dispatchers.IO) {

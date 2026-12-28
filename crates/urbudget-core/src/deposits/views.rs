@@ -8,9 +8,9 @@ fn label(mode: &str) -> &'static str {
         "excludeBudget" => tr("Exclude from budget"),
         "link" => tr("Link category"),
         "unlink" => tr("Unlink category"),
-        "batch" => tr("Combined credit"),
+        "batch" => tr("One payment for several"),
         "open" => tr("Open certificate"),
-        "existing" => tr("Use existing balance"),
+        "existing" => tr("Add one already in this balance"),
         "edit" => tr("Edit terms"),
         "payout" => tr("Record profit"),
         "partial" => tr("Partial withdrawal"),
@@ -121,6 +121,11 @@ fn total(t: &Term, mode: &str) -> Value {
 fn display(n: Option<i64>) -> String {
     n.map(decimal).unwrap_or_default()
 }
+/// The rate as the form holds it: two decimals, or up to four where the bank quotes them.
+fn rate_text(t: &Term) -> Option<String> {
+    let ppm = t.rate_ppm()?;
+    Some(if ppm % 100 == 0 { decimal(ppm / 100) } else { crate::savings::percent(ppm) })
+}
 pub fn form(b: &Budget, p: &Value) -> Result<Value, String> {
     build(b, p).map(expand)
 }
@@ -180,6 +185,8 @@ fn build(b: &Budget, p: &Value) -> Result<Value, String> {
         params["id"] = json!(t.id);
         params["revision"] = json!(revision(t))
     }
+    // Ended before its day, a certificate rarely pays what it would have by then: the bank says.
+    let early = term.filter(|t| (renewing || mode == "redeem") && on < t.maturity);
     // What the bank did on a day that has come is recorded on that day unless they say otherwise.
     let mut date = term
         .filter(|_| renewing || matches!(mode, "redeem" | "payout"))
@@ -191,7 +198,7 @@ fn build(b: &Budget, p: &Value) -> Result<Value, String> {
     let mut profit = display(term.and_then(|t| {
         if mode == "payout" {
             t.projections().first().map(|r| r.1)
-        } else if mode == "partial" {
+        } else if mode == "partial" || early.is_some() {
             None
         } else {
             t.outstanding()
@@ -489,7 +496,7 @@ fn build(b: &Budget, p: &Value) -> Result<Value, String> {
         fields.push(field(
             "rate",
             tr("Annual rate (%)"),
-            &display(term.filter(|_| editing).and_then(|t| t.rate)),
+            &term.filter(|_| editing).and_then(rate_text).unwrap_or_default(),
             "percent",
         ));
         fields.push(more(field(
@@ -529,6 +536,9 @@ fn build(b: &Budget, p: &Value) -> Result<Value, String> {
     if let Some(t) = term {
         form["term"] = json!({"reference":t.reference,"name":name(t),"principal":t.remaining()});
         form["total"] = total(t, mode);
+    }
+    if early.is_some() {
+        form["message"] = json!(tr("This certificate hasn't matured yet. Enter the profit the bank actually paid: ending it early often costs part of it."));
     }
     Ok(form)
 }

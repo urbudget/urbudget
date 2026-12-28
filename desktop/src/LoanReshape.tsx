@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Plus, X } from "lucide-react";
 import { api } from "./bridge";
 import { Modal } from "./forms";
+import { CancelButton, Unsaved } from "./Unsaved";
 import { CategoryPicker, usePageData } from "./ui";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { useLoanActions } from "./Planning";
@@ -102,6 +103,7 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
   const removed = preview?.section?.transactions?.filter((x) => x.after === null).length ?? 0;
   return (
     <Modal title={t("Review payment lines")} close={close} className="loan-reshape">
+      <Unsaved draft={[lines.map(({ component, amount, category }) => [component, amount, category]), replaces && [...replaces]]} />
       {first.error && <p className="form-error" role="alert">{first.error}</p>}
       {setup && (
         <>
@@ -190,9 +192,7 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
-        <button type="button" className="secondary" disabled={busy} onClick={close}>
-          {t("Cancel")}
-        </button>
+        <CancelButton disabled={busy} />
         <button className="primary" disabled={busy || !preview || !actions?.change} onClick={() => void save()}>
           {t("Save")}
         </button>
@@ -262,6 +262,7 @@ export function LoanStatement({ budget, transactionId, loanAccountId, close }: {
   };
   return (
     <Modal title={t("Split the lender's charge")} close={close}>
+      <Unsaved draft={[due, parts, replaces && [...replaces]]} />
       {first.error && <p className="form-error" role="alert">{first.error}</p>}
       {setup && (
         <>
@@ -310,7 +311,7 @@ export function LoanStatement({ budget, transactionId, loanAccountId, close }: {
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
-        <button type="button" className="secondary" disabled={busy} onClick={close}>{t("Cancel")}</button>
+        <CancelButton disabled={busy} />
         <button className="primary" disabled={busy || !preview || !actions?.change} onClick={() => void save()}>{t("Save")}</button>
       </div>
     </Modal>

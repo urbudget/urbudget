@@ -110,7 +110,7 @@ private fun FormatGuess(format: SetupFormat, modifier: Modifier = Modifier, chan
 internal fun NewBudgetForm(draft: SetupDraft, title: String, confirm: String, close: () -> Unit, note: String? = null, done: (SetupDraft) -> Unit) {
     var name by remember { mutableStateOf(draft.name) }
     var format by remember { mutableStateOf(draft.format) }
-    FormDialog(title, close, confirm, { done(draft.copy(name = name.trim(), format = format)) }, enabled = name.isNotBlank()) {
+    FormDialog(title, rememberLeave(changed(name, format), close), confirm, { done(draft.copy(name = name.trim(), format = format)) }, enabled = name.isNotBlank()) {
         Field(name, { name = it.take(200) }, stringResource(R.string.budget_name))
         FormatFields(format, { format = it })
         note?.let { Text(it, color = ur.muted, style = MaterialTheme.typography.bodySmall) }

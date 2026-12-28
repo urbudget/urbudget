@@ -360,9 +360,15 @@ struct BankLinkStart: Equatable {
     var flip = false
 
     /// `linked` is the budget account linked to the bank account, when one is.
-    init(linked: JSON?, today: String) {
+    /// One that isn't linked starts on the account of the bank account's own name, when just one
+    /// of `accounts` has it and no bank account fills that one yet.
+    init(linked: JSON?, today: String, name: String = "", accounts: [JSON] = []) {
         from = Dates.addDays(today, -30)
-        guard let linked else { return }
+        guard let linked else {
+            let same = accounts.filter { !$0.flag("archived") && $0["simplefin"].isNull && $0.text("name").localizedCaseInsensitiveCompare(name) == .orderedSame }
+            if same.count == 1 { account = same[0].text("id") }
+            return
+        }
         account = linked.text("id")
         let link = linked["simplefin"]
         // A link whose first day doesn't read starts from the last 30 days too.

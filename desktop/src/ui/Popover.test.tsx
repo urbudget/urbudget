@@ -133,3 +133,26 @@ it("takes the click that closes a menu, so it doesn't act on what's under it", (
     done();
   }));
 });
+
+it("opens beside its anchor when it's too tall for above and below, and stays there", () => {
+  let tall = 500;
+  const button = new DOMRect(500, 400, 60, 30);
+  const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => button);
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => tall);
+  try {
+    render(<Example />);
+    fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+    const panel = screen.getByRole("dialog");
+    // 768 high: 338 left below, 400 above.
+    expect([panel.style.left, panel.style.top]).toEqual(["564px", "260px"]);
+    tall = 200;
+    fireEvent(window, new Event("resize"));
+    expect([panel.style.left, panel.style.top]).toEqual(["564px", "400px"]);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+    expect([screen.getByRole("dialog").style.left, screen.getByRole("dialog").style.top]).toEqual(["500px", "434px"]);
+  } finally {
+    for (const spy of [rects, width, height]) spy.mockRestore();
+  }
+});

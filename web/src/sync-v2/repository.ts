@@ -99,6 +99,34 @@ export function checkSequence(row: Installation | null, sequence: string, digest
   return null;
 }
 
+// A reservation survives a lost response and competing private snapshot saves.
+// Restore, reset and deletion invalidate it by construction. A reservation
+// cannot authorize a lifecycle command, a different file or a shared write.
+const reserved = `h.upgrade_scope=json_array(h.key_generation,$epoch,h.incarnation)`;
+export async function upgradeReservations(db: D1Database, user: string, epoch: string) {
+  return (await statement(db, `SELECT h.budget_id AS budgetId,h.incarnation
+    FROM sync_heads_v2 h WHERE h.user_id=$user AND h.state='active' AND ${reserved}
+      AND json_extract(h.payload,'$.context.writer') IS NULL`, {user,epoch}).all()).results;
+}
+export async function reserveUpgrade(env: Env, user: string, id: string, budget: string, incarnation: string, generation: string, epoch: string) {
+  requirePublication(env, "update");
+  const result = await statement(env.DB, `UPDATE sync_heads_v2 AS h
+    SET upgrade_scope=json_array($generation,$epoch,$incarnation)
+    WHERE h.user_id=$user AND h.budget_id=$budget AND h.state='active'
+      AND h.incarnation=$incarnation AND h.key_generation=$generation
+      AND json_extract(h.payload,'$.context.writer') IS NULL
+      AND EXISTS(SELECT 1 FROM sync_accounts_v2 a WHERE a.user_id=$user AND a.protocol=2
+        AND a.key_generation=$generation AND a.catalog_epoch=$epoch)
+      AND EXISTS(SELECT 1 FROM sync_installations_v2 WHERE user_id=$user AND installation_id=$id
+        AND updated=1 AND status='active' AND cut_off=0)
+      AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user)
+      AND NOT EXISTS(SELECT 1 FROM sync_readers r JOIN sync_budget_identities i USING(budget_uid)
+        WHERE r.user_id=$user AND r.alias=$budget AND i.key_epoch>0)
+      AND ${entitlement}
+      AND ($policy IN ('budget','1') OR ($policy='updated' AND NOT ${waiting}))`,
+    {user,id,budget,incarnation,generation,epoch,policy:env.SYNC_EFFECTS_ENABLED ?? "0",at:now()}).run();
+  if (result.meta.changes !== 1) throw new ApiError(409, "upgrade_unavailable", "Sync this budget before using this feature.");
+}
 const newFormat = `json_extract(h.payload,'$.context.writer') IN ('effects-1','effects-base-1')`;
 // Promotion is irreversible per budget. Only a positive capability, retirement
 // or key reset releases a registration. Neither elapsed time nor a different
@@ -196,10 +224,13 @@ function decision(m: Manifest, commit: boolean) {
           // During on-demand rollout only a real private save may start a
           // stream. Neither maintenance nor a lifecycle operation may move it.
           // Keep registration and parent checks in both atomic decisions.
+          const reservation = m.kind === "update"
+            ? ` OR EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=$user AND h.budget_id=$budget
+                 AND h.incarnation=$incarnation AND ${reserved})` : "";
           const onDemand = m.kind === "create" || m.kind === "update"
             ? ` OR ($effects='budget' AND EXISTS(SELECT 1 FROM sync_installations_v2
                 WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated=1))` : "";
-          checks += ` WHEN NOT ($effects='1' OR ($effects='updated' AND NOT ${waiting})${onDemand}) AND NOT ${promoted} THEN 'activation_disabled'`;
+          checks += ` WHEN NOT ($effects='1' OR ($effects='updated' AND NOT ${waiting})${onDemand}${reservation}) AND NOT ${promoted} THEN 'activation_disabled'`;
         }
       } else {
         checks += ` WHEN ${promoted} THEN 'upgrade_required'`;
@@ -306,10 +337,11 @@ function changedColumns(m: Manifest, object: string): string {
     // Preserve incarnation, legacy origin, state, deleting device and retention.
     case "convertLegacy": return `object_key=${object},payload=$payload,size=$bytes`;
     case "update":
-    case "restore": return `device=$id,incarnation=$nextIncarnation,state='active',object_key=${object},payload=$payload,
+    case "restore": return `${m.kind === "restore" || m.payload?.context.writer ? "upgrade_scope=NULL," : ""}
+      device=$id,incarnation=$nextIncarnation,state='active',object_key=${object},payload=$payload,
       size=${append(m) ? "size+" : ""}$bytes,deleted_at=NULL,retained_until=NULL`;
-    case "trash": return "device=$id,state='trashed',deleted_at=$at,retained_until=$retained";
-    case "purge": return "device=$id,state='purged',object_key=NULL,payload=NULL,size=0,retained_until=NULL";
+    case "trash": return "upgrade_scope=NULL,device=$id,state='trashed',deleted_at=$at,retained_until=$retained";
+    case "purge": return "upgrade_scope=NULL,device=$id,state='purged',object_key=NULL,payload=NULL,size=0,retained_until=NULL";
     default: throw new Error("Expected an existing budget mutation");
   }
 }
@@ -388,7 +420,8 @@ function controlWrites(db: D1Database, m: Manifest, p: Params) {
       statement(db, `DELETE FROM sync_staging_v2 WHERE user_id=$user AND installation_id<>$id AND ${readyClaim} AND ${appliedAccount}`, p),
       // The other devices hold the key this reset retires: they leave the account's list of
       // devices until they sync again, with the new one.
-      statement(db, `UPDATE sync_installations_v2 SET cut_off=1 WHERE user_id=$user AND installation_id<>$id AND ${readyClaim} AND ${appliedAccount}`, p),
+      statement(db, `UPDATE sync_installations_v2 SET last_synced_at=NULL,
+        cut_off=CASE WHEN installation_id=$id THEN 0 ELSE 1 END WHERE user_id=$user AND ${readyClaim} AND ${appliedAccount}`, p),
       // A device approval in flight carries the key this reset retires.
       statement(db, `DELETE FROM sync_pairings_v2 WHERE user_id=$user AND ${readyClaim} AND ${appliedAccount}`, p));
     }

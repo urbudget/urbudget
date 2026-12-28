@@ -61,7 +61,7 @@ private data class ParentGroup(val name: String, val hidden: Boolean, val entrie
 @Composable
 internal fun CategoryAndChildrenSheet(budget: JSONObject, summary: JSONObject?, month: String, selected: String, title: String,
                                       includeUnassigned: Boolean, includeUncategorized: Boolean, includePayment: Boolean,
-                                      top: (@Composable () -> Unit)?, onPick: (String) -> Unit, children: ChildOffer, onDismiss: () -> Unit) {
+                                      top: (@Composable () -> Unit)?, onPick: (String) -> Unit, children: ChildOffer, onDismiss: () -> Unit, includeHidden: Boolean = true) {
     val currency = budget.text("currency")
     var search by remember { mutableStateOf("") }
     val index = remember(budget) { SubcategoryIndex.of(budget) }
@@ -70,10 +70,10 @@ internal fun CategoryAndChildrenSheet(budget: JSONObject, summary: JSONObject?, 
     val holds = own != null && own.categoryId == selected && children.eligible
     var opened by remember { mutableStateOf(if (holds) setOf(own!!.categoryId) else emptySet()) }
     val language = languageKey()
-    val groups by produceState(emptyList<ParentGroup>(), budget, summary, month, includePayment, children.eligible, holds, language) {
+    val groups by produceState(emptyList<ParentGroup>(), budget, summary, month, includePayment, includeHidden, children.eligible, holds, language) {
         value = withContext(Dispatchers.Default) {
             val totals = summary?.rows("categories")?.associateBy { it.text("id") }.orEmpty()
-            orderedGroups(budget) { includePayment || it.text("paymentAccountId").isBlank() }.map { group ->
+            orderedGroups(budget) { (includePayment || it.text("paymentAccountId").isBlank()) && (includeHidden || !it.optBoolean("hidden")) }.map { group ->
                 ParentGroup(group.name, group.hidden, group.categories.map { c ->
                     val id = c.text("id")
                     val list = if (!children.eligible) emptyList() else index.activeChildren(id) + listOfNotNull(own?.takeIf { holds && it.archived && it.categoryId == id })
@@ -220,8 +220,9 @@ internal fun SubcategoriesEditor(category: JSONObject, budget: JSONObject, vm: B
     fun run(action: JSONObject, message: String, done: () -> Unit = {}) = withCurrentBudget(budget, vm) {
         vm.runCommand("workflow", JSONObject().put("action", action)) { toast(message, false); done() }
     }
-    UrSheet(close) {
-        SheetHeader(stringResource(R.string.subcategories_title), close, null, null, onBack = back)
+    val leave = rememberLeave(name.isNotBlank(), close)
+    UrSheet(leave) {
+        SheetHeader(stringResource(R.string.subcategories_title), leave, null, null, onBack = { leave.to(back) })
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = screenHeight() * .8f).testTag("subcategories"),
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
@@ -308,7 +309,7 @@ internal fun setSubcategoryArchived(s: Subcategory, archived: Boolean, budget: J
 internal fun RenameSubcategoryDialog(s: Subcategory, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
     val toast = LocalToast.current
     var text by remember(s.id) { mutableStateOf(s.name) }
-    FormDialog(stringResource(R.string.subcategory_rename_title), close, onConfirm = {
+    FormDialog(stringResource(R.string.subcategory_rename_title), rememberLeave(changed(text), close), onConfirm = {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || trimmed == s.name) close()
         else withCurrentBudget(budget, vm) {

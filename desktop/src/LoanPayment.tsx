@@ -2,6 +2,7 @@ import { useState } from "react";
 import { HandCoins } from "lucide-react";
 import { api } from "./bridge";
 import { Modal } from "./forms";
+import { CancelButton, Unsaved } from "./Unsaved";
 import { CategoryPicker, DateInput, usePageData } from "./ui";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { installmentText, owedIncludesText, planOf, reviewText, useLoanQuote, type LoanRead } from "./loanQuote";
@@ -112,6 +113,7 @@ export function LoanPaymentForm({
       : t("The month's interest and fees are added to the loan with its first payment that month.");
   return (
     <Modal title={t("Pay {name}", { name: loan.name })} close={close}>
+      <Unsaved draft={[selected, amount, date, category, match, costText, component]} />
       <form
         className="card-payment"
         onSubmit={async (e) => {
@@ -252,9 +254,7 @@ export function LoanPaymentForm({
         </p>
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
-            {t("Cancel")}
-          </button>
+          <CancelButton />
           <button className="primary" disabled={busy || !sources.length}>
             <HandCoins size={15} aria-hidden /> {t("Pay {amount}", { amount: money(shown) })}
           </button>

@@ -18,7 +18,7 @@ sealed interface StoredBudget {
 
 /** What an edit saved ([patch], the month's [summary]), or, with nothing saved, the [review] it needs the person's approval for first. */
 class BudgetEdit(val patch: JSONObject, val summary: JSONObject?, val review: JSONObject? = null, val budget: JSONObject? = null) {
-    fun applyTo(base: JSONObject): JSONObject = budget ?: applyBudgetPatch(base, patch)
+    fun applyTo(base: JSONObject): JSONObject = budget?.withPolicy(JSONObject(), base) ?: applyBudgetPatch(base, patch)
 
     companion object {
         /** An optional sync refresh may advance only the light copy it was computed from. */

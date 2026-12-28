@@ -39,24 +39,13 @@ internal fun rememberLiquidity(vm: BudgetViewModel, budget: JSONObject): PageSta
 }
 
 /**
- * Under Unassigned while certificates back the budget: how much of its money is locked, and, as the
- * page's other warnings, that cash runs short before a certificate matures. The rest opens from either.
+ * On the budget while certificates back it: how much of its money is locked, opening the rest. That cash
+ * runs short before one matures is a row of what needs the person (NeedsYou.kt).
  */
 @Composable
-internal fun LiquidityEntry(budget: JSONObject, vm: BudgetViewModel, modifier: Modifier = Modifier) {
-    val page = rememberLiquidity(vm, budget)
-    var open by rememberSaveable { mutableStateOf(false) }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LockedRow(page.value?.locked ?: "—") { open = true }
-        page.value?.warning?.let { Notice(it, action = stringResource(R.string.common_show), onAction = { open = true }, icon = Icons.Outlined.WarningAmber) }
-    }
-    if (open) LiquidityPage(page) { open = false }
-}
-
-@Composable
-private fun LockedRow(amount: String, open: () -> Unit) {
+internal fun LockedRow(amount: String, modifier: Modifier = Modifier, open: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
-    Row(Modifier.fillMaxWidth().clip(shape).background(ur.surface).then(if (ur.dark) Modifier.border(1.dp, ur.border, shape) else Modifier)
+    Row(modifier.fillMaxWidth().clip(shape).background(ur.surface).then(if (ur.dark) Modifier.border(1.dp, ur.border, shape) else Modifier)
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.deposit_liquidity), onClick = open).heightIn(min = 50.dp).padding(start = 20.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         BesideOrUnder(Modifier.weight(1f), startLines = null, start = {
@@ -68,7 +57,7 @@ private fun LockedRow(amount: String, open: () -> Unit) {
 
 /** Savings & Deposits' Liquidity over the budget, from the row there. */
 @Composable
-private fun LiquidityPage(page: PageState<LiquidityView>, close: () -> Unit) {
+internal fun LiquidityPage(page: PageState<LiquidityView>, close: () -> Unit) {
     val pick = rememberSaveable(saver = ChartPick.Saver) { ChartPick() }
     DetailScreen(stringResource(R.string.deposit_liquidity), null, close, top = { PageProgress(page) }) {
         page.error?.let { item(key = "liquidity:error") { PageError(it, page.retry, Modifier.animateItem()) } }
@@ -98,7 +87,7 @@ internal fun LazyListScope.liquidityBody(v: LiquidityView, pick: ChartPick) {
         Column(Modifier.semantics(mergeDescendants = true) {}) {
             FigureRowView(category.row, null, divider = false)
             category.gap?.let { Text(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).spokenAmounts(it), color = ur.warning, style = MaterialTheme.typography.bodySmall) }
-            if (divider) Hairline(start = 16.dp)
+            if (divider) CardLine()
         }
     }
 }

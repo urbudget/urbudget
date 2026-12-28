@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -33,12 +36,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -93,6 +100,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -103,6 +111,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import app.urbudget.nativeapp.backsBudget
@@ -230,6 +239,8 @@ private val ReportList = listOf(
  */
 private data class ReportsOffered(val holdings: Boolean, val savings: Boolean, val liquidity: Boolean) {
     fun has(report: String) = when (report) { INVESTMENTS_REPORT -> holdings; SAVINGS_REPORT -> savings; else -> true }
+    /** Whether there's a [view] by that id to open: its report is offered, and it has something to say. */
+    fun opens(view: String) = reportPlace(view)?.let { has(it.first) } == true && (view != LIQUIDITY_VIEW || liquidity)
     val list get() = ReportList.filter { has(it.id) }
     /** The view an id opens at: its own, or its report's first where there's nothing for that one to say. */
     fun view(view: String) = if (view == LIQUIDITY_VIEW && !liquidity) SAVINGS_REPORT else view
@@ -394,7 +405,7 @@ internal fun ReportsScreen(budget: JSONObject, report: JSONObject?, summary: JSO
         val asked = request?.takeIf { it.key != requestDone } ?: return@LaunchedEffect
         requestDone = asked.key
         val view = asked.view ?: return@LaunchedEffect overview()
-        if (reportPlace(view) == null) return@LaunchedEffect overview()
+        if (!offered.opens(view)) return@LaunchedEffect overview()
         val from = asked.from?.take(7); val to = asked.to?.take(7)
         if (from != null && to != null && rangeApplies(view)) range = MonthRange(RangePreset.Custom, from, to)
         chooseView(view)
@@ -478,7 +489,7 @@ private fun ReportsIndex(open: String?, onOpen: (String) -> Unit, offered: Repor
 private val TwoCards = 640.dp
 
 /** The room one of the overview's cards takes, with the gap under it: kept for each while a month's are first worked out. */
-private val OverviewCardRoom = 276.dp
+private val OverviewCardRoom = 160.dp
 
 /** Where the overview keeps its cards, one set for each month it shows. */
 private const val OverviewPage = "overview"
@@ -574,8 +585,9 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
                             // The first card is where the tour points to say each opens its report.
                             val pick = if (row.first().report == firstCard) Modifier.tourTarget(pageTarget(PageHelp.REPORTS, "pick")) else Modifier
                             if (across == 1) OverviewCardView(row.first(), pageItem().then(pick), onOpen)
-                            else Row(pageItem().fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                                row.forEach { card -> OverviewCardView(card, Modifier.weight(1f), onOpen) }
+                            // Two side by side are one height, the taller's.
+                            else Row(pageItem().fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                row.forEachIndexed { i, card -> OverviewCardView(card, Modifier.weight(1f).fillMaxHeight().then(if (i == 0) pick else Modifier), onOpen) }
                                 if (row.size < across) Spacer(Modifier.weight(1f))
                             }
                         }
@@ -586,9 +598,13 @@ private fun ReportsOverview(budget: JSONObject, month: String, onMonth: (String)
     }
 }
 
+/** From this text size a card's chart goes under its figure, which needs the width by then. */
+private const val StackedCardScale = 1.3f
+
 /**
- * A report's card: its name, which opens it, and its question; one figure with a short note; and a
- * small chart. A finger on a month of the chart reads that month in the figure's place.
+ * A report's card: its name, which opens it, and its question; then one figure with a short note, and
+ * a small chart beside them, so several cards fit a phone's screen (under them at large text). A finger
+ * on a month of the chart reads that month in the figure's place.
  */
 @Composable
 private fun OverviewCardView(card: OverviewCard, modifier: Modifier, onOpen: (String) -> Unit) {
@@ -597,8 +613,10 @@ private fun OverviewCardView(card: OverviewCard, modifier: Modifier, onOpen: (St
     var picked by remember(card, visible) { mutableIntStateOf(-1) }
     if (visible) OnTapAway { picked = -1 }
     val title = stringResource(info.name)
+    val beside = LocalDensity.current.fontScale < StackedCardScale
+    val bars = card.bars
     CardPart(top = true, bottom = true, modifier) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 14.dp)) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = stringResource(R.string.common_open_named, title)) { onOpen(card.report) }.heightIn(min = 40.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(info.icon, null, Modifier.size(18.dp), tint = ur.accent)
@@ -606,49 +624,73 @@ private fun OverviewCardView(card: OverviewCard, modifier: Modifier, onOpen: (St
                 Text(title, Modifier.weight(1f), color = ur.accent, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = ur.muted)
             }
-            Text(stringResource(info.question), Modifier.padding(bottom = 4.dp), color = ur.muted, fontSize = 14.sp, lineHeight = 18.sp)
-            val bars = card.bars
-            if (bars != null && picked in bars.titles.indices) {
-                if (bars.series.size > 1) PickedMonth(bars, picked)
-                else {
-                    BigFigure(bars.texts[0][picked], if (bars.series[0].values[picked] < 0) ur.negative else ur.text)
-                    Text(bars.titles[picked], color = ur.muted, fontSize = 15.sp)
+            Text(stringResource(info.question), color = ur.muted, fontSize = 14.sp, lineHeight = 18.sp)
+            if (beside) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Box(Modifier.weight(1.2f)) { CardHeadline(card, picked) }
+                Box(Modifier.weight(1f)) {
+                    if (bars != null) MiniBars(bars, selected = picked, narrow = true, onSelect = { picked = it })
+                    // What each part comes to is in the figure and its note.
+                    if (card.split.isNotEmpty()) Column {
+                        SegmentBar(card.split, height = 22.dp)
+                        ChartLegend(card.split.map { LegendItem(it.label, it.color) }, Modifier.offset(y = (-4).dp))
+                    }
                 }
-            } else {
-                BigFigure(card.figure, toneColor(card.tone))
-                Text(card.note, Modifier.spokenAmounts(card.note), color = ur.text2, fontSize = 15.sp, lineHeight = 20.sp)
+            } else Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                CardHeadline(card, picked)
+                if (bars != null) MiniBars(bars, selected = picked, onSelect = { picked = it })
+                if (card.split.isNotEmpty()) Column {
+                    SegmentBar(card.split)
+                    ChartLegend(card.split.map { LegendItem("${Money.own(it.label)} ${it.valueText}", it.color) })
+                }
             }
-            if (bars != null) MiniBars(bars, selected = picked, onSelect = { picked = it })
-            if (card.split.isNotEmpty()) {
-                SegmentBar(card.split, Modifier.padding(top = 6.dp))
-                ChartLegend(card.split.map { LegendItem("${Money.own(it.label)} ${it.valueText}", it.color) })
+        }
+    }
+}
+
+/** A card's figure and its note, or the month [picked] on its chart in their place: they keep their room, so the card stays the height it is. */
+@Composable
+private fun CardHeadline(card: OverviewCard, picked: Int) {
+    val bars = card.bars?.takeIf { picked in it.titles.indices }
+    Box {
+        Column(if (bars == null) Modifier else Modifier.alpha(0f).clearAndSetSemantics { }) {
+            BigFigure(card.figure, toneColor(card.tone))
+            Text(card.note, Modifier.spokenAmounts(card.note), color = ur.text2, fontSize = 14.sp, lineHeight = 18.sp)
+        }
+        if (bars != null) {
+            if (bars.series.size > 1) PickedMonth(bars, picked)
+            else Column {
+                BigFigure(bars.texts[0][picked], if (bars.series[0].values[picked] < 0) ur.negative else ur.text)
+                Text(bars.titles[picked], color = ur.muted, fontSize = 14.sp, lineHeight = 18.sp)
             }
         }
     }
 }
 
 /** A month picked on a card's small chart of two series: its name, then each series' figure. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PickedMonth(bars: MiniBarsModel, i: Int) {
     val palette = reportPalette()
-    Column(Modifier.padding(bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(bars.titles.getOrElse(i) { "" }, color = ur.muted, fontSize = 15.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Text(bars.titles.getOrElse(i) { "" }, color = ur.muted, fontSize = 14.sp, lineHeight = 18.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             bars.series.forEachIndexed { k, s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LegendKey(palette.color(s.color))
                     Spacer(Modifier.width(6.dp))
                     val said = bars.texts.getOrNull(k)?.getOrNull(i).orEmpty()
-                    Text(said, Modifier.spokenAmounts(said), color = ur.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, style = Tabular, maxLines = 1)
+                    Text(said, Modifier.spokenAmounts(said), color = ur.text, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, style = Tabular, maxLines = 1)
                 }
             }
         }
     }
 }
 
+/** A card's figure; one too long for its room steps down in size rather than being cut short. */
 @Composable
 private fun BigFigure(text: String, color: Color) {
-    Text(text, Modifier.spokenAmounts(text), color = color, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BasicText(text, Modifier.spokenAmounts(text), style = Tabular.copy(color = color, fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold), maxLines = 1,
+        overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 26.sp, stepSize = 1.sp))
 }
 
 // ---------- A report ----------
@@ -1278,7 +1320,7 @@ private fun ReportPage(
 private fun EverydaySheet(current: Long, currency: String, onSave: (Long?) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(amountText(current)) }
     var error by remember { mutableStateOf<String?>(null) }
-    FormDialog(stringResource(R.string.reports_everyday), onDismiss, confirm = stringResource(R.string.common_save), onConfirm = {
+    FormDialog(stringResource(R.string.reports_everyday), rememberLeave(changed(text), onDismiss), confirm = stringResource(R.string.common_save), onConfirm = {
         if (text.isBlank()) { onSave(null); onDismiss() }
         else runCatching { amountValue(text) }.onSuccess { if (abs(it) != current) onSave(abs(it)); onDismiss() }.onFailure { error = it.message }
     }) {
@@ -1300,7 +1342,7 @@ private fun IncomeSheet(expected: Long?, payday: Int, currency: String, onSave: 
     var day by remember { mutableStateOf(payday.toString()) }
     var error by remember { mutableStateOf<String?>(null) }
     val days = remember { listOf("0" to Words[R.string.reports_payday_spread]) + (1..31).map { it.toString() to CategoryStatuses.ordinal(it) } }
-    FormDialog(stringResource(R.string.reports_income_title), onDismiss, confirm = stringResource(R.string.common_save), onConfirm = {
+    FormDialog(stringResource(R.string.reports_income_title), rememberLeave(changed(text, day), onDismiss), confirm = stringResource(R.string.common_save), onConfirm = {
         runCatching { if (text.isBlank()) null else abs(amountValue(text)) }.onSuccess { amount ->
             val changes = listOfNotNull(("expectedIncome" to amount).takeIf { amount != expected },
                 ("payday" to day.toInt()).takeIf { day.toInt() != payday })

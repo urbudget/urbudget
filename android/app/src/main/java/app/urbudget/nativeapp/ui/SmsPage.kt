@@ -87,6 +87,7 @@ internal class SmsPage(private val context: Context, val identity: String, priva
      */
     val catchingUp: Boolean get() = SmsReadings.finished.value > absorbed
 
+    val local: Boolean get() = stored.consent == SmsDeviceOnly
     val ready: Boolean get() = connection?.optBoolean("ready") == true
     val consented: Boolean get() = connection?.let { smsConsented(stored.consent, it) } == true
     val busy: Boolean get() = stage != SmsStage.Idle
@@ -179,7 +180,7 @@ internal class SmsPage(private val context: Context, val identity: String, priva
                         val (next, review) = withContext(smsStorageLane) { writeDraft(); change(); read(keep) }
                         stored = next
                         if (restore || batch == null) { batch = review; resort() }
-                        connection = try { analyzer.status() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { null }
+                        connection = smsAvailable(analyzer)
                     } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) { error = failure.message }
                     finally { this@SmsPage.stage = SmsStage.Idle; loaded = true; absorbs?.let { if (it > absorbed) absorbed = it } }
                 }
@@ -207,9 +208,9 @@ internal class SmsPage(private val context: Context, val identity: String, priva
 
     /** Reads what's waiting by itself, once a visit, from a fresh snapshot and only when nothing else is under way. */
     private fun readWaiting() {
-        val current = connection ?: return
-        if (started || !allowed || busy || lane.isLocked || SmsReadings.state.value != null || !current.optBoolean("ready") ||
-            !smsConsented(stored.consent, current) || waiting.isEmpty()) return
+        if (started || !allowed || busy || lane.isLocked || SmsReadings.state.value != null || waiting.isEmpty()) return
+        if (!local && !consented && stored.consent == null) return
+        val current = smsReaderConnection(stored.consent, connection) ?: JSONObject()
         send(SmsPrepare(waiting, "", current, batch), open = false)
     }
 
@@ -231,11 +232,15 @@ internal class SmsPage(private val context: Context, val identity: String, priva
         scope.launch {
             try {
                 // Asked fresh: the assistant's connection may have changed since the page opened.
-                val current = analyzer.status().also { connection = it }
-                check(current.optBoolean("ready")) { context.getString(R.string.sms_connect_assistant) }
+                val current = if (local) null else smsAvailable(analyzer).also { connection = it }
                 error = null
-                val request = SmsPrepare(chosen, note, current, base, open)
-                if (smsConsented(stored.consent, current)) send(request, open) else asking = request
+                if (current == null || !current.optBoolean("ready")) {
+                    if (note.isNotEmpty()) { error = context.getString(R.string.sms_connect_assistant); return@launch }
+                    send(SmsPrepare(chosen, "", JSONObject(), base, open), open)
+                } else {
+                    val request = SmsPrepare(chosen, note, current, base, open)
+                    if (smsConsented(stored.consent, current)) send(request, open) else asking = request
+                }
             } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) { error = failure.message }
         }
     }
@@ -244,14 +249,34 @@ internal class SmsPage(private val context: Context, val identity: String, priva
     fun allow(request: SmsPrepare) {
         asking = null
         val saved = smsConsent(request.connection)
-        stored = stored.copy(consent = saved)
-        save("consent", saved)
-        send(request, request.open)
+        scope.launch {
+            try {
+                withContext(smsStorageLane) { inbox.saveState(identity,"consent",saved) }
+                stored = stored.copy(consent = saved)
+                if (request.messages.isNotEmpty()) send(request, request.open) else readWaiting()
+            } catch (cancel: CancellationException) { throw cancel } catch (failure: Exception) { error = failure.message }
+        }
+    }
+
+    fun assisted() {
+        val current = connection?.takeIf { it.optBoolean("ready") }
+        if (current == null) { PageRequests.page.value = "Assistant"; return }
+        asking = SmsPrepare(emptyList(), "", current, null)
+    }
+
+    /** Reads [chosen] on this phone, and the next ones too, until the assistant is turned on. */
+    fun readHere(chosen: List<BankSms>) {
+        asking = null; started = true
+        scope.launch {
+            commit(SmsStage.Saving) { inbox.saveState(identity, "consent", SmsDeviceOnly) }.join()
+            if (local) prepare(chosen)
+        }
     }
 
     fun revoke() {
-        stored = stored.copy(consent = null, auto = false)
-        save("consent", null); save("auto", null)
+        stop()
+        asking = null
+        commit(SmsStage.Saving) { inbox.saveState(identity, "consent", SmsDeviceOnly) }
     }
 
     fun auto(on: Boolean) {
@@ -292,11 +317,10 @@ internal class SmsPage(private val context: Context, val identity: String, priva
     fun finish(ids: List<String>, summary: JSONObject = JSONObject(), rest: SmsBatch? = null, outcomes: Map<String, JSONObject> = emptyMap()) {
         reviewing = false; sorting?.cancel(); sorted = null
         commit(SmsStage.Saving, restore = true) {
-            inbox.finish(identity, ids, outcomes = outcomes)
+            inbox.finish(identity, ids, outcomes = outcomes, remaining = rest?.saved())
             // The bank's latest figure for each account, from what was added or matched.
             val balances = inbox.state(identity, "balances")
             smsKeepBalances(balances, outcomes.values)?.takeIf { it != balances }?.let { inbox.saveState(identity, "balances", it) }
-            rest?.let { inbox.saveState(identity, "draft", it.saved()) }
             inbox.saveState(identity, "last", summary.put("at", System.currentTimeMillis()).toString())
         }
     }
@@ -364,6 +388,30 @@ internal class SmsPage(private val context: Context, val identity: String, priva
      * bank's ([SmsItem.raw]), learned for its next texts whoever reads them.
      */
     fun edited(item: SmsItem, fields: Set<String>, payee: String, category: String?) {
+        // A correction to an unfamiliar alert can teach a reusable format.
+        // The engine refuses ambiguous amounts, identifiers and incomplete examples.
+        val source = item.sources.singleOrNull()
+        val transaction = batch?.analysis?.optJSONArray("items")?.optJSONObject(item.index)?.optJSONObject("transaction")
+        if (item.disposition == "unclear" && source != null && transaction != null) {
+            scope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        NativeServices.call("assistant_sms_teach",JSONObject().put("budgetId",identity)
+                            .put("message",source.json()).put("transaction",transaction)) as JSONObject
+                    }
+                    result.optJSONObject("template")?.let { template ->
+                        withContext(smsStorageLane) {
+                            if (inbox.sources(identity).any { smsSenderKey(it.sender) == smsSenderKey(source.sender) }) {
+                                val learned = JSONObject().put("template",template).put("agreed",1)
+                                inbox.learn(identity,JSONObject().put("templates",JSONArray().put(learned)))
+                            }
+                        }
+                    }
+                } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {
+                    // Learning is optional and cannot undo or block the person's edit.
+                }
+            }
+        }
         if (item.template == null && item.raw == null) return
         scope.launch {
             try {

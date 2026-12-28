@@ -80,6 +80,18 @@
       "intérêts gagnés",
       "revenus de placements"
     ],
+    "report.savings.balances": [
+      "épargne",
+      "rapport épargne",
+      "comptes d'épargne",
+      "intérêts de l'épargne",
+      "dépôts à terme"
+    ],
+    "report.savings.liquidity": [
+      "liquidités",
+      "argent disponible maintenant",
+      "argent bloqué dans des dépôts"
+    ],
     "report.forecast.forecast": [
       "prévision",
       "prévisions",

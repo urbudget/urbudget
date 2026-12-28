@@ -673,6 +673,37 @@ async fn connect<'a>(cloud: &'a Cloud, library: &Library) -> Result<(String, Tra
     connect_bootstrap(cloud, library, account, bootstrap).await
 }
 
+/// Reserve before the first incompatible transaction. The server acknowledges
+/// one specific private head without changing its format. No store or library
+/// lock spans network I/O. A failed or lost reply never commits a local edit.
+pub(crate) async fn reserve_upgrade(cloud: &Cloud, library: &Library, local: &str) -> Result<RemoteIdentity> {
+    let _operation = cloud.sync.operation().await?;
+    let unavailable = || t!("The new sync isn't available for this account yet. Try again later.");
+    let entry = library.lock().sync_entry(local)?.ok_or_else(unavailable)?;
+    let (account, transport, bootstrap) = connect(cloud, library).await?;
+    let generation = string(&bootstrap, "keyGeneration")?;
+    if entry.account_id.as_ref() != Some(&account) || bootstrap["publicationPaused"] == true
+        || (bootstrap["budgetUpgrades"] != 1 && bootstrap["effects"] != true)
+        || current_key(cloud, &account, &generation, &bootstrap).is_none()
+    {
+        return Err(unavailable());
+    }
+    let wanted = RemoteIdentity {
+        account_id: account,
+        key_generation: generation,
+        catalog_epoch: string(&bootstrap,"catalogEpoch")?,
+        budget_id: entry.remote_id.ok_or_else(unavailable)?,
+        incarnation: entry.incarnation.ok_or_else(unavailable)?,
+    };
+    let request = transport.scoped(Method::POST, "/upgrade/reserve", &bootstrap)?
+        .json(&json!({"budgetId":wanted.budget_id,"incarnation":wanted.incarnation}));
+    let response = transport.read_json(request).await.map_err(|_| unavailable())?;
+    if serde_json::from_value::<RemoteIdentity>(response).ok().as_ref() != Some(&wanted) {
+        return Err(unavailable());
+    }
+    Ok(wanted)
+}
+
 fn save_bootstrap(library: &Library, account: &str, bootstrap: &Value) -> Result<()> {
     let mut library = library.lock();
     let mut state = library.account_state(account)?;

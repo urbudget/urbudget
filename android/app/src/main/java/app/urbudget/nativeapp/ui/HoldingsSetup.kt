@@ -240,7 +240,7 @@ private fun PositionsFileSheet(account: JSONObject, uri: Uri, budget: JSONObject
     val found = read
     val positions = remember(found) { found?.rows("positions").orEmpty() }
     val skipped = found?.optInt("skipped") ?: 0
-    LazyFormDialog(stringResource(R.string.holdings_by_file), close, confirm = stringResource(if (saving) R.string.holdings_saving else R.string.holdings_save),
+    LazyFormDialog(stringResource(R.string.holdings_by_file), rememberLeave(rate.isNotBlank(), close), confirm = stringResource(if (saving) R.string.holdings_saving else R.string.holdings_save),
         enabled = found != null && !saving && (code == null || Investments.rate(rate) != null),
         onConfirm = if (found == null) null else ({
             saving = true; error = null
@@ -312,7 +312,7 @@ private fun TypedValueSheet(account: JSONObject, budget: JSONObject, vm: BudgetV
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val onScreen = rememberShown()
-    FormDialog(stringResource(R.string.holdings_value_title, account.text("name")), close,
+    FormDialog(stringResource(R.string.holdings_value_title, account.text("name")), rememberLeave(changed(value, date), close),
         confirm = stringResource(if (saving) R.string.holdings_saving else R.string.holdings_save_value), enabled = !saving && value.isNotBlank(), onConfirm = {
         runCatching { Money.parse(value, currency) }.onFailure { error = it.message }.onSuccess { cents ->
             saving = true; error = null

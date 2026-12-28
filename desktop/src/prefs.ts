@@ -10,6 +10,8 @@ export type Prefs = {
   newCleared: boolean;
   /** Registers list upcoming scheduled transactions at the top. */
   showUpcoming: boolean;
+  /** Scheduled transactions are entered by themselves once due; off, each waits to be entered by hand. */
+  enterDue: boolean;
   /** Registers show a running balance (when sorted by date). */
   runningBalance: boolean;
   /** Registers show a Flag column. */
@@ -40,6 +42,7 @@ export const DEFAULT_PREFS: Prefs = {
   startPage: "budget",
   newCleared: false,
   showUpcoming: true,
+  enterDue: true,
   runningBalance: true,
   flagColumn: true,
   showNeeded: true,

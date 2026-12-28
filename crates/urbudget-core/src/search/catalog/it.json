@@ -80,6 +80,18 @@
       "proventi investimenti",
       "proventi e costi degli investimenti"
     ],
+    "report.savings.balances": [
+      "risparmi",
+      "report risparmi",
+      "conti di risparmio",
+      "interessi maturati",
+      "depositi vincolati"
+    ],
+    "report.savings.liquidity": [
+      "liquidità",
+      "denaro disponibile ora",
+      "denaro vincolato"
+    ],
     "report.forecast.forecast": [
       "previsione",
       "previsioni",

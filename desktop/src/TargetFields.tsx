@@ -67,6 +67,8 @@ export type TargetOpening = {
   defaultFrom: string;
   fromRefusal?: Phrase;
   kindWords: string;
+  /** Its kind and how often, as one sentence ("Set aside each month"). */
+  words: Phrase;
   ahead: { from: string; amount: number }[];
 };
 
@@ -83,6 +85,10 @@ export const paramsOf = (r: OpeningRequest) => r.newCategory || !r.categoryId
  * the budget they would make. */
 export const targetOpening = async (budget: Budget, request: OpeningRequest, signal?: AbortSignal, steps?: Step[]): Promise<TargetOpening> =>
   standIn ? standIn(budget, request) : api.engineRead<TargetOpening>(budget, "targetFields", paramsOf(request), signal, steps);
+
+/** The goal `form` would save (`targetGoal`) and how it reads; refused, as saving would, while it can't be saved. */
+export const targetGoal = (budget: Budget, categoryId: string, form: TargetForm, signal?: AbortSignal, steps?: Step[]) =>
+  api.engineRead<{ goal: Record<string, unknown> | null; words: Phrase }>(budget, "targetGoal", { categoryId, form }, signal, steps);
 
 /**
  * targetOpening as an editor reads it as it opens: undefined until the engine's answer for this

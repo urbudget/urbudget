@@ -50,6 +50,7 @@ import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.AssistantController
 import app.urbudget.nativeapp.AssistantPlace
 import app.urbudget.nativeapp.AssistantShow
+import app.urbudget.nativeapp.assistantBudgetPart
 import app.urbudget.nativeapp.assistantMorePage
 import app.urbudget.nativeapp.AssistantStart
 import app.urbudget.nativeapp.BudgetViewModel
@@ -242,8 +243,10 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
     var reshaping by remember { mutableStateOf<Pair<String, String>?>(null) }
     // A new transaction's payee, category and account from a widget (Quick add, a shopping run's + Add).
     var prefill by remember { mutableStateOf<JSONObject?>(null) }
-    // What a widget asked Budget to open, taken there once (BudgetScreen).
+    // What a widget, search or an assistant's card asked Budget to open, taken there once (BudgetScreen).
     var budgetRequest by remember { mutableStateOf<BudgetRequest?>(null) }
+    // Counted on when the activity is made again, as Budget keeps the number it last took.
+    var requestKey by rememberSaveable { mutableIntStateOf(0) }
     var accountFilter by rememberSaveable { mutableStateOf("") }
     var categoryFilter by rememberSaveable { mutableStateOf("") }
     // The subcategory choice a report's drill opened the register on, with the category it's of: it holds
@@ -270,6 +273,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
     // Messages over the page, above the dock (Toasts.kt); their glass blurs the page under them.
     val toasts = remember { Toasts() }
     val toastBackdrop = rememberToastBackdrop()
+    // Made and opened just now: said here, over the budget it speaks of.
+    LaunchedEffect(toasts) { vm.takeArrival()?.let { toasts.show(it) } }
     // A debug copy started with `--ez toasts true` shows a few messages one after another, to see how they stack.
     if (app.urbudget.nativeapp.BuildConfig.DEBUG) LaunchedEffect(Unit) {
         if ((context as? android.app.Activity)?.intent?.getBooleanExtra("toasts", false) != true) return@LaunchedEffect
@@ -375,7 +380,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
         if (formBeside && editor == "transaction" && kind == "transaction" && record != null && record.text("id") == selected?.text("id")) return
         leaveForm {
             selected = record; prefill = fill; editor = kind; editorFromGuide = fromGuide; formKey++
-            if (kind == "bankImport" && bankImport == null) state.budget?.let { bankImport = newBankImport(it) }
+            // Opened from an account's page, it's into that account.
+            if (kind == "bankImport" && (bankImport == null || record != null)) state.budget?.let { bankImport = newBankImport(it, record?.text("id")) }
         }
     }
     // The import the assistant is open over: it's told the file's lines, and its fixes apply there.
@@ -432,7 +438,10 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
                 // Loans are on their accounts here.
                 target.page == "accounts" || target.page == "loans" -> tab = 2
                 target.page == "reports" -> tab = 3
-                else -> { target.month?.takeIf { it != state.month }?.let(vm::selectMonth); tab = 0 }
+                else -> {
+                    target.month?.takeIf { it != state.month }?.let(vm::selectMonth); tab = 0
+                    assistantBudgetPart(target.page)?.let { budgetRequest = BudgetRequest(++requestKey, it, month = target.month ?: state.month) }
+                }
             }
             showing = Showing(++showingKey, target)
             if (!assistantBeside) assistant = false
@@ -512,8 +521,6 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
     // A widget's, the Quick Settings tile's or a shortcut's place in the app (widgets/WidgetLinks.kt), taken once
     // loading is over, as a notification's page is. Money-changing places open their sheet filled in, to confirm there.
     val linked by PageRequests.link.collectAsStateWithLifecycle()
-    // Counted on when the activity is made again, as Budget keeps the number it last took.
-    var requestKey by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(linked, state.loading) {
         val link = linked ?: return@LaunchedEffect
         if (state.loading) return@LaunchedEffect
@@ -1041,7 +1048,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
                 Box(Modifier.fillMaxSize()) {
                     when (morePage) {
                         "Account & sync" -> CloudScreen(vm) { openChildPage("Budget library") }
-                        "Bank connections" -> BankConnectionsScreen(budget, vm)
+                        "Bank connections" -> BankConnectionsScreen(budget, vm, viewOnly)
                         "Investments" -> InvestmentsPage(budget, vm) { openChildPage("Interactive Brokers") }
                         "Interactive Brokers" -> IbkrScreen(budget, vm)
                         "Bank messages" -> SmsImportScreen(budget, vm, setDockHidden = { dockHidden = it }, decline = ::closePage)
@@ -1094,7 +1101,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
                         categoryFilter.isNotEmpty() -> ({ leaveForm { categoryFilter = ""; tab = 0 } })
                         else -> null
                     }, initialFrom = rangeFrom, initialThrough = rangeThrough, initialSearch = rangeSearch, payCard = { card -> openEditor("cardPayment", JSONObject().put("id", card)) }, edit = { openEditor("transaction", it) }, add = { openEditor("transaction") }, addAccount = { openEditor("account") },
-                    editAccount = { openEditor("account", it) }, reconcile = { openEditor("reconcile", it) },
+                    editAccount = { openEditor("account", it) }, reconcile = { openEditor("reconcile", it) }, importFile = { openEditor("bankImport", it) },
                     editSchedule = { openEditor("schedule", it) }, vm = vm, bar = common, setDockHidden = { dockHidden = it },
                     openAccount = { id -> accountFilter = id; categoryFilter = ""; rangeFrom = ""; rangeThrough = "" },
                     openId = if (formOpenBeside) selected?.text("id") else null,
@@ -1234,7 +1241,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
             ?: LaunchedEffect(Unit) { editor = null }
         "reconcile" -> selected?.let { ReconcileDialog(it, budget, state.summary, vm) { editor = null } }
         "schedule" -> ScheduleDialog(selected, budget, vm) { editor = null }
-        "payee" -> PayeeDialog(selected, budget, vm) { editor = null }
+        "payee" -> PayeeDialog(selected, budget, vm, openTransaction = { openEditor("transaction", it) }) { editor = null }
         "rule" -> RuleDialog(selected, budget, vm) { editor = null }
         // Hidden while the assistant is open over it on a phone; beside it on a large screen, the two in
         // view at once. A PDF statement goes to the assistant, attached to its next message.
@@ -1279,10 +1286,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
     }
     }
     afterForm?.let { then ->
-        AlertDialog(onDismissRequest = { afterForm = null }, title = { Text(stringResource(R.string.transaction_unsaved_title)) },
-            text = { Text(stringResource(R.string.transaction_unsaved_message)) },
-            confirmButton = { TextButton({ afterForm = null; paneForm.discard(); editor = null; then() }) { Text(stringResource(R.string.transaction_unsaved_discard), color = ur.negative) } },
-            dismissButton = { TextButton({ afterForm = null }) { Text(stringResource(R.string.transaction_unsaved_keep)) } }, containerColor = ur.surface)
+        DiscardDialog({ afterForm = null }) { afterForm = null; paneForm.discard(); editor = null; then() }
     }
     // Brief 01: a change that needs the person's approval, over everything.
     val review by vm.review.collectAsStateWithLifecycle()

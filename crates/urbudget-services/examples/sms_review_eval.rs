@@ -2,7 +2,7 @@
 //!
 //! Synthetic bank texts in formats like the bank's (§1 of that plan), each with its answer known.
 //! Every format has a right template and a wrong one with a planted mistake: money in for money
-//! out, the day and month swapped, the balance read as the amount, a transfer's accounts swapped,
+//! out, the posting date instead of the purchase date, the balance read as the amount, a transfer's accounts swapped,
 //! a transfer read as a purchase, a purchase skipped as an offer, and miles read as money. Two
 //! rounds send each format once through its right template and once through its wrong one, through
 //! the real service and model, in a folder of its own: its own budget and key, and nothing of the
@@ -60,8 +60,8 @@ fn skip(reason: &str) -> Outcome {
     Outcome { skip: Some(reason.into()), ..Outcome::default() }
 }
 
-// Values vary by text and round; days stay under 13, and off the 10th, so a swapped day and month
-// is still a date and a different one.
+// Use two plausible dates. A day/month swap across months is already
+// rejected by the engine's receipt-date guard before it reaches review.
 const DAYS: [u32; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12];
 const PAYEES: [&str; 6] = ["Coffee House", "Book Corner", "Fresh Market", "City Pharmacy", "Fuel Station", "Hardware Hub"];
 const PAYEES_AR: [&str; 6] = ["مخبز الحي", "صيدلية المدينة", "سوق الخضار", "مكتبة النور", "محطة الوقود", "مطعم البيت"];
@@ -86,8 +86,8 @@ fn spent(kind: &'static str, amount: &str, d: u32, account: &'static str, other:
 
 fn formats() -> Vec<Format> {
     const ONLINE: &[&str] = &["Online Purchase", "VISA Card : {ref}", "Amount : {currency} {amount}", "Balance : SAR {balance}", "At : {payee}", "On : {date:dd/mm/yy} {time}"];
-    const POS_AR: &[&str] = &["شراء-POS", "بـ : {currency} {amount}", "من : {payee}", "مدى أثير : {ref}", "في : {date:dd-mm-yy} {time}"];
-    const POS_AR_SWAPPED: &[&str] = &["شراء-POS", "بـ : {currency} {amount}", "من : {payee}", "مدى أثير : {ref}", "في : {date:mm-dd-yy} {time}"];
+    const POS_AR: &[&str] = &["شراء-POS", "بـ : {currency} {amount}", "من : {payee}", "مدى أثير : {ref}", "في : {date:dd-mm-yy} {time}", "تاريخ القيد : {any}"];
+    const POS_AR_POSTED: &[&str] = &["شراء-POS", "بـ : {currency} {amount}", "من : {payee}", "مدى أثير : {ref}", "في : {any}", "تاريخ القيد : {date:dd-mm-yy}"];
     const POS: &[&str] = &["PoS Purchase", "Card : {ref}", "Amount : {currency} {amount}", "Balance : SAR {balance}", "At : {payee}", "On : {date:dd/mm/yy} {time}"];
     const POS_BALANCE: &[&str] = &["PoS Purchase", "Card : {ref}", "Amount : SAR {balance}", "Balance : {currency} {amount}", "At : {payee}", "On : {date:dd/mm/yy} {time}"];
     const MURABAHA: &[&str] = &["عزيزي العميل،", "تم خصم مبلغ {currency} {amount}", "من حسابك رقم {ref}", "الى حسابك الخاص بالمرابحة رقم {other}", "في تاريخ {date:dd-mm-yy} {time}"];
@@ -103,10 +103,10 @@ fn formats() -> Vec<Format> {
                 Text { body: format!("Online Purchase\nVISA Card:5521\nAmount:SAR {a}\nBalance:SAR {}\nAt:{}\nOn:{d:02}/10/26 {}", balance(i, r), PAYEES[i % 6], time(i)),
                     answer: spent("expense", &a, d, "5521", None), day: iso(d), time: time(i) }
             } },
-        Format { name: "Arabic card purchase", mistake: "day and month swapped", right: (POS_AR, money("expense", "-")), wrong: (POS_AR_SWAPPED, money("expense", "-")),
+        Format { name: "Arabic card purchase", mistake: "posting date instead of purchase date", right: (POS_AR, money("expense", "-")), wrong: (POS_AR_POSTED, money("expense", "-")),
             payee: None, note: "Purchase at {payee}", make: |i, r| {
                 let (d, a) = (day(i, r), amount(i, r, 2));
-                Text { body: format!("شراء-POS\nبـ : SAR {a}\nمن : {}\nمدى أثير : 8830\nفي : {d:02}-10-26 {}", PAYEES_AR[i % 6], time(i)),
+                Text { body: format!("شراء-POS\nبـ : SAR {a}\nمن : {}\nمدى أثير : 8830\nفي : {d:02}-10-26 {}\nتاريخ القيد : {:02}-10-26", PAYEES_AR[i % 6], time(i), d+1),
                     answer: spent("expense", &a, d, "8830", None), day: iso(d), time: time(i) }
             } },
         Format { name: "card purchase", mistake: "the balance read as the amount", right: (POS, money("expense", "-")), wrong: (POS_BALANCE, money("expense", "-")),

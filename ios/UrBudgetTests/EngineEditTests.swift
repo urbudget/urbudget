@@ -1128,22 +1128,17 @@ final class EditReviewStoreTests: XCTestCase {
         XCTAssertEqual(store.budget?.row("accounts", id: "car")?["simplefin"].text("lastSync"), "2027-01-21")
     }
 
-    func testCompatibilityReleasePreventsUpgradingAnOrdinaryBudget() async throws {
+    func testOlderLocalBudgetCanStartAPlanWithoutUpgradingOnOpen() async throws {
         let store = BudgetStore(repository: try await TestLibrary.repository())
         store.createBudget(name: "Compatible", currency: "SAR", sample: true, adjust: TestLibrary.olderSample)
         await settled(store)
-        let before = store.revision
-        XCTAssertFalse(store.supportsPlans)
-        XCTAssertFalse(store.supportsDeposits)
+        XCTAssertTrue(store.supportsPlans)
+        XCTAssertTrue(store.supportsDeposits)
+        XCTAssertEqual(store.budget?.long("schemaVersion"), 2)
         let groceries = try XCTUnwrap(store.budget?.rows("categories").first { $0.text("name") == "Groceries" }).text("id")
-        do {
-            try await store.committingWorkflow(SubcategoryActions.create(id: "sc-blocked", categoryId: groceries, name: "Market"))
-            XCTFail("Compatibility build accepted an incompatible edit")
-        } catch {
-            XCTAssertEqual(store.revision, before)
-            XCTAssertEqual(store.budget?.long("schemaVersion"), 2)
-            XCTAssertTrue(store.subcategories.activeChildren(groceries).isEmpty)
-        }
+        try await store.committingWorkflow(SubcategoryActions.create(id: "sc-local", categoryId: groceries, name: "Market"))
+        XCTAssertEqual(store.budget?.long("schemaVersion"), 3)
+        XCTAssertEqual(store.subcategories.activeChildren(groceries).count, 1)
     }
 
     /// A future engine can return a higher floor. The UI must still accept its patch.

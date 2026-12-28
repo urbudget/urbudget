@@ -27,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.AppLanguage
 import app.urbudget.nativeapp.BuildConfig
+import app.urbudget.nativeapp.GuideMemory
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.BudgetViewModel
@@ -37,6 +38,7 @@ import app.urbudget.nativeapp.upcomingSchedules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
@@ -115,6 +117,17 @@ private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String
         schedulesModel(budget, today, vm.await("schedulesSummary", JSONObject().put("today", today.toString())).getOrThrow())
     }
     val model = page.value
+    // What repeats in the register with no schedule: read on its own, so it never holds the schedules back, and nothing shows
+    // when it can't be read.
+    val prefs = LocalPreferences.current
+    val budgetKey = remember(vm) { GuideMemory.budgetKey(vm.state.value.budgetIdentity) }
+    val dismissed = prefs.repeatingDismissed(budgetKey)
+    val repeating = rememberPage(vm, "schedules:repeating", languageKey() to today, budget) {
+        val params = JSONObject().put("today", today.toString()).put("dismissed", JSONArray(prefs.repeatingDismissed(budgetKey).sorted()))
+        repeatingPayments(vm.await("repeatingPayments", params).getOrThrow(), emptySet(), budget.text("currency"))
+    }
+    val found = repeating.value.orEmpty().filter { it.key !in dismissed }
+    var allFound by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<ScheduleItem?>(null) }
     fun apply(line: ScheduleItem, skip: Boolean) = withCurrentBudget(budget, vm) {
         vm.runCommand("applySchedules", JSONObject().put("through", LocalDate.now().toString()).put("selected", line.id).put("skip", skip))
@@ -123,18 +136,22 @@ private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String
         // Under the page's bar: where a slow update says so, the same height whether it shows or not.
         item(key = "schedules:progress") { PageProgress(page) }
         item(key = "schedules:actions") {
-            Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton(stringResource(R.string.schedule_add), { edit("schedule", null) }, Modifier.weight(1f), icon = Icons.Outlined.Add)
+            EvenOrStacked(Modifier.padding(bottom = 12.dp)) {
+                PrimaryButton(stringResource(R.string.schedule_add), { edit("schedule", null) }, icon = Icons.Outlined.Add)
                 SecondaryButton(stringResource(R.string.schedule_enter_all_due), { withCurrentBudget(budget, vm) { vm.runCommand("applySchedules", JSONObject().put("through", LocalDate.now().toString())) } },
-                    Modifier.weight(1f), enabled = model?.lines?.any { it.due } == true)
+                    enabled = model?.lines?.any { it.due } == true)
             }
         }
         when {
             model == null -> item(key = "schedules:loading") {
                 page.error?.let { PageError(it, page.retry) } ?: DelayedSpinner(Modifier.fillMaxWidth().height(240.dp))
             }
-            model.lines.isEmpty() -> item(key = "schedules:empty") {
-                Box(pageItem()) { EmptyState(stringResource(R.string.schedules_empty_title), stringResource(R.string.schedules_empty_detail), stringResource(R.string.schedule_add)) { edit("schedule", null) } }
+            model.lines.isEmpty() -> {
+                item(key = "schedules:empty") {
+                    Box(pageItem()) { EmptyState(stringResource(R.string.schedules_empty_title), stringResource(R.string.schedules_empty_detail), stringResource(R.string.schedule_add)) { edit("schedule", null) } }
+                }
+                // A loan's payments are bills with no schedule of their own.
+                item(key = "schedules:reminders") { ListCard(pageItem().padding(top = 8.dp)) { BillRemindersRow() } }
             }
             else -> {
                 item(key = "schedules:summary") {
@@ -150,6 +167,8 @@ private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String
                                 Figure(stringResource(R.string.schedules_coming_in), model.comingIn, Modifier.weight(1f), color = if (model.summary.comingIn > 0) ur.positive else ur.text)
                             }
                         }
+                        Hairline()
+                        BillRemindersRow()
                     }
                 }
                 item(key = "schedules:help") {
@@ -167,6 +186,7 @@ private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String
                 }
             }
         }
+        if (model != null) repeatingPayments(found, allFound, { allFound = true }, repeating, schedule = { edit("schedule", it.start) }, notNow = { prefs.dismissRepeating(budgetKey, it.key) })
     } }
     deleting?.let { line ->
         AlertDialog(onDismissRequest = { deleting = null }, containerColor = ur.surface, title = { Text(stringResource(R.string.schedule_delete_title)) },
@@ -424,15 +444,18 @@ internal fun PrivacyCard(prefs: UiPreferences, openPolicy: () -> Unit) {
  * earlier) is entered as soon as it's saved, as the desktop does (Register.tsx's saveSchedule).
  */
 @Composable
-internal fun ScheduleDialog(original: JSONObject?, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
+internal fun ScheduleDialog(opened: JSONObject?, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
     val openedBudget = remember { budget }
+    // One with no id is a new schedule filled in from a payment that repeats already (scheduleStart).
+    val original = opened?.takeIf { it.text("id").isNotEmpty() }
     val id = remember { original?.text("id") ?: UUID.randomUUID().toString() }
-    var frequency by remember { mutableStateOf(original?.text("frequency") ?: "monthly") }
+    var frequency by remember { mutableStateOf(opened?.text("frequency")?.ifBlank { null } ?: "monthly") }
     var paused by remember { mutableStateOf(original?.optBoolean("paused") ?: false) }
     // A new schedule's transaction says nothing of its account or amount: the form starts those as a new transaction's, on the usual account and as money out.
-    val transaction = remember { (original?.optJSONObject("transaction")?.copyJson() ?: JSONObject().put("id", "schedule:$id").put("status", "uncleared")).put("date", original?.text("nextDate") ?: LocalDate.now().plusDays(1).toString()) }
+    val transaction = remember { (original?.optJSONObject("transaction")?.copyJson()
+        ?: (opened?.optJSONObject("transaction")?.copyJson() ?: JSONObject().put("status", "uncleared")).put("id", "schedule:$id")).put("date", opened?.text("nextDate")?.ifBlank { null } ?: LocalDate.now().plusDays(1).toString()) }
     retainEditorDraft(vm, "schedule", openedBudget, JSONObject().put("id", id).put("frequency", frequency).put("paused", paused))
-    TransactionDialog(transaction, budget, "", vm, close = close, saveOverride = { record ->
+    TransactionDialog(transaction, budget, "", vm, close = close, changedOutside = changed(frequency, paused), saveOverride = { record ->
         val date = record.text("date")
         val today = LocalDate.now().toString()
         // Due, it's entered in the same change (one Undo). `only`: this schedule's occurrences due by
@@ -440,8 +463,9 @@ internal fun ScheduleDialog(original: JSONObject?, budget: JSONObject, vm: Budge
         // today, whatever date was just saved).
         val entering = if (!paused && date <= today) listOf("applySchedules" to JSONObject().put("through", today).put("only", id)) else emptyList()
         vm.saveSchedule(JSONObject().put("id", id).put("transaction", record).put("nextDate", date)
-            .put("anchorDate", if (date == original?.text("nextDate")) original.text("anchorDate") else date).put("frequency", frequency).put("paused", paused), entering)
-    }, dialogTitle = if (original == null) stringResource(R.string.schedule_new) else stringResource(R.string.schedule_edit), fresh = original == null, extraFields = { dropDraft ->
+            .put("anchorDate", opened?.takeIf { it.text("nextDate") == date }?.text("anchorDate")?.ifBlank { null } ?: date).put("frequency", frequency).put("paused", paused), entering)
+    }, dialogTitle = if (original == null) stringResource(R.string.schedule_new) else stringResource(R.string.schedule_edit), // Its payee's category is suggested, unless it came with one.
+        fresh = original == null && transaction.rows("splits").firstOrNull()?.text("categoryId").isNullOrEmpty(), extraFields = { dropDraft ->
         Choice(stringResource(R.string.schedule_repeat), frequency, remember(languageKey()) { frequencies() }, { frequency = it })
         ListCard { SwitchRow(stringResource(R.string.schedule_paused), paused, { paused = it }) }
         if (!paused) Text(stringResource(R.string.schedule_due_entered_on_save), style = MaterialTheme.typography.bodySmall, color = ur.muted)

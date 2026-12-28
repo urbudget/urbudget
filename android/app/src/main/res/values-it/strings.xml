@@ -340,7 +340,6 @@
     <string name="fold_side_title">Questo lato è per ciò che apri</string>
     <string name="fold_side_detail">Una categoria, l\'assistente o una nuova transazione si aprono qui, lontano dalla piega.</string>
     <string name="transaction_unsaved_title">Scartare le modifiche?</string>
-    <string name="transaction_unsaved_message">Questa transazione ha modifiche non salvate.</string>
     <string name="transaction_unsaved_discard">Scarta</string>
     <string name="transaction_unsaved_keep">Continua a modificare</string>
     <string name="bulk_categorize">Categorizza %1$s</string>
@@ -400,11 +399,9 @@
     <string name="split_add_line">Aggiungi riga</string>
     <string name="split_two_lines">Aggiungi almeno due righe di divisione.</string>
     <string name="split_must_equal_total">Gli importi divisi devono eguagliare il totale della transazione.</string>
-    <string name="bulk_change">Cambia</string>
     <string name="bulk_cleared_status">Stato contabilizzazione</string>
     <string name="bulk_duplicate">Duplica</string>
     <string name="bulk_duplicate_help">Crea una copia di ogni transazione selezionata.</string>
-    <string name="bulk_delete_confirm">Elimina le transazioni selezionate ed entrambi i lati dei trasferimenti</string>
     <string name="target_funded">Finanziato</string>
     <string name="ordinal_ends_1">%1$s</string>
     <string name="ordinal_ends_2">%1$s</string>
@@ -432,10 +429,7 @@
     <string name="month_back_to">Torna a %1$s</string>
     <string name="month_previous">Mese precedente</string>
     <string name="month_next">Prossimo mese</string>
-    <string name="future_assigned">Assegnato ai mesi futuri: %1$s.</string>
-    <string name="future_short_by">A %1$s mancano %2$s.</string>
     <string name="future_move_back">Sposta denaro indietro da un mese futuro.</string>
-    <string name="future_held_back">È accantonato per allora, quindi non è in Non assegnato di questo mese.</string>
     <string name="budget_empty_title">Inizia il tuo piano</string>
     <string name="budget_empty_detail">Crea categorie per bollette, spese quotidiane e ciò per cui stai risparmiando.</string>
     <string name="category_add">Aggiungi categoria</string>
@@ -454,7 +448,6 @@
     <string name="arrange_no_categories">Nessuna categoria</string>
     <string name="arrange_hidden_note">Le categorie nascoste mantengono la loro posizione.</string>
     <string name="arrange_saved">Categorie organizzate.</string>
-    <string name="arrange_discard_message">La tua nuova disposizione non è salvata.</string>
     <string name="arrange_reorder_groups">Riordina gruppi</string>
     <string name="arrange_drag_named">Trascina per spostare %1$s</string>
     <string name="arrange_clear">Cancella</string>
@@ -847,7 +840,6 @@
     <string name="report_lead_more">In media, spendi più di quanto guadagni.</string>
     <string name="report_lead_less">In media, spendi meno di quanto guadagni.</string>
     <string name="report_forecast">Previsione</string>
-    <string name="report_known_only">Solo transazioni note</string>
     <string name="report_today">Oggi</string>
     <string name="report_today_lower">oggi</string>
     <string name="report_entered_suffix">%1$s · registrata</string>
@@ -1319,7 +1311,6 @@
     <string name="bank_currency_differs">Questo conto bancario usa una valuta diversa.</string>
     <string name="bank_budget_account">Conto di budget</string>
     <string name="bank_first_import">Prima importazione dal</string>
-    <string name="bank_reverse_signs">Inverti i segni degli importi bancari</string>
     <string name="bank_history_note">Fino a un anno di cronologia, scaricato in finestre di 45 giorni. Ogni finestra usa una richiesta.</string>
     <string name="bank_unlink">Scollega conto</string>
     <string name="bank_review_title">Rivedi attività bancaria</string>
@@ -1481,9 +1472,7 @@
     <string name="ynab_dmy">Giorno / mese / anno</string>
     <string name="ynab_ymd">Anno / mese / giorno</string>
     <string name="ynab_preview">Anteprima importazione file</string>
-    <string name="ynab_replace_note">La sostituzione di questo budget conserva il budget precedente per il recupero.</string>
     <string name="ynab_budget_changed">Il tuo budget è cambiato. Visualizza di nuovo l\'anteprima di questi file.</string>
-    <string name="ynab_accept_replace">Accetta anteprima e sostituisci</string>
     <string name="ynab_difference_values">YNAB %1$s · Calcolato %2$s</string>
     <string name="guard_budget_switched">Il budget aperto è cambiato. Riapri questo editor nel budget previsto.</string>
     <string name="guard_values_changed">I valori modificati sono cambiati prima che questa azione potesse essere salvata. Riapri l\'editor e rivedi i valori più recenti.</string>
@@ -1668,19 +1657,17 @@
     <string name="sms_title">SMS bancari</string>
     <string name="sms_detail">Trasforma gli SMS bancari in transazioni</string>
     <string name="sms_intro_title">Trasforma gli SMS bancari in transazioni</string>
-    <string name="sms_intro">UrBudget raccoglie i messaggi che la tua banca invia a questo telefono. Il tuo assistente li legge e prepara le transazioni, e tu le controlli prima che venga aggiunto qualcosa. Vengono letti SMS e MMS di solo testo; i messaggi chat RCS no.</string>
-    <string name="sms_disclosure">Per trasformare i messaggi della tua banca in transazioni, UrBudget invia i messaggi dei mittenti che scegli al fornitore di IA dell\'assistente che colleghi: quando apri SMS bancari, al loro arrivo se attivi l\'opzione e quando chiedi informazioni all\'assistente.\n\nPer farlo, UrBudget richiede l\'accesso agli SMS per elencare i mittenti e raccogliere i messaggi di quelli che scegli, anche mentre l\'app è chiusa. Android concede l\'accesso a tutti i messaggi; UrBudget conserva solo quelli dei mittenti scelti.\n\nSolo le transazioni che aggiungi entrano a far parte del tuo budget e della sincronizzazione facoltativa.</string>
+    <string name="sms_intro">UrBudget legge i messaggi che la tua banca invia a questo telefono e prepara le transazioni, e tu le controlli prima che venga aggiunto qualcosa. Vengono letti SMS e MMS di solo testo; i messaggi chat RCS no.</string>
+    <string name="sms_disclosure">"L\'IA è facoltativa. Con il tuo consenso UrBudget può inviare i messaggi dei mittenti scelti al tuo fornitore IA quando apri SMS bancari, alla ricezione se attiva o quando chiedi all\'assistente.\n\nPer farlo, UrBudget richiede l\'accesso agli SMS per elencare i mittenti e raccogliere i messaggi di quelli che scegli, anche mentre l\'app è chiusa. Android concede l\'accesso a tutti i messaggi; UrBudget conserva solo quelli dei mittenti scelti.\n\nSolo le transazioni che aggiungi entrano a far parte del tuo budget e della sincronizzazione facoltativa."</string>
     <string name="sms_allow">Consenti accesso agli SMS</string>
     <string name="sms_open_settings">Apri impostazioni app</string>
     <string name="sms_not_now">Non ora</string>
     <string name="sms_permission_needed">L\'accesso agli SMS è disattivato. Consentilo nelle impostazioni dell\'app per scegliere i mittenti e leggere i loro messaggi.</string>
     <string name="sms_receive_needed">I nuovi messaggi non possono ancora essere raccolti in background. Consenti l\'accesso agli SMS oppure apri questa pagina per metterti in pari.</string>
     <string name="sms_read_failed">Impossibile leggere i messaggi. Controlla l\'accesso agli SMS e riprova.</string>
-    <string name="sms_connect_assistant">Il tuo assistente legge questi messaggi. Connettine prima uno in Altro → Assistente.</string>
-    <string name="sms_open_assistant">Apri Assistente</string>
-    <string name="sms_assistant_unknown">Impossibile verificare la connessione del tuo assistente.</string>
+    <string name="sms_connect_assistant">Per usarlo, collega un assistente in Altro → Assistente. Fino ad allora i messaggi vengono letti su questo telefono.</string>
     <string name="sms_choose_bank_title">Scegli i mittenti della tua banca</string>
-    <string name="sms_choose_bank_detail">Scegli i nomi da cui ti scrive la tua banca. Vengono raccolti solo i loro messaggi e il tuo assistente li legge per preparare le transazioni.</string>
+    <string name="sms_choose_bank_detail">Scegli i nomi da cui ti scrive la tua banca. Vengono raccolti solo i loro messaggi.</string>
     <string name="sms_choose_senders">Scegli mittenti</string>
     <string name="sms_senders">Mittenti</string>
     <string name="sms_sender_help">Scegli i nomi da cui ti scrive la tua banca. Vengono raccolti solo i loro messaggi. Rimuovere un mittente elimina da UrBudget i suoi messaggi in attesa.</string>
@@ -1728,16 +1715,11 @@
     <string name="sms_card">Termina con %1$s</string>
     <string name="sms_account_gone">Conto non più aperto</string>
     <string name="sms_forget">Dimentica</string>
-    <string name="sms_sending">Invio al tuo assistente</string>
-    <string name="sms_sending_allowed">Consentito senza chiedere</string>
-    <string name="sms_revoke_title">Chiedere di nuovo prima di inviare?</string>
-    <string name="sms_revoke_detail">La prossima volta che prepari i messaggi, UrBudget chiederà conferma prima di inviarli al tuo assistente.</string>
-    <string name="sms_revoke">Chiedi di nuovo</string>
     <string name="sms_stop">Interrompi e cancella messaggi</string>
     <string name="sms_stop_detail">Interrompi la raccolta per questo budget e rimuovi messaggi, revisione, carte ricordate, mittenti e autorizzazione di invio da questo telefono. Le transazioni che hai aggiunto e i messaggi nella tua app di messaggistica restano invariati.</string>
     <string name="sms_send_title">Inviare al tuo assistente?</string>
-    <string name="sms_send_notice">UrBudget invia i messaggi dei mittenti scelti a %1$s quando li legge: quando apri SMS bancari e al loro arrivo se attivi l\'opzione.\n\nInviati insieme a essi:\n• I nomi dei tuoi conti e delle tue categorie\n• Come hai categorizzato i beneficiari\n• I trasferimenti fatti tra i tuoi conti nell\'ultimo anno, con l\'ultimo importo\n• I messaggi con codici di verifica che indicano lo scopo di un pagamento, con il codice nascosto\n\nNon vengono salvati nelle chat dell\'assistente e si applicano le impostazioni sui dati del fornitore.\n\nQuando chiedi all\'assistente informazioni sugli SMS bancari, può anche cercare nei messaggi dei mittenti scelti su questo telefono e ciò che trova resta in quella chat finché non la elimini.\n\nNulla viene aggiunto al tuo budget finché non lo rivedi.</string>
-    <string name="sms_send_later">UrBudget non chiederà più conferma per questo assistente. Per tornare a ricevere la richiesta, apri Invio al tuo assistente in SMS bancari.</string>
+    <string name="sms_send_notice">"UrBudget invia i messaggi dei mittenti scelti a %1$s quando li legge: quando apri SMS bancari e al loro arrivo se attivi l\'opzione.\n\nInviati insieme a essi:\n• I nomi dei tuoi conti e delle tue categorie\n• Come hai categorizzato i beneficiari\n• I trasferimenti fatti tra i tuoi conti nell\'ultimo anno, con l\'ultimo importo\n\nNon vengono salvati nelle chat dell\'assistente e si applicano le impostazioni sui dati del fornitore.\n\nQuando chiedi all\'assistente informazioni sugli SMS bancari, può anche cercare nei messaggi dei mittenti scelti su questo telefono e ciò che trova resta in quella chat finché non la elimini.\n\nNulla viene aggiunto al tuo budget finché non lo rivedi."</string>
+    <string name="sms_send_later">UrBudget non chiederà più conferma per questo assistente. Puoi disattivarlo in SMS bancari.</string>
     <string name="sms_send_confirm">Invia a %1$s</string>
     <string name="sms_default_model">il suo modello predefinito</string>
     <string name="sms_review_title">Verifica</string>
@@ -1825,14 +1807,14 @@
     <string name="sms_tick_from_day">Seleziona da un giorno</string>
     <string name="sms_from_template">Letto da un modello su questo telefono e verificato dal tuo assistente.</string>
     <string name="sms_templates_title">Formati appresi</string>
-    <string name="sms_templates_none">Ancora nessuno: il tuo assistente li crea mentre legge</string>
+    <string name="sms_templates_none">Nessun formato appreso</string>
     <string name="sms_templates_confirmed">%1$s%% confermato in revisione</string>
     <string name="sms_templates_forget_title">Dimenticare i formati appresi?</string>
-    <string name="sms_templates_forget_detail">Il tuo assistente leggerà di nuovo per intero ogni formato e li imparerà nuovamente durante la lettura.</string>
+    <string name="sms_templates_forget_detail">Dimenticare i formati e impararli di nuovo dai prossimi messaggi?</string>
     <string name="sms_templates_forget">Dimentica</string>
     <string name="sms_templates_forget_one">Dimentica questo formato</string>
     <string name="sms_templates_forget_all">Dimentica tutti i formati</string>
-    <string name="sms_templates_help">Formati creati dal tuo assistente durante la lettura. Gli SMS in questi formati vengono letti prima su questo telefono e controllati dall\'assistente, che legge per intero solo i nuovi formati. I formati che salta restano su questo telefono una volta confermati abbastanza volte.</string>
+    <string name="sms_templates_help">Appresi dalle tue correzioni e da ciò che legge il tuo assistente. I messaggi in questi formati vengono letti su questo telefono.</string>
     <string name="sms_templates_drifting">Sembra che %1$s abbia cambiato modo di scrivere: molti dei suoi ultimi SMS sono in nuovi formati. Il tuo assistente li legge per intero e li impara.</string>
     <string name="sms_templates_trusted">Resta su questo telefono</string>
     <string name="sms_templates_unreviewed">Non ancora revisionato</string>
@@ -1970,7 +1952,6 @@
     <string name="assistant_notes_none">Nessuna nota.</string>
     <string name="assistant_categorize">Categorizza con l\'assistente</string>
     <string name="assistant_categorize_one">Assegna una categoria alla nuova transazione in %1$s.</string>
-    <string name="assistant_cover">Copri con l\'assistente</string>
     <string name="assistant_cover_prompt">Copri le mie categorie sforate questo mese.</string>
     <string name="bank_texts_nothing_new">Nessun nuovo SMS in attesa. Per rileggere la revisione aperta, indica una nota con cui rileggerla.</string>
     <string name="page_ibkr_detail">Posizioni e valore dei tuoi conti di investimento</string>
@@ -2525,10 +2506,6 @@
         <item quantity="one">Modifica %1$s transazione</item>
         <item quantity="other">Modifica %1$s transazioni</item>
     </plurals>
-    <plurals name="needs_category_notice">
-        <item quantity="one">%1$s transazione richiede una categoria. %2$s conta come spesa eccessiva finché non ne ha una.</item>
-        <item quantity="other">%1$s transazioni richiedono una categoria. %2$s conta come spesa eccessiva finché non ne hanno una.</item>
-    </plurals>
     <plurals name="arrange_selected">
         <item quantity="one">%1$s selezionato</item>
         <item quantity="other">%1$s selezionati</item>
@@ -2540,10 +2517,6 @@
     <plurals name="move_to_group_count">
         <item quantity="one">Sposta %1$s categoria in</item>
         <item quantity="other">Sposta %1$s categorie in</item>
-    </plurals>
-    <plurals name="overspent_categories">
-        <item quantity="one">Categoria sforata</item>
-        <item quantity="other">Categorie sforate</item>
     </plurals>
     <plurals name="cadence_option_every_months">
         <item quantity="one">Ogni mese</item>
@@ -2946,8 +2919,8 @@
         <item quantity="other">%1$s saltati su questo telefono</item>
     </plurals>
     <plurals name="sms_kept_on_phone">
-        <item quantity="one">%1$s saltato su questo telefono senza invio</item>
-        <item quantity="other">%1$s saltati su questo telefono senza invio</item>
+        <item quantity="one">%1$s messaggio elaborato su questo telefono</item>
+        <item quantity="other">%1$s messaggi elaborati su questo telefono</item>
     </plurals>
     <plurals name="sms_balance_more">
         <item quantity="one">e %1$s altro conto</item>
@@ -4372,8 +4345,6 @@
     <string name="library_recover_by_tapping">Tocca per recuperare il lavoro salvato in una copia separata.</string>
     <string name="library_review_saved_work">Controlla il lavoro salvato</string>
     <string name="no_unfinished_edits">Nessuna modifica non completata.</string>
-    <string name="deposit_accessible_cash">Liquidità accessibile</string>
-    <string name="deposit_actual_profit_of_each_certificate">Rendimento effettivo di ogni deposito</string>
     <string name="deposit_add_each_deposit_your_bank_is_holding_to">Aggiungi ogni deposito che hai in banca per vedere quando scade e quanto rende.</string>
     <string name="deposit_add_interest_rate">Aggiungi tasso di interesse</string>
     <string name="deposit_add_its_interest_rate_to_see_the_next">Aggiungi il suo tasso di interesse per vedere il prossimo pagamento e cosa aspettarti in un anno.</string>
@@ -4382,7 +4353,6 @@
     <string name="deposit_amount_isnt_in_a_certificate">%1$s non in un deposito vincolato</string>
     <string name="deposit_amount_locked">%1$s vincolati</string>
     <string name="deposit_amount_moved_here_on_date_isnt_in_a">Hai spostato qui %1$s il %2$s, ma non sono ancora in un deposito vincolato.</string>
-    <string name="deposit_amount_not_linked">%1$s non collegati</string>
     <string name="deposit_amount_on_budget">%1$s nel budget</string>
     <string name="deposit_amount_short_of_whats_locked">Mancano %1$s per coprire l\'importo vincolato</string>
     <string name="deposit_amount_to_go_of_target">Mancano %1$s su %2$s</string>
@@ -4396,7 +4366,6 @@
     <string name="deposit_categories_with_locked_money">Categorie con denaro vincolato</string>
     <string name="deposit_certificates">Depositi</string>
     <string name="deposit_checking_savings_and_cash_accounts">Conti correnti, conti risparmio e contanti</string>
-    <string name="deposit_combined_credit">Accredito cumulativo</string>
     <string name="deposit_coming_up">In arrivo</string>
     <string name="deposit_decide_at_maturity">Decidi alla scadenza</string>
     <string name="deposit_deposit_profit">Rendimento dei depositi</string>
@@ -4425,7 +4394,6 @@
     <string name="deposit_locked_in_certificates">Vincolato in depositi</string>
     <string name="deposit_matures">Scade</string>
     <string name="deposit_net_earnings">Rendimenti netti</string>
-    <string name="deposit_new_deposits">Nuovi depositi</string>
     <string name="deposit_next_interest">Prossimi interessi</string>
     <string name="deposit_next_maturity">Prossima scadenza</string>
     <string name="deposit_next_payment_date_about_amount">Prossimo pagamento il %1$s: circa %2$s</string>
@@ -4458,7 +4426,6 @@
     <string name="deposit_the_certificates_come_to_amount_more_than">I depositi superano di %1$s il saldo di questo conto.</string>
     <string name="deposit_the_rest_of_this_report_covers_investment">Il resto di questo report riguarda solo i conti di investimento.</string>
     <string name="deposit_total_balance">Saldo totale</string>
-    <string name="deposit_use_existing_balance">Usa saldo esistente</string>
     <string name="deposit_what_are_you_saving_for">Per cosa stai risparmiando?</string>
     <string name="deposit_interest_and_goals">Interessi e obiettivi</string>
     <string name="deposit_locked">Vincolato</string>
@@ -4477,7 +4444,128 @@
     <string name="deposit_savings">Risparmio</string>
     <string name="unfinished_edits">Modifiche non completate</string>
     <string name="account_status_closed">chiuso</string>
-    <string name="review_title_save">Salvare questa modifica?</string>
     <string name="unassigned_covers_all">Basta per tutti gli obiettivi e restano %1$s</string>
     <string name="unassigned_covers_part">Copre %1$s dei %2$s ancora necessari</string>
+    <string name="filing_ask">Suggerisci categorie per questi acquisti in base alle mie scelte precedenti. Segnala i dubbi. Non approvare le transazioni.</string>
+    <string name="filing_price">Importo simile</string>
+    <string name="filing_suggested">Suggeriti</string>
+    <string name="categorized_transactions">Categoria assegnata a %1$s.</string>
+    <string name="filing_account">Stesso conto</string>
+    <string name="filing_all_done">Tutti gli acquisti hanno una categoria</string>
+    <string name="filing_ask_help">Apre l\'assistente con questi acquisti. Nulla viene inviato finché non premi Invia.</string>
+    <plurals name="filing_have_suggestion">
+        <item quantity="one">%1$s di questi ha una categoria suggerita</item>
+        <item quantity="other">%1$s di questi hanno una categoria suggerita</item>
+    </plurals>
+    <string name="filing_newest">Sono mostrati i %1$s più recenti su %2$s.</string>
+    <string name="filing_none">Nessun suggerimento</string>
+    <string name="filing_open_detail">Guarda cosa suggeriscono gli acquisti passati e scegli il resto</string>
+    <string name="filing_rule">Dalla tua regola del beneficiario</string>
+    <plurals name="filing_same_times">
+        <item quantity="one">Come l\'ultima volta</item>
+        <item quantity="other">Come le ultime %1$s volte</item>
+    </plurals>
+    <plurals name="filing_save">
+        <item quantity="one">Categorizza %1$s acquisto</item>
+        <item quantity="other">Categorizza %1$s acquisti</item>
+    </plurals>
+    <plurals name="filing_some_times">
+        <item quantity="one">%1$s di %2$s volta recente</item>
+        <item quantity="other">%1$s delle ultime %2$s volte</item>
+    </plurals>
+    <string name="filing_suggest">Suggerisci categorie</string>
+    <string name="filing_suggest_help">In base a ciò che hai scelto prima per lo stesso beneficiario. Le regole dei beneficiari hanno sempre la precedenza.</string>
+    <plurals name="filing_use_more">
+        <item quantity="one">Usa per %1$s altra di questo beneficiario</item>
+        <item quantity="other">Usa per altre %1$s di questo beneficiario</item>
+    </plurals>
+    <string name="filing_last_time">Come l\'ultima volta</string>
+    <string name="sms_read_here">Leggi su questo telefono</string>
+    <string name="sms_read_local">Letto su questo telefono, non inviato al tuo assistente.</string>
+    <string name="sms_reading_local">Lettura dei tuoi messaggi su questo telefono</string>
+    <string name="sms_use_assistant">Leggi con il tuo assistente</string>
+    <string name="sms_use_assistant_help">Può leggere formati nuovi e verificare gli importi poco chiari. Se è disattivato, i messaggi vengono letti su questo telefono e non viene inviato nulla.</string>
+    <string name="review_title_save">Salvare questa modifica?</string>
+    <string name="bank_backfill">Controlla attività precedenti</string>
+    <string name="bank_backfill_help">La prossima sincronizzazione risale a questo giorno. Le transazioni già nel tuo budget vengono saltate.</string>
+    <string name="bank_estimate">Saldo iniziale stimato</string>
+    <string name="bank_have_account">Un conto che hai già</string>
+    <string name="bank_latest">Più recente: %1$s</string>
+    <string name="bank_no_balance">Saldo non disponibile. Crea il conto manualmente o riprova.</string>
+    <plurals name="bank_preview_cost">
+        <item quantity="one">Usa %1$s richiesta a SimpleFIN.</item>
+        <item quantity="many">Usa %1$s di richieste a SimpleFIN.</item>
+        <item quantity="other">Usa %1$s richieste a SimpleFIN.</item>
+    </plurals>
+    <string name="bank_preview_help">Controlla il saldo iniziale prima di aggiungere qualcosa.</string>
+    <string name="bank_resumed">Le tue scelte precedenti sono di nuovo qui.</string>
+    <string name="bank_retained">I collegamenti ai conti e le transazioni importate restano nel budget. Rimuovi la banca da SimpleFIN Bridge per revocare l\'accesso.</string>
+    <string name="bank_unlink_help">Il suo conto nel budget mantiene le transazioni già importate. I download smettono di importare questo conto bancario.</string>
+    <string name="bank_reverse_help">Inverti i segni per una carta i cui acquisti arrivano come entrate.</string>
+    <string name="bank_synced_through">Sincronizzato fino al %1$s; il prossimo download parte da una settimana prima.</string>
+    <string name="bank_unlink_title">Scollegare %1$s?</string>
+    <plurals name="needs_counts_as_overspending">
+        <item quantity="one">%1$s conta come spesa eccessiva finché non ne ha una.</item>
+        <item quantity="other">%1$s conta come spesa eccessiva finché non ne hanno una.</item>
+    </plurals>
+    <string name="unassigned_later_months">%1$s accantonati per i mesi successivi</string>
+    <string name="needs_to_cover">%1$s da coprire</string>
+    <string name="needs_month_short">A %1$s mancano %2$s</string>
+    <plurals name="bulk_applies">
+        <item quantity="one">Si applica alla transazione selezionata. Puoi annullare l\'operazione.</item>
+        <item quantity="other">Si applica a tutte le %1$s transazioni selezionate. Puoi annullare l\'operazione.</item>
+    </plurals>
+    <string name="bulk_approved">Approvazione completata per %1$s.</string>
+    <string name="bulk_memo_empty">Lascia vuoto per cancellare la descrizione.</string>
+    <string name="bulk_change_memo">Modifica descrizione</string>
+    <string name="bulk_change_payee">Cambia beneficiario</string>
+    <string name="bulk_duplicated">Duplicazione completata per %1$s.</string>
+    <string name="transactions_approve_all">Approva tutto</string>
+    <string name="account_import">Importa</string>
+    <string name="ynab_add_budget">Aggiungi come nuovo budget</string>
+    <string name="ynab_created">Creato “%1$s” dall\'esportazione di YNAB e aperto.</string>
+    <string name="ynab_replace_message">Tutto in questo budget viene sostituito dall\'esportazione di YNAB. Puoi annullare l\'operazione.</string>
+    <string name="ynab_import_named">Importa “%1$s”</string>
+    <string name="ynab_replace_title">Sostituire questo budget?</string>
+    <string name="ynab_replace_this">Sostituisci questo budget…</string>
+    <string name="ynab_replace_with">Sostituisci con “%1$s”</string>
+    <string name="bill_lead_three">3 giorni prima</string>
+    <string name="bill_still_needs">%1$s. Mancano ancora %2$s.</string>
+    <string name="bill_reminders">Promemoria bollette</string>
+    <plurals name="bills_due_three">
+        <item quantity="one">%1$s bolletta in scadenza tra 3 giorni</item>
+        <item quantity="other">%1$s bollette in scadenza tra 3 giorni</item>
+    </plurals>
+    <plurals name="bills_due_today">
+        <item quantity="one">%1$s bolletta in scadenza oggi</item>
+        <item quantity="other">%1$s bollette in scadenza oggi</item>
+    </plurals>
+    <plurals name="bills_due_tomorrow">
+        <item quantity="one">%1$s bolletta in scadenza domani</item>
+        <item quantity="other">%1$s bollette in scadenza domani</item>
+    </plurals>
+    <string name="repeating_found">Trovate nelle tue transazioni</string>
+    <string name="bill_still_needs_money">Mancano ancora fondi.</string>
+    <string name="bill_due_three">%1$s scade tra 3 giorni</string>
+    <string name="bill_due_today">%1$s scade oggi</string>
+    <string name="bill_due_tomorrow">%1$s scade domani</string>
+    <string name="bills_in_all">%1$s. In tutto %2$s.</string>
+    <string name="repeating_next">prossima il %1$s</string>
+    <string name="bill_lead_day">Il giorno stesso</string>
+    <string name="bill_reminders_help">Al massimo una notifica al giorno, per il budget aperto.</string>
+    <string name="repeating_found_help">Pagamenti che si ripetono e non sono ancora pianificati.</string>
+    <string name="bill_lead_before">Il giorno prima</string>
+    <string name="repeating_was">prima %1$s</string>
+    <string name="bill_lead_off">Disattivato</string>
+    <string name="deposit_use_existing_balance">Aggiungi un deposito già incluso in questo saldo</string>
+    <string name="deposit_amount_not_linked">%1$s senza categoria</string>
+    <string name="deposit_accessible_cash">Denaro spendibile ora</string>
+    <string name="forecast_closed_payout">%1$s viene accreditato su %2$s, che è chiuso: quel denaro manca quindi qui.</string>
+    <string name="deposit_new_certificates">Nuovi depositi</string>
+    <string name="deposit_combined_credit">Un solo accredito per più depositi</string>
+    <string name="report_known_only">Solo ciò che è pianificato</string>
+    <string name="deposit_profit_paid_on_each">Rendimento pagato per ciascuno</string>
+    <string name="bank_reverse_signs">Gli acquisti arrivano come entrate</string>
+    <string name="category_usage_savings_goals">Obiettivi di risparmio</string>
+    <string name="account_type_term_deposit_one">Deposito vincolato</string>
 </resources>

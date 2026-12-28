@@ -56,7 +56,7 @@ import kotlin.coroutines.resumeWithException
 @Composable
 internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch, mappings: JSONArray, close: () -> Unit, change: ((SmsBatch) -> SmsBatch) -> Unit,
                        saveCards: (JSONArray) -> Unit, finish: (List<String>, SmsBatch?, Map<String, JSONObject>) -> Unit, again: (String) -> Unit, discard: () -> Unit,
-                       edited: (SmsItem, Set<String>, String, String?) -> Unit = { _, _, _, _ -> }, accuracy: Map<String, Int> = emptyMap()) {
+                       canAsk: Boolean = true, edited: (SmsItem, Set<String>, String, String?) -> Unit = { _, _, _, _ -> }, accuracy: Map<String, Int> = emptyMap()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val toast = LocalToast.current
     val currency = budget.text("currency")
@@ -267,7 +267,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                     Box {
                         IconButton({ menu = true }, enabled = !saving) { Icon(Icons.Outlined.MoreHoriz, stringResource(R.string.common_more_actions), tint = ur.text) }
                         UrMenu(menu, { menu = false }) {
-                            UrMenuItem(text = { Text(stringResource(R.string.sms_prepare_again)) }, onClick = { menu = false; noting = true })
+                            if (canAsk) UrMenuItem(text = { Text(stringResource(R.string.sms_prepare_again)) }, onClick = { menu = false; noting = true })
                             UrMenuItem(text = { Text(stringResource(R.string.sms_discard_review), color = ur.negative) }, onClick = { menu = false; discard() })
                         }
                     }
@@ -389,7 +389,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
                 toasts.show(message, ToastAction(undoLabel, undo = true) { changeNow.value(s::undo) })
             } }
             // Counted against the template that read it, if one did, and its payee learned for the next texts.
-            if (fields.isNotEmpty()) edited(item, fields, record.text("payee"), category)
+            if (fields.isNotEmpty() || item.disposition == "unclear") edited(item, fields, record.text("payee"), category)
             // Money to or from a person the user made a transfer: the bank's name for their own account at another bank.
             smsOwnName(item, record)?.let { name -> runCatching { saveCards(smsRememberCard(mappings, item.sender, name, record.text("transferAccountId"), SmsForOwn)) } }
             // The subcategory picked, for the category it's saved with (after the edit, which may have changed it).
@@ -401,7 +401,7 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
     }
     if (noting) {
         var note by remember { mutableStateOf("") }
-        FormDialog(stringResource(R.string.sms_prepare_again), { noting = false }, confirm = stringResource(R.string.sms_prepare_again_action), onConfirm = { noting = false; again(note.trim()) }) {
+        FormDialog(stringResource(R.string.sms_prepare_again), rememberLeave(changed(note)) { noting = false }, confirm = stringResource(R.string.sms_prepare_again_action), onConfirm = { noting = false; again(note.trim()) }) {
             Text(stringResource(R.string.sms_note_help), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
             Field(note, { if (it.length <= 2000) note = it }, stringResource(R.string.sms_note_label), lines = 4)
         }
@@ -665,7 +665,7 @@ private fun SmsNewAccountDialog(request: SmsNewAccount, budget: JSONObject, vm: 
     var balance by remember { mutableStateOf(amountText(0)) }
     var error by remember { mutableStateOf<String?>(null) }
     val types = remember(languageKey(), budget.optInt("schemaVersion")) { editableAccountTypes(budget) }
-    FormDialog(stringResource(R.string.sms_new_account_title), close, confirm = stringResource(R.string.common_add), enabled = name.isNotBlank(), onConfirm = {
+    FormDialog(stringResource(R.string.sms_new_account_title), rememberLeave(changed(name, type, balance), close), confirm = stringResource(R.string.common_add), enabled = name.isNotBlank(), onConfirm = {
         runCatching {
             val id = java.util.UUID.randomUUID().toString()
             vm.saveAccountChange("accountCreate", JSONObject().put("id", id).put("name", name.trim()).put("accountType", type)
@@ -969,7 +969,8 @@ private fun SmsUnclearRow(item: SmsItem, index: Int, count: Int, enter: () -> Un
 private fun SmsSources(item: SmsItem, accuracy: Int?) {
     ListCard { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.sms_from_messages), style = MaterialTheme.typography.titleSmall, color = ur.text)
-        if (item.template != null) Text(listOfNotNull(stringResource(R.string.sms_from_template),
+        if (item.kept) Text(stringResource(R.string.sms_read_local), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+        else if (item.template != null) Text(listOfNotNull(stringResource(R.string.sms_from_template),
             accuracy?.let { stringResource(R.string.sms_template_accuracy, Money.count(it.toLong())) }).joinToString(" "),
             Modifier.testTag("sms-from-template"), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         SmsBodies(item) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

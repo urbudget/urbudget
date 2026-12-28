@@ -504,6 +504,7 @@ struct SettingsView: View {
 private struct FlagNamesForm: View {
     @Environment(BudgetStore.self) private var store
     @State private var names: [String: String]
+    @State private var edits = FormEdits()
 
     /// `saved` is the budget's flag names (`flagNames`), which the fields start on, so the
     /// sheet's first frame has them.
@@ -512,7 +513,7 @@ private struct FlagNamesForm: View {
     }
 
     var body: some View {
-        FormSheet(title: String(localized: "Flag names")) {
+        FormSheet(title: String(localized: "Flag names"), edits: edits) {
             // Every colour: an empty name gives the colour back its own.
             try await store.committingWorkflow(["type": "setBudgetSettings", "flagNames": .object(names.mapValues(JSON.string))])
         } content: {
@@ -530,7 +531,7 @@ private struct FlagNamesForm: View {
             }
         }
         .sheetDetents([.medium, .large])
-        .retainingEditorDraft("flagNames", values: .object(names.mapValues(JSON.string)))
+        .retainingEditorDraft("flagNames", values: .object(names.mapValues(JSON.string)), edits: edits)
     }
 
     /// "Red flag": what an unnamed flag is called.

@@ -1485,7 +1485,7 @@ private struct ReportAllocationBody: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
-                .listRowBackground(on ? Color.urAccent.opacity(0.12) : nil)
+                .listRowBackground(Color.cardBackground.overlay(Color.urAccent.opacity(on ? 0.12 : 0)))
             }
             if picked != nil {
                 let subtotal = chosen.compactMap { ring.amounts[$0] }.reportSum
@@ -1724,7 +1724,7 @@ struct ReportForecastBody: View {
             }
         }
         // Due now and not entered (B02): counted once on the first future day, never backdated into today.
-        if let model, !model.dueNow.isEmpty || model.incomplete {
+        if let model, !model.dueNow.isEmpty {
             Section {
                 ForEach(model.dueNow) { row in
                     HStack(spacing: 10) {
@@ -1740,11 +1740,16 @@ struct ReportForecastBody: View {
                 }
             } header: {
                 ReportSectionHeader(title: String(localized: "Due Now"), aside: String(localized: "Not entered yet"))
-            } footer: {
-                if model.incomplete { Text("A planned loan couldn't be projected, so its payments are missing here.") }
             }
             .disabled(stale)
             .opacity(stale && slow ? 0.55 : 1)
+        }
+        // What the balances above leave out, on the page.
+        if let model, !model.missing.isEmpty {
+            Section {
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) { ForEach(model.missing, id: \.self) { Text($0) } }
+            }
         }
         if let model {
             let events = model.rows.filter { row in

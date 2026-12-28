@@ -815,7 +815,7 @@ internal fun AssistantScreen(vm: BudgetViewModel, controller: AssistantControlle
         confirmButton = { TextButton({ controller.deleteThread(id); deleteId = null }) { Text(stringResource(R.string.common_delete)) } }, dismissButton = { TextButton({ deleteId = null }) { Text(stringResource(R.string.common_cancel)) } }) }
     renaming?.let { (id, title) ->
         var name by remember(id) { mutableStateOf(title) }
-        FormDialog(stringResource(R.string.assistant_rename), { renaming = null }, onConfirm = { controller.renameThread(id, name) { renaming = null } },
+        FormDialog(stringResource(R.string.assistant_rename), rememberLeave(changed(name)) { renaming = null }, onConfirm = { controller.renameThread(id, name) { renaming = null } },
             enabled = name.isNotBlank() && "rename" !in state.busy) {
             Field(name, { name = it.take(80) }, stringResource(R.string.assistant_conversation_name))
         }
@@ -1460,7 +1460,7 @@ internal fun ProposalRowEditor(row: JSONObject, budget: JSONObject, vm: BudgetVi
     val names = remember(budget) { budget.rows("categories").associate { it.text("id") to it.text("name") } }
     if (vm != null) retainEditorDraft(vm, "assistantRow", row, JSONObject().put("row", row).put("category", category).put("amount", amount))
     val amountRequired = stringResource(R.string.assistant_amount_required)
-    FormDialog(stringResource(R.string.assistant_change_row, label), close, onConfirm = {
+    FormDialog(stringResource(R.string.assistant_change_row, label), rememberLeave(changed(category, amount), close), onConfirm = {
         runCatching { ProposalChoices.edit(row, category.takeUnless { it == Unassigned }, amount) }
             .onSuccess { change -> if (change == null) close() else save(change) }
             .onFailure { problem = it.message ?: amountRequired }
@@ -1546,7 +1546,7 @@ private fun AssistantReplyReportDialog(entry: JSONObject, status: JSONObject?, c
         val tools = entry.optJSONArray("tools")?.let { list -> (0 until list.length()).map(list::optString) }.orEmpty()
         mutableStateOf(assistantReportDetails(BuildConfig.VERSION_NAME, status?.text("provider").orEmpty(), status?.text("model"), tools, language))
     }
-    FormDialog(stringResource(R.string.assistant_report_a_reply), close, stringResource(R.string.assistant_send_report),
+    FormDialog(stringResource(R.string.assistant_report_a_reply), rememberLeave(changed(text, reason, details), close), stringResource(R.string.assistant_send_report),
         { controller.reportReply(text, assistantReportReason(reason, details), close) }, text.isNotBlank() && "reportReply" !in state.busy) {
         Text(stringResource(R.string.assistant_report_note))
         Field(text, { text = it.take(4000) }, stringResource(R.string.assistant_excerpt), lines = 8)

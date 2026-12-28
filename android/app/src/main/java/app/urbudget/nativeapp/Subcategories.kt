@@ -76,6 +76,12 @@ data class SubcategorySelector(val categoryId: String, val detail: Detail = Deta
     enum class Detail { All, Plain, Child }
 }
 
+/**
+ * Whether a category is only a place bank imports put spending until it's given one (domain.rs
+ * `Category::placeholder`): what it holds needs a category, and it takes no subcategories.
+ */
+internal fun isPlaceholder(id: String, name: String): Boolean = id == "local-uncategorized" || name == "Uncategorized" || name == "Uncategorized Transactions"
+
 /** A budget's subcategories, indexed once per revision ([of]). */
 class SubcategoryIndex(budget: JSONObject) {
     /** Every definition, in saved order. */
@@ -106,8 +112,7 @@ class SubcategoryIndex(budget: JSONObject) {
             val id = c.stringAt("id") ?: continue
             val name = c.stringAt("name") ?: ""
             categoryNames[id] = name
-            val placeholder = id == "local-uncategorized" || name == "Uncategorized" || name == "Uncategorized Transactions"
-            if (c.stringAt("paymentAccountId") == null && !placeholder) ordinary.add(id)
+            if (c.stringAt("paymentAccountId") == null && !isPlaceholder(id, name)) ordinary.add(id)
         }
         for (a in budget.optJSONArray("accounts").objectList()) {
             val id = a.stringAt("id") ?: continue

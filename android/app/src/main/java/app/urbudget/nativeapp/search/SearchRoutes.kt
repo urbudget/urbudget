@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.search
 
+import app.urbudget.nativeapp.LIQUIDITY_VIEW
+import app.urbudget.nativeapp.SAVINGS_REPORT
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -74,6 +76,7 @@ object SearchRoutes {
         "report.income.incomeExpense", "report.income.sources", "report.income.cashflow",
         "report.networth.networth", "report.networth.balances", "report.balance.balance",
         "report.investments.performance", "report.investments.allocation", "report.investments.earnings",
+        "report.savings.balances", "report.savings.liquidity",
         "report.forecast.forecast", "report.forecast.age",
         "budget.month", "budget.unassigned", "budget.moves", "budget.moveMoney", "budget.undo", "budget.redo", "budget.quickAssign",
         "budget.reduceOverfunding", "budget.onlyAvailable", "budget.snooze", "budget.newGroup", "budget.newCategory", "budget.subcategories",
@@ -124,6 +127,9 @@ object SearchRoutes {
             "report.investments.performance" -> report("performance", d)
             "report.investments.allocation" -> report("allocation", d)
             "report.investments.earnings" -> report("investIncome", d)
+            // With no account of the kind, Reports opens on its overview (ReportsScreen.kt).
+            "report.savings.balances" -> report(SAVINGS_REPORT, d)
+            "report.savings.liquidity" -> report(LIQUIDITY_VIEW, d)
             "report.forecast.forecast", "reports.forecast" -> report("forecast", d)
             "report.forecast.age" -> report("age", d)
 

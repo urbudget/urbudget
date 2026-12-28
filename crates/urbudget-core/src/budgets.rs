@@ -156,23 +156,44 @@ impl UpdateHold {
     /// store lock. The server remains authoritative when an upload is made.
     pub(crate) fn sync_impact(&self) -> Result<Option<crate::edit_review::SyncImpact>> {
         use crate::edit_review::SyncImpact;
-        self.connection.query_row(
+        // In per-budget mode the first incompatible write is the user's
+        // decision. A snapshot of recently active readers cannot establish
+        // consent, or rule out an older installation coming back online.
+        let policy = self.connection.query_row(
             "SELECT json_extract(s.data,'$.bootstrap.effects')=1,
                     json_extract(s.data,'$.bootstrap.budgetUpgrades')=1,
-                    json_extract(s.data,'$.bootstrap.olderReaders')=0
-               FROM local_budgets b JOIN account_sync s USING(account_id)
+                    json_extract(s.data,'$.bootstrap.publicationPaused')=1
+               FROM local_budgets b LEFT JOIN account_sync s USING(account_id)
                LEFT JOIN account_catalog c USING(account_id,remote_id)
-              WHERE b.id=?1 AND b.lifecycle='active'
+              WHERE b.id=?1 AND b.lifecycle='active' AND b.account_id IS NOT NULL
                 AND json_extract(c.data,'$.metadata.payload.context.writer') IS NULL
                 AND json_extract(c.data,'$.metadata.access') IS NULL",
             [&self.id], |row| {
                 let yes = |i: usize| row.get::<_, Option<bool>>(i).map(|v| v.unwrap_or(false));
-                Ok(if yes(0)? { None }
-                    else if !yes(1)? { Some(SyncImpact::Held) }
-                    else if yes(2)? { None }
-                    else { Some(SyncImpact::OlderDevices) })
+                Ok((yes(0)?, yes(1)?, yes(2)?))
             },
-        ).optional().map(Option::flatten).map_err(error)
+        ).optional().map_err(error)?;
+        match policy {
+            // An unpromoted private parent still needs a durable grant if
+            // an account-wide rollout is withdrawn between review and save.
+            None => Ok(None),
+            Some((true, _, false) | (false, true, false)) => Ok(Some(SyncImpact::OlderDevices)),
+            // A missing or closed policy cannot be overridden by approving a
+            // warning. Leave the file and the next ordinary upload untouched.
+            _ => Err(crate::t!("The new sync isn't available for this account yet. Try again later.")),
+        }
+    }
+
+    /// Recheck the scope after the network round trip, with the store locked.
+    pub(crate) fn matches_reservation(&self, r: &crate::sync_storage::RemoteIdentity) -> Result<bool> {
+        self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_budgets b JOIN account_sync s USING(account_id)
+              WHERE b.id=?1 AND b.lifecycle='active' AND b.account_id=?2 AND b.remote_id=?3
+                AND b.incarnation=?4 AND json_extract(s.data,'$.bootstrap.keyGeneration')=?5
+                AND json_extract(s.data,'$.bootstrap.catalogEpoch')=?6)",
+            params![self.id,r.account_id,r.budget_id,r.incarnation,r.key_generation,r.catalog_epoch],
+            |row| row.get(0),
+        ).map_err(error)
     }
 
     pub(crate) fn active(&self) -> Result<bool> {

@@ -43,6 +43,8 @@ struct CategoryPicker: View {
     var includeUnassigned = false
     var includeUncategorized = false
     var includePayment = true
+    /// Hidden categories, last in the list; a review's purchase can't take one.
+    var includeHidden = true
     /// A category to leave out, such as the one being deleted.
     var excluding = ""
     /// Offers to create a category named as the search, when none matches it.
@@ -69,7 +71,7 @@ struct CategoryPicker: View {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
         let index = children?.eligible == true ? store.subcategories : nil
         let own = heldChild
-        return orderedGroups(budget) { (includePayment || $0.text("paymentAccountId").isEmpty) && $0.text("id") != excluding }.compactMap { group in
+        return orderedGroups(budget) { (includePayment || $0.text("paymentAccountId").isEmpty) && (includeHidden || !$0.flag("hidden")) && $0.text("id") != excluding }.compactMap { group in
             let entries = group.categories.map { c -> PickerEntry in
                 let id = c.text("id")
                 // The line's own archived child stays listed while it's chosen; no other archived one is offered.

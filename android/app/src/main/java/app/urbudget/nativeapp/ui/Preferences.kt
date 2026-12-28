@@ -2,6 +2,7 @@ package app.urbudget.nativeapp.ui
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -134,6 +135,23 @@ internal class UiPreferences(private val store: NativePreferences?) {
     /** When it comes, kept on this phone: Sunday at 18:00 until chosen. WeeklyReminder.choose keeps a new one. */
     val guideReminderTime get() = reminderAt
     fun showGuideReminderTime(value: app.urbudget.nativeapp.ReminderTime) { reminderAt = value }
+
+    /** The bills' reminders (BillReminders.kt), chosen on the Scheduled page: off unless turned on. */
+    var billReminder by mutableStateOf(store?.billReminder ?: app.urbudget.nativeapp.BillReminder())
+        private set
+    fun chooseBillReminder(context: android.content.Context, value: app.urbudget.nativeapp.BillReminder) {
+        billReminder = value
+        app.urbudget.nativeapp.BillReminders.choose(context, value)
+    }
+
+    /** The repeating payments each budget has hidden with "Not now", by its key (GuideMemory.budgetKey): read from the store the first time. */
+    private val dismissed = mutableStateMapOf<String, Set<String>>()
+    fun repeatingDismissed(budget: String): Set<String> = dismissed[budget] ?: store?.repeatingDismissed(budget).orEmpty()
+    fun dismissRepeating(budget: String, key: String) {
+        val value = repeatingDismissed(budget) + key
+        dismissed[budget] = value
+        store?.setRepeatingDismissed(budget, value)
+    }
 
     /** The forms whose tour has started by itself on this device (formTourStarts): it's marked as it starts, and never does again. */
     val guideForms get() = formsToured

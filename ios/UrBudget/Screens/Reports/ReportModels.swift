@@ -704,6 +704,8 @@ struct ReportForecastEvent: Equatable, Sendable {
     /// Already due and not entered (B02): its original due date (the earliest of `count`), counted on the first future day.
     var dueDate: String?
     var count = 1
+    /// What a certificate or a savings account should pay: nothing is entered or scheduled for it.
+    var expected = false
 }
 
 /// A bill from a target on its due date (with its category), income on payday, or (`kind` "loan")
@@ -777,6 +779,13 @@ struct ReportForecastItem: Sendable {
 /// The engine's forecast for the accounts asked for (reports/figures.rs `ForecastFigures`): their
 /// balance today, known money in and out, the known and forecast balance each day from today,
 /// the line's lowest day and end, and Coming up.
+/// A certificate's or a savings account's money the forecast can't place: the account it pays into is closed.
+struct ReportClosedPayout: Equatable, Sendable {
+    var accountId: String
+    var name: String
+    var destination: String
+}
+
 struct ReportForecastData: Sendable {
     var balances: ReportAmounts
     var events: [ReportForecastEvent]
@@ -785,6 +794,8 @@ struct ReportForecastData: Sendable {
     var dueNow: [ReportForecastDue] = []
     /// A planned loan couldn't be projected.
     var incomplete = false
+    /// Money expected into an account that was closed, so it's missing from the balances: whose, and where to.
+    var closedPayouts: [ReportClosedPayout] = []
     /// How many accounts these are: the budget accounts asked for, or every one when none were.
     var accountCount = 0
     var opening: Int64 = 0
@@ -853,9 +864,11 @@ struct ReportForecastModel: Hashable, Sendable {
     var footnote = ""
     /// The budget's expected income when that's what it goes by; nil when it goes by what came in.
     var expected: Int64?
-    /// What is due now and not entered (B02), and whether a planned loan couldn't be projected.
+    /// What is due now and not entered (B02).
     var dueNow: [ReportForecastDueRow] = []
-    var incomplete = false
+    /// What the balances leave out, in words: a planned loan that couldn't be projected, and money
+    /// that would go to a closed account.
+    var missing: [String] = []
 }
 
 struct ReportDrillLine: Identifiable, Hashable, Sendable {
@@ -1047,6 +1060,17 @@ extension ReportMath {
         data.months.count == 1 ? nil : String(localized: "over \(Swift.max(1, data.months.count)) months", locale: .app)
     }
 
+    /// How many months a monthly average is over, said only when that isn't the period's own count.
+    private static func averageNote(_ data: ReportData) -> String? {
+        let months = data.figures.averageMonths
+        return months > 0 && months < data.months.count ? String(localized: "over \(months) months", locale: .app) : nil
+    }
+
+    /// "$1,200.00 a month", and over how many when that isn't the period's own count.
+    private static func aMonth(_ amount: String, _ data: ReportData) -> String {
+        [String(localized: "\(amount) a month"), averageNote(data)].compactMap { $0 }.joined(separator: " · ")
+    }
+
     /// Beside the total: a longer period's monthly average, or one month's average a day (this
     /// month's, over the days so far), as the engine works them out. Within one group, that
     /// group's spending over the same months or days.
@@ -1057,7 +1081,8 @@ extension ReportMath {
             if let group { perDay = f.calendar.days > 0 ? f.averages.groupsPerDay[group] ?? 0 : nil } else { perDay = f.spendingPerDay }
             return ReportTile(label: String(localized: "Daily Average"), value: perDay.map { ctx.money($0) } ?? "—")
         }
-        return ReportTile(label: String(localized: "Monthly Average"), value: ctx.money(group.map { f.averages.groups[$0] ?? 0 } ?? f.spendingPerMonth))
+        return ReportTile(label: String(localized: "Monthly Average"), value: ctx.money(group.map { f.averages.groups[$0] ?? 0 } ?? f.spendingPerMonth),
+                          note: averageNote(data))
     }
 
     /// Where spending went, by group or by category within one group, with the last month against the average.
@@ -1166,7 +1191,7 @@ extension ReportMath {
         let allShare = share(total, data.spending)
         let average = data.months.count == 1
             ? ReportTile(label: String(localized: "Daily Average"), value: figures.averagePerDay.map { ctx.money($0) } ?? "—")
-            : ReportTile(label: String(localized: "Monthly Average"), value: ctx.money(f.averages.categories[category] ?? 0))
+            : ReportTile(label: String(localized: "Monthly Average"), value: ctx.money(f.averages.categories[category] ?? 0), note: averageNote(data))
         var bars = barRows(figures.rows.map { ($0.key, $0.name, $0.amount) },
                            colors: { key in figures.rows.first { $0.key == key }?.color }, total: total, ctx, drill: true)
         for (i, row) in figures.rows.enumerated() where row.archived { bars[i].note = String(localized: "Archived") }
@@ -1383,7 +1408,7 @@ extension ReportMath {
                 figures: byGroup ? row.parts.map { ReportReadout(label: $0.series.label, value: ctx.money(rounding: $0.value), color: $0.series.color) } : [])
         }
         return ReportOverTimeModel(byGroup: byGroup, tiles: [
-            ReportTile(label: String(localized: "Monthly Average"), value: ctx.money(average)),
+            ReportTile(label: String(localized: "Monthly Average"), value: ctx.money(average), note: averageNote(data)),
             ReportTile(label: String(localized: "Highest Month"), value: highest.map { ctx.money($0.spending) } ?? "—",
                        note: highest.map { monthName($0.month) }),
             ReportTile(label: String(localized: "Lowest Month"), value: lowest.map { ctx.money($0.spending) } ?? "—",
@@ -1486,7 +1511,6 @@ extension ReportMath {
         let rateText = f.surplusRate.map { AppLanguage.leftToRight("\(fixed(Double($0) / 1000, 1))%") } ?? "—"
         let format: (Double) -> String = { ctx.money(rounding: $0) }
         let percent: (Double) -> String = { AppLanguage.leftToRight("\(jsNumber($0))%") }
-        func aMonth(_ amount: String) -> String { String(localized: "\(amount) a month") }
         let income = String(localized: "Income")
         let spending = String(localized: "Spending")
         let surplus = String(localized: "Budget Surplus")
@@ -1497,9 +1521,9 @@ extension ReportMath {
             bestNote = String(localized: "best: \(name)")
         }
         let tiles = [
-            ReportTile(label: income, value: ctx.money(data.income), note: aMonth(ctx.money(f.incomePerMonth))),
-            ReportTile(label: spending, value: ctx.money(data.spending), note: aMonth(ctx.money(f.spendingPerMonth))),
-            ReportTile(label: surplus, value: ctx.money(kept), note: aMonth(ctx.signed(f.surplusPerMonth)), tone: kept < 0 ? .negative : kept > 0 ? .positive : .none),
+            ReportTile(label: income, value: ctx.money(data.income), note: aMonth(ctx.money(f.incomePerMonth), data)),
+            ReportTile(label: spending, value: ctx.money(data.spending), note: aMonth(ctx.money(f.spendingPerMonth), data)),
+            ReportTile(label: surplus, value: ctx.money(kept), note: aMonth(ctx.signed(f.surplusPerMonth), data), tone: kept < 0 ? .negative : kept > 0 ? .positive : .none),
             ReportTile(label: surplusRate, value: rateText, note: String(localized: "surplus as a share of income")),
             ReportTile(label: String(localized: "Surplus Months"), value: String(localized: "\(saved) of \(data.months.count)", locale: .app),
                        note: bestNote),
@@ -1591,7 +1615,7 @@ extension ReportMath {
         let tiles = [
             ReportTile(label: String(localized: "Income"), value: ctx.money(data.income),
                        note: negative.isEmpty ? String(localized: "from \(positive.count) sources", locale: .app) : String(localized: "after \(takenText) taken out")),
-            ReportTile(label: String(localized: "Monthly Average"), value: ctx.money(f.incomePerMonth)),
+            ReportTile(label: String(localized: "Monthly Average"), value: ctx.money(f.incomePerMonth), note: averageNote(data)),
             ReportTile(label: String(localized: "Top Income Source"), value: top?.label ?? "—", note: top.map { "\(ctx.money($0.value)) · \(share($0.value, total))" }),
             ReportTile(label: String(localized: "Months With Income"), value: String(localized: "\(withIncome) of \(data.months.count)", locale: .app)),
         ]
@@ -1649,11 +1673,12 @@ extension ReportMath {
         let averageIn = ctx.money(f.inflowPerMonth)
         let averageOut = ctx.money(f.outflowPerMonth)
         months.append(ReportFigureRow(key: "__average", title: String(localized: "Average"), value: ctx.money(f.netFlowPerMonth),
-                                      subtitle: String(localized: "In \(averageIn) · Out \(averageOut)"), style: .total))
+                                      subtitle: [String(localized: "In \(averageIn) · Out \(averageOut)"), averageNote(data)].compactMap { $0 }.joined(separator: " · "),
+                                      style: .total))
         let blackMonths = f.flowMonths
         return ReportCashFlowModel(tiles: [
-            ReportTile(label: moneyIn, value: ctx.money(totalIn), note: String(localized: "\(averageIn) a month")),
-            ReportTile(label: moneyOut, value: ctx.money(totalOut), note: String(localized: "\(averageOut) a month")),
+            ReportTile(label: moneyIn, value: ctx.money(totalIn), note: aMonth(averageIn, data)),
+            ReportTile(label: moneyOut, value: ctx.money(totalOut), note: aMonth(averageOut, data)),
             ReportTile(label: netFlow, value: ctx.money(f.netFlow), tone: f.netFlow < 0 ? .negative : f.netFlow > 0 ? .positive : .none),
             ReportTile(label: String(localized: "Cash-Positive Months"), value: String(localized: "\(blackMonths) of \(keys.count)", locale: .app)),
         ], chart: chart, legend: [ReportLegendItem(label: moneyIn, color: 0), ReportLegendItem(label: moneyOut, color: 1),
@@ -2675,7 +2700,7 @@ extension ReportMath {
         let chart = forecastView(data, ctx, accounts: [], months: overviewMonthsAhead, start: today).chart
         return ReportOverviewCard(id: "forecast", figure: ctx.money(lowest), negative: lowest < 0,
                                   note: String(localized: "Lowest Projected Balance") + " · " + when,
-                                  line: chart.without([String(localized: "Known Transactions Only")]))
+                                  line: chart.without([String(localized: "Only what's scheduled")]))
     }
 
     /// The Reports overview: a card for each report over the months given (six, on the Reports
@@ -2762,7 +2787,8 @@ extension ReportMath {
             ReportForecastEvent(date: e.text("date"), amount: e.long("amount"), payee: e.text("payee"), accountId: e.text("accountId"),
                                 peerId: optional(e, "peerId"), categoryId: optional(e, "categoryId"), scheduleId: optional(e, "scheduleId"),
                                 invested: e["invested"] == .bool(true), spending: e.long("spending"),
-                                needsCategory: e["needsCategory"] == .bool(true), dueDate: optional(e, "dueDate"), count: max(1, Int(e.long("count"))))
+                                needsCategory: e["needsCategory"] == .bool(true), dueDate: optional(e, "dueDate"), count: max(1, Int(e.long("count"))),
+                                expected: e["expected"] == .bool(true))
         }
         func point(_ p: JSON) -> ReportForecastPoint { ReportForecastPoint(date: p.text("date"), balance: p.long("balance")) }
         // Each line names its event or planned bill by its place in those lists.
@@ -2784,7 +2810,9 @@ extension ReportMath {
                                   payee: d.text("payee"), accountId: d.text("accountId"), categoryId: optional(d, "categoryId"), amount: d.long("amount"),
                                   dueDate: d.text("dueDate"), latest: d.text("latest"), count: max(1, Int(d.long("count"))), date: optional(d, "date"))
             },
-            incomplete: json["incomplete"] == .bool(true), accountCount: Int(json.long("accountCount")),
+            incomplete: json["incomplete"] == .bool(true),
+            closedPayouts: json.rows("closedPayouts").map { ReportClosedPayout(accountId: $0.text("accountId"), name: $0.text("name"), destination: $0.text("destination")) },
+            accountCount: Int(json.long("accountCount")),
             opening: json.long("opening"), knownIn: json.long("knownIn"), knownOut: json.long("knownOut"),
             known: json["known"].array.map(\.int), line: json["line"].array.map(\.int), lowest: point(json["lowest"]), end: json.long("end"),
             monthEnds: json.rows("monthEnds").map(point), comingUp: comingUp,
@@ -2846,7 +2874,7 @@ extension ReportMath {
         var categoryName: [String: String] = [:]
         for category in ctx.categories { categoryName[category.id] = category.name }
         let forecast = String(localized: "Forecast")
-        let knownOnly = String(localized: "Known Transactions Only")
+        let knownOnly = String(localized: "Only what's scheduled")
         let today = String(localized: "Today")
         let chart = linesModel(label: String(localized: "Forecast balance of budget accounts for the next \(months) months", locale: .app), keys: days, series: [
             ReportLineSeries(key: "forecast", label: forecast, color: 0, values: line.map { Double($0) }),
@@ -2855,14 +2883,14 @@ extension ReportMath {
            xTick: { day, index in index == 0 ? plainTick(today) : day.hasSuffix("-01") ? plainTick(monthAbbrev(day)) : nil },
            title: { Money.date($0) })
         let noPayee = String(localized: "No payee")
-        let entered = " · " + String(localized: "entered")
+        let entered = " · " + String(localized: "entered"), expected = " · " + String(localized: "expected")
         let rows = data.comingUp.enumerated().map { i, item -> ReportForecastRow in
             let title: String
             let other: String
             if let e = item.event {
                 let peer = ctx.accountName(e.peerId)
                 let unnamed = ctx.transferTitle(schedule: e.scheduleId, peer: e.peerId, from: e.accountId, amount: e.amount) ?? noPayee
-                title = (e.payee.isEmpty ? unnamed : e.payee) + (e.scheduleId == nil ? entered : "")
+                title = (e.payee.isEmpty ? unnamed : e.payee) + (e.expected ? expected : e.scheduleId == nil ? entered : "")
                 other = [ctx.accountName(e.accountId), e.peerId != nil ? String(localized: "Transfer: \(peer)")
                     : e.categoryId.map { categoryName[$0] ?? "" } ?? (e.needsCategory ? ReportMath.needsCategory : String(localized: "Unassigned"))]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -2913,7 +2941,13 @@ extension ReportMath {
            income: a.incomeMonthly, incomeText: ctx.money(a.incomeMonthly), incomeHelp: incomeHelp(a), payday: a.payday, wholeBudget: a.wholeBudget,
            footnote: a.planned.isEmpty ? String(localized: "Balances here count known transactions only.")
                : String(localized: "Balances here count known transactions, and bills and income from your plan; not everyday spending."),
-           expected: a.incomeSource == "expected" ? a.incomeMonthly : nil, dueNow: dueNow, incomplete: data.incomplete)
+           expected: a.incomeSource == "expected" ? a.incomeMonthly : nil, dueNow: dueNow, missing: forecastMissing(data))
+    }
+
+    /// What the forecast leaves out, a sentence each.
+    static func forecastMissing(_ data: ReportForecastData) -> [String] {
+        (data.incomplete ? [String(localized: "A planned loan couldn't be projected, so its payments are missing here.")] : [])
+            + data.closedPayouts.map { String(localized: "\($0.name) pays into \($0.destination), which is closed, so its money is missing here.") }
     }
 
     /// "due 2026-12-17", or "3 due since 2026-10-10" for several.

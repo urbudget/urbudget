@@ -355,3 +355,18 @@ it("gives a rule edited in the table the table's column widths, a resized one to
     localStorage.removeItem("lb:columns:rules");
   }
 });
+
+it("opens a recent transaction in its account, from anywhere on its row", async () => {
+  const onOpen = vi.fn();
+  const b = demoBudget();
+  await harness(b, (p) => <Payees {...p} onOpen={onOpen} />);
+  fireEvent.click(within(screen.getByRole("listbox", { name: "Payee list" })).getByRole("option", { name: /^Electricity/ }));
+  await settled();
+  const tx = b.transactions.find((x) => x.payee === "Electricity")!;
+  const open = await screen.findByRole("button", { name: /^Open the transaction on/ });
+  fireEvent.click(open);
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ transactionId: tx.id, accountId: tx.accountId }));
+  fireEvent.click(open.closest("tr")!.querySelector("td:last-child")!);
+  expect(onOpen).toHaveBeenCalledTimes(2);
+});

@@ -290,7 +290,7 @@ final class FundingFixtureTests: XCTestCase {
         // A row counted tomorrow keeps its original due date.
         XCTAssertEqual(view.rows.first { $0.title == "Landlord" }?.due, "due 2026-12-17")
         XCTAssertTrue(view.rows.contains { $0.title.hasSuffix("· planned loan payment") })
-        XCTAssertFalse(view.incomplete)
+        XCTAssertEqual(view.missing, [])
     }
 
     func testX14AMissedJanuaryNeeds600600And700AndKeepsArrearsAt350() throws {

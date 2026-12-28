@@ -1,7 +1,7 @@
 import { ExplainView, runAction, useExplanation } from "./Guide";
 import { openLearn, useGuideActions } from "./guideState";
-import { useEffect, useRef, useState } from "react";
-import { CalendarRange, CircleCheck, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { CalendarRange, ChevronRight, CircleCheck, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
 import { CategoryNotes, TargetEditor } from "./TargetEditor";
 import { SnoozeButton, SnoozeNote } from "./Snooze";
 import { canPlan } from "./plan/model";
@@ -23,6 +23,7 @@ import type { EffectiveTarget } from "./types";
 import { Reveal, useToast } from "./ui";
 import { PrivateAmountInput, useMasked } from "./ui/privacy";
 import { t, tn } from "./i18n";
+import type { Leaving } from "./Unsaved";
 
 /**
  * History entries name a quick-assign option by its internal name; show its label. Older
@@ -200,6 +201,7 @@ export function BudgetInspector({
   transform,
   targetOpen,
   onTargetOpen,
+  targetLeaving,
   onSaved,
   onAsk,
   onPayCard,
@@ -225,6 +227,8 @@ export function BudgetInspector({
   /** Whether the single selected category's target editor is open. */
   targetOpen: boolean;
   onTargetOpen: (open: boolean) => void;
+  /** The open target editor's way out, for what would close it from outside. */
+  targetLeaving?: RefObject<Leaving | null>;
   onSaved: (message: string) => void;
   budget: Budget;
   summary: Summary;
@@ -321,6 +325,7 @@ export function BudgetInspector({
       transform={transform}
       open={targetOpen}
       onOpenChange={onTargetOpen}
+      leaving={targetLeaving}
       onSaved={onSaved}
       beside={
         onSnooze && row?.snooze && (
@@ -434,6 +439,12 @@ export function BudgetInspector({
             )}
           </Reveal>
           {!targetOpen && editor(one, s)}
+          {/* Not for a card's, a linked loan's or a hidden category, as on the calendar (canPlan). */}
+          {!targetOpen && onPlan && canPlan(one) && (
+            <button className="plan-row" onClick={() => onPlan(one.id)}>
+              <CalendarRange size={14} aria-hidden /> <span>{t("Open its plan")}</span> <ChevronRight size={14} aria-hidden />
+            </button>
+          )}
         </section>
       )}
       {one && targetOpen && editor(one, s)}
@@ -455,12 +466,6 @@ export function BudgetInspector({
           onSaved={onSaved}
           month={month}
         />
-      )}
-      {/* Not for a card's, a linked loan's or a hidden category, as on the calendar (canPlan). */}
-      {one && !targetOpen && onPlan && canPlan(one) && (
-        <button className="link-button plan-link" onClick={() => onPlan(one.id)}>
-          <CalendarRange size={14} aria-hidden /> {t("Open its plan")}
-        </button>
       )}
       {!targetOpen && (
         <QuickAssign

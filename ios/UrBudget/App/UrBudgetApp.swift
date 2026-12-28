@@ -255,9 +255,11 @@ struct RootView: View {
                 WeeklyNote.runIfDue(store)
                 // The check-in's reminder waits once, for the time chosen (after an update, a restore, or leave given in Settings).
                 Task { await GuideReminder.ensure() }
+                BillReminders.schedule(store)
             case .background:
                 // The widgets get the budget as it's left.
                 WidgetSync.flush(store)
+                BillReminders.flush(store)
                 // A reply still being written keeps its events coming for the time iOS grants
                 // it; the assistant stops them itself when the reply ends or that time is up.
                 if !AssistantController.shared.enterBackground() { HostEvents.shared.stop() }
@@ -275,7 +277,12 @@ struct RootView: View {
             }
         }
         // The widgets draw every change, a moment after the last (Widgets/WidgetSync.swift).
-        .onChange(of: "\(store.identity ?? "")|\(store.version)|\(store.loading)") { _, _ in WidgetSync.schedule(store) }
+        .onChange(of: "\(store.identity ?? "")|\(store.version)|\(store.loading)") { _, _ in
+            WidgetSync.schedule(store)
+            BillReminders.schedule(store)
+        }
+        // A bill's reminder has no figures in it while amounts are hidden.
+        .onChange(of: AmountPrivacy.shared.hidden) { _, _ in BillReminders.schedule(store) }
         .onReceive(NotificationCenter.default.publisher(for: .urbudgetHostEvent)) { notification in
             guard let event = notification.hostEvent else { return }
             switch event.name {
@@ -713,29 +720,30 @@ struct MainTabs: View {
     }
 
     /// Goes where a card of the assistant asked: the Transactions tab showing its transactions
-    /// alone; a page of the app (a page under More, an account's transactions, Accounts or
-    /// Reports); or else the Budget tab on its month, where its categories are marked.
+    /// alone; a page of the app (a page under More, an account's transactions, Accounts, Reports
+    /// or Plan ahead); or else the Budget tab on its month, where its categories are marked.
     private func go(_ destination: AppActions.Destination?) {
         guard let destination else { return }
         AppActions.shared.destination = nil
-        if !destination.transactions.isEmpty {
-            register = RegisterTarget(only: destination.transactions)
-            registerShown += 1
-            tab = .transactions
-        } else if destination.categories.isEmpty, let more = AppActions.morePage(destination.page) {
-            AppActions.shared.moreRequest = .init(page: more)
-            tab = .more
-        } else if destination.categories.isEmpty, destination.page == "transactions" {
+        switch destination.part {
+        case .transactions:
             // An account's own transactions, or all of them when it names none that's here.
             let known = store.budget?.row("accounts", id: destination.account) != nil
-            register = RegisterTarget(account: known ? destination.account : "")
+            register = destination.transactions.isEmpty ? RegisterTarget(account: known ? destination.account : "")
+                : RegisterTarget(only: destination.transactions)
             registerShown += 1
             tab = .transactions
-        } else if destination.categories.isEmpty, destination.page == "accounts" {
+        case .more(let page):
+            AppActions.shared.moreRequest = .init(page: page)
+            tab = .more
+        case .plan:
+            AppActions.shared.plan = UUID()
+            tab = .budget
+        case .accounts:
             tab = .accounts
-        } else if destination.categories.isEmpty, destination.page == "reports" {
+        case .reports:
             tab = .reports
-        } else {
+        case .budget:
             if Dates.isMonth(destination.month) { store.selectMonth(destination.month) }
             if !destination.categories.isEmpty { AppActions.shared.marking = .init(categories: Set(destination.categories)) }
             tab = .budget

@@ -45,6 +45,7 @@ struct ReimburseSheet: View {
     /// for the person to confirm (brief 03b, reimburse.rs).
     @State private var reduced: JSON?
     @State private var route: [ReimburseRoute] = []
+    @State private var edits = FormEdits()
     /// The desktop's "New transactions start cleared" (Settings), as the transaction editor has it.
     @AppStorage("newCleared") private var newCleared = false
 
@@ -87,13 +88,13 @@ struct ReimburseSheet: View {
                 }
         }
         .sheetDetents([.large])
-        .interactiveDismissDisabled(saving)
+        .asksBeforeDiscarding(edits, saving: saving)
         // The amount is on the keypad, which only the draft and what shows the amount read
         // (`PadReader`): a key leaves the rest of the form as it's drawn.
         .retainingEditorDraft("reimburse", values: ["expenseId": .string(expenseId), "partial": .bool(partial),
                                                     "existing": .bool(existing), "account": .string(account), "date": .string(date),
                                                     "from": .string(from), "memo": .string(memo), "candidate": .string(candidate)],
-                              amount: "amountExpression", on: pad)
+                              amount: "amountExpression", on: pad, edits: edits, ready: started)
         .task(id: store.version) { await load() }
         .task(id: store.version) { await AccountsKeep.shared.load(store) }
         .task(id: store.version) {
@@ -174,7 +175,7 @@ struct ReimburseSheet: View {
             if details != nil && remaining <= 0 {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.semibold) }
             } else {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.lockedWhileSaving(saving) }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     // Whether a part can be recorded follows the keypad.
                     PadReader {

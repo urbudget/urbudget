@@ -835,6 +835,7 @@ progress {
 .detail-list > .reveal {
   --reveal-gap: 6px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .detail-list dt {
   color: var(--muted);

@@ -25,7 +25,7 @@ import {
   type PageTour,
 } from "./guideState";
 import { HeaderSlot, SlowSpinner, Tabs, useToast } from "./ui";
-import { msg, t, tn } from "./i18n";
+import { getLanguage, msg, t, tn } from "./i18n";
 import { today, type Budget } from "./types";
 import { SearchEverywhere } from "./search/SearchHost";
 
@@ -159,8 +159,9 @@ function Glossary({ learn, focus = false }: { learn: Learn; focus?: boolean }) {
   const [query, setQuery] = useState("");
   const lessons = useMemo(() => new Map(learn.tracks.flatMap((track) => track.lessons).map((l) => [l.id, l])), [learn]);
   const shown = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase();
-    return q ? learn.glossary.filter((term) => `${term.term} ${term.text}`.toLocaleLowerCase().includes(q)) : learn.glossary;
+    const lang = getLanguage();
+    const q = query.trim().toLocaleLowerCase(lang);
+    return q ? learn.glossary.filter((term) => `${term.term} ${term.text}`.toLocaleLowerCase(lang).includes(q)) : learn.glossary;
   }, [learn, query]);
   return (
     <section className="learn-glossary" aria-label={t("Glossary")}>

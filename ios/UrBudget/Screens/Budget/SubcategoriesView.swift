@@ -462,11 +462,12 @@ struct AddSubcategoryForm: View {
     @State private var name = ""
     /// A new one's id, allocated once per name: a retry after a failure is the same subcategory, never a second.
     @State private var pending = (name: "", id: SubcategoryActions.newId())
+    @State private var edits = FormEdits()
 
     var body: some View {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let categoryName = store.budget?.row("categories", id: categoryId)?.text("name") ?? ""
-        FormSheet(title: String(localized: "Add subcategory"), confirm: String(localized: "Add"), enabled: !trimmed.isEmpty) {
+        FormSheet(title: String(localized: "Add subcategory"), confirm: String(localized: "Add"), enabled: !trimmed.isEmpty, edits: edits) {
             if pending.name != trimmed { pending = (trimmed, SubcategoryActions.newId()) }
             try await store.committingWorkflow(SubcategoryActions.create(id: pending.id, categoryId: categoryId, name: trimmed))
             store.showToast(SubcategoryActions.added(trimmed, to: categoryName))
@@ -479,6 +480,7 @@ struct AddSubcategoryForm: View {
                 Text("Every subcategory spends from \(categoryName): its money, target and Available stay the category’s.")
             }
         }
+        .notingEdits(edits, .string(name))
         .sheetDetents([.medium])
     }
 }

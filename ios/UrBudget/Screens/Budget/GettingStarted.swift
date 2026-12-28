@@ -160,9 +160,7 @@ struct SampleBanner: View {
             .controlSize(.small)
             .disabled(working || store.busy)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.urAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .guideCard()
         .task { library = (try? await store.listBudgets()) ?? [] }
         .sheet(item: $exit, onDismiss: SetupSession.shared.begin) { WelcomeView(leaving: $0) }
     }

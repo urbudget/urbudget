@@ -10,7 +10,7 @@ struct GuideTipCard: View {
     var hide: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "lightbulb.fill").foregroundStyle(Color.urAccent).font(.subheadline)
                     .accessibilityHidden(true)
@@ -33,9 +33,18 @@ struct GuideTipCard: View {
                 }
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.urAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .guideCard()
+    }
+}
+
+extension View {
+    /// The look the cards at the top of Budget share (a tip, setting up, the first month, practice):
+    /// a tint across the page, close-set, as the categories under them are what the page is for.
+    func guideCard(_ fill: Color = .urAccent.opacity(0.08)) -> some View {
+        padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 

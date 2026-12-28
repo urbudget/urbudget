@@ -12,6 +12,8 @@ import {
   SERIES,
   SectionRow,
   Tiles,
+  aMonth,
+  averagedOver,
   fmt,
   groupLabel,
   rateText,
@@ -70,7 +72,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
     <>
       <Tiles
         items={[
-          { label: t("Income"), value: fmt(data.income), note: t("{amount} a month", { amount: fmt(data.incomePerMonth) }) },
+          { label: t("Income"), value: fmt(data.income), note: aMonth(data, fmt(data.incomePerMonth)) },
           { label: t("Spending"), value: fmt(data.spending), note: t("{amount} a month", { amount: fmt(data.spendingPerMonth) }) },
           {
             label: t("Budget Surplus"),
@@ -275,7 +277,7 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
               ? t("after {amount} taken out", { amount: fmt(data.incomeTakenOut) })
               : tn(positive.length, "from {count} source", "from {count} sources"),
           },
-          { label: t("Monthly Average"), value: fmt(data.incomePerMonth) },
+          { label: t("Monthly Average"), value: fmt(data.incomePerMonth), note: averagedOver(data) },
           {
             label: t("Top Income Source"),
             value: top?.label ?? "—",
@@ -381,7 +383,7 @@ export function CashFlow({ scope }: { scope: Scope }) {
     <>
       <Tiles
         items={[
-          { label: t("Cash In"), value: fmt(totalIn), note: t("{amount} a month", { amount: fmt(data.inflowPerMonth) }) },
+          { label: t("Cash In"), value: fmt(totalIn), note: aMonth(data, fmt(data.inflowPerMonth)) },
           { label: t("Cash Out"), value: fmt(totalOut), note: t("{amount} a month", { amount: fmt(data.outflowPerMonth) }) },
           { label: t("Net Cash Flow"), value: fmt(data.netFlow), tone: data.netFlow < 0 ? "negative" : "positive" },
           { label: t("Cash-Positive Months"), value: t("{count} of {total}", { count: data.flowMonths, total: months.length }) },

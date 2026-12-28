@@ -264,6 +264,8 @@ struct Cache {
     received: Incoming,
     totals: Option<EditTotals>,
     token: String,
+    /// What the file holds. It's checked when it's read and before each commit, so a read of it
+    /// never checks it again (`domain::known_valid`).
     persisted: Budget,
     heavy: Map<String, Value>,
     /// `heavy` serialized once as `"key":value,...`, spliced into extras writes.
@@ -278,6 +280,13 @@ struct Cache {
     content: format::Requirement,
 }
 impl Cache {
+    /// Keeps `budget` as the file now gives it: assignments come back in key order, and an Undo or
+    /// Redo adds one at the end. The next edit is played on this copy and compared with its result
+    /// in that order (`ordered_edits::Entry::resolve`).
+    fn hold(&mut self, mut budget: Budget) {
+        budget.assignments.sort_by(|a, b| (&a.month, &a.category_id).cmp(&(&b.month, &b.category_id)));
+        self.persisted = budget;
+    }
     /// Puts back the hidden fields the window left out of `t`.
     fn restore(&self, t: &mut Transaction) {
         restore_hidden(t, self.hidden.get(&t.id));
@@ -318,6 +327,7 @@ pub struct Store {
     request: Option<(String,String)>,
     reviewed_command: Option<Box<ReviewedCommand>>,
     approval: Option<Approval>,
+    reservation: Option<crate::sync_storage::RemoteIdentity>,
     /// The as-of day the review of an edit binds, while `edit_steps` runs.
     review_day: Option<String>,
     /// Set while a newer UrBudget's cloud copy holds this budget (`Budgets::update_hold`, plan
@@ -1128,6 +1138,7 @@ impl Store {
             request: None,
             reviewed_command: None,
             approval: None,
+            reservation: None,
             review_day: None,
             update_hold: None,
         })
@@ -1497,11 +1508,11 @@ impl Store {
                 p.apply(&mut copy);
                 f(&copy)
             }
-            None => f(&cache.persisted),
+            None => crate::domain::known_valid(&cache.persisted, || f(&cache.persisted)),
         }
     }
-    /// A copy of the open budget, to read outside the store's lock. With `expected`, only if that's
-    /// still the saved revision.
+    /// A copy of the open budget, to read outside the store's lock; as checked as the original
+    /// (`domain::known_valid`). With `expected`, only if that's still the saved revision.
     pub fn working_copy(&mut self, expected: Option<&str>) -> Result<Budget> {
         let cache = self.cache()?;
         if expected.is_some_and(|e| e != cache.token) {
@@ -1584,6 +1595,28 @@ impl Store {
         result
     }
 
+    /// Internal service authority, intentionally separate from the JSON approval.
+    /// Rechecking the review key still binds this attempt to the exact edit.
+    pub fn with_reservation<T>(&mut self, grant: Option<crate::sync_storage::RemoteIdentity>,
+        f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let previous = std::mem::replace(&mut self.reservation, grant);
+        let result = f(self);
+        self.reservation = previous;
+        result
+    }
+
+    /// A presentation hint only. Never part of the ledger, backup or patch.
+    /// Confirmation and live authorization are enforced again during commit.
+    pub fn authoring_limit(&self, schema: u32) -> u32 {
+        if format::COMPATIBILITY_RELEASE { return schema; }
+        if schema == format::DEFAULT_BUDGET_SCHEMA {
+            if let Some(hold) = &self.update_hold {
+                if hold.active().unwrap_or(true) || hold.sync_impact().is_err() { return schema; }
+            }
+        }
+        format::MAX_BUDGET_SCHEMA
+    }
+
     /// What the store knows of the saved budget an edit applies to.
     fn basis<'a>(&'a self, cache: &'a Cache) -> Basis<'a> {
         Basis {
@@ -1602,6 +1635,14 @@ impl Store {
     fn review_edit(&self, patch: &Patch, incoming: u32) -> Result<(u32, Option<u32>)> {
         let cache = self.cache.as_ref().expect("cache loaded");
         let checked = crate::edit_review::enforce(&self.basis(cache), patch, incoming, self.review_day.as_deref(), self.approval.as_ref())?;
+        if checked.upgrade.as_ref().is_some_and(|u| u.sync_impact.is_some()) {
+            let Some(grant) = &self.reservation else {
+                return Err(crate::edit_review::RESERVE_UPGRADE.into());
+            };
+            if !self.update_hold.as_ref().ok_or_else(crate::edit_review::stale_preview)?.matches_reservation(grant)? {
+                return Err(crate::edit_review::stale_preview());
+            }
+        }
         Ok((checked.schema, checked.upgrade.map(|u| u.to)))
     }
 
@@ -1790,7 +1831,7 @@ impl Store {
             Candidate::Posting { index, changed, .. } => {
                 cache.persisted.transactions[*index].clone_from(changed)
             }
-            Candidate::Budget(after) => cache.persisted = (**after).clone(),
+            Candidate::Budget(after) => cache.hold((**after).clone()),
         }
         if let Some(schema) = upgrade {
             cache.schema = schema;
@@ -1898,6 +1939,13 @@ impl Store {
                     self.reviewed_command = Some(reviewed);
                     return Err(crate::edit_review::stale_preview());
                 }
+                // Validate the review before consuming its generated IDs. A reservation
+                // round trip must be able to resume this same patch, including after
+                // a failed request. Never regenerate a deposit or its funding leg.
+                if let Err(e) = self.review_edit(&reviewed.patch, reviewed.schema) {
+                    self.reviewed_command = Some(reviewed);
+                    return Err(e);
+                }
                 let mut budget = before.clone();
                 reviewed.patch.clone().apply(&mut budget);
                 budget.schema_version = reviewed.schema;
@@ -1910,7 +1958,8 @@ impl Store {
             } else {
                 crate::commands::execute_save(before, steps, linked)?
             };
-            let summary = edit_totals(&result.budget, month, as_of, day)?;
+            // The step that made it, or its review, ended with its check.
+            let summary = crate::domain::known_valid(&result.budget, || edit_totals(&result.budget, month, as_of, day))?;
             let prepared = PreparedEdit {
                 inverse: Some(result.inverse),
                 patch: result.patch,
@@ -1967,7 +2016,7 @@ impl Store {
         let summary=match cache.totals.as_ref().filter(|last| last.token==expected && last.month==month
             && Some(last.as_of.as_str())==as_of && last.day.as_deref()==day) {
             Some(last)=>last.summary.clone(),
-            None=>edit_totals(b,month,as_of,day)?,
+            None=>crate::domain::known_valid(b,||edit_totals(b,month,as_of,day))?,
         };
         Ok(Some((index,field,changed,summary)))
     }
@@ -2016,7 +2065,7 @@ impl Store {
             }
             // A first tap still needs totals, but no budget copies or diff passes.
             _ if !cache.persisted.extra.contains_key(crate::investments::KEY) => {
-                edit_totals(&cache.persisted, month, Some(reference), day)?
+                crate::domain::known_valid(&cache.persisted, || edit_totals(&cache.persisted, month, Some(reference), day))?
             }
             _ => return Ok(None),
         };
@@ -2668,7 +2717,7 @@ impl Store {
             keep_hidden(&mut cache.hidden, &rows.upsert);
         }
         cache.received.record(access, expected_token, &status.token, eligible, patch);
-        cache.persisted = budget;
+        cache.hold(budget);
         cache.token = status.token.clone();
         Ok(status)
     }
@@ -3048,7 +3097,7 @@ impl Store {
         if let Some(day) = day { day_context(month, as_of, day)?; }
         let Candidate::Budget(next) = &prepared.candidate else { unreachable!() };
         crate::financial::edit(&self.cache()?.persisted, next)?;
-        let summary = edit_totals(next, month, as_of, day)?;
+        let summary = crate::domain::known_valid(next, || edit_totals(next, month, as_of, day))?;
         let review = std::mem::replace(&mut self.review_day, as_of.map(str::to_owned));
         // Entry::resolve replays the same journal, verifies the draft and
         // commits it with its original ID before recovery can be cleared.

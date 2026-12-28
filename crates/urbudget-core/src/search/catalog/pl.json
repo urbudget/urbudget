@@ -76,6 +76,18 @@
       "uzyskane odsetki",
       "dochód z inwestycji"
     ],
+    "report.savings.balances": [
+      "oszczędności",
+      "raport oszczędności",
+      "konta oszczędnościowe",
+      "zarobione odsetki",
+      "lokaty"
+    ],
+    "report.savings.liquidity": [
+      "płynność",
+      "pieniądze dostępne teraz",
+      "pieniądze zablokowane w lokatach"
+    ],
     "report.forecast.forecast": [
       "prognoza",
       "co nadchodzi",

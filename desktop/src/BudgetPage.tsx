@@ -1,19 +1,17 @@
 import { supportsPlans } from "./budgetFeatures";
-import { CashShortNotice, LockedStat } from "./Liquidity";
+import { LockedStat } from "./Liquidity";
 import { backsBudget } from "./deposits";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type RefObject } from "react";
 import {
   Archive,
   ArchiveRestore,
   CalendarRange,
-  ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   EyeOff,
   Eye,
   FolderPlus,
   History,
-  Info,
   ListPlus,
   MoonStar,
   Pencil,
@@ -32,6 +30,7 @@ import { CommitInput, Modal } from "./forms";
 import { HIDDEN_GROUP, groupNames, orderedGroups, subcategoryIndex, type SubcategorySelector } from "./categories";
 import { errorText, money, monthName, shiftMonth, tone } from "./format";
 import { useNeedsCategory } from "./needsCategory";
+import { NeedsYou } from "./NeedsYou";
 import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, noFigures, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
 import { BudgetInspector } from "./BudgetInspector";
 import { Planner, type PlanFocus, type PlannerDrafts } from "./Planner";
@@ -62,6 +61,7 @@ import {
   type WorkflowAction,
 } from "./budgetEdits";
 import {
+  HeaderSlot,
   Menu,
   READY_TO_ASSIGN,
   Reveal,
@@ -70,7 +70,7 @@ import {
   useChanged,
   useHeldView,
   usePageData,
-  usePinned,
+  usePinnedBars,
   useToast,
   warmPage,
   type Anchor,
@@ -81,6 +81,7 @@ import { isLinked, overfunded } from "./effectiveTarget";
 import { textWidth } from "./ui/columns";
 import { useAmountsHidden } from "./ui/privacy";
 import { t, tn } from "./i18n";
+import type { Leaving } from "./Unsaved";
 import "./budget.css";
 
 /** The last day of a month ("2026-02" → "2026-02-28"). */
@@ -162,6 +163,7 @@ export function BudgetPage({
   edit,
   transform,
   undo,
+  targetLeaving: outerLeaving,
   onEditorChange,
   onEditCategory,
   onSetup,
@@ -200,6 +202,8 @@ export function BudgetPage({
   transform: Transform;
   undo?: () => void;
   onEditorChange: (open: boolean) => void;
+  /** The open target editor's way out, for the page around this one: another month closes it too. */
+  targetLeaving?: RefObject<Leaving | null>;
   onEditCategory: (c: Category) => void;
   /** Opens the setup walkthrough at a step (the setup card's Continue). */
   onSetup?: (step: number) => void;
@@ -359,12 +363,11 @@ export function BudgetPage({
       }
     for (const totals of summary.groups) include(totals);
     // Over every category, not just the view's, so choosing a view doesn't move the columns.
-    // Only the extremes need measuring: tabular digits have equal width. Leave room for
-    // cell padding, the Assigned history button, and the Available status icon.
-    const padding = { assigned: 48, activity: 28, available: 54 };
+    // Only the extremes need measuring: tabular digits have equal width. Each cell's room around
+    // its amount is budget.css's (--assigned-room and the others).
     return Object.fromEntries(keys.map((key) => [
       `--${key}-width`,
-      `${Math.max(textWidth(money(low[key]), 13, 650, true), textWidth(money(high[key]), 13, 650, true)) + padding[key]}px`,
+      `${Math.max(textWidth(money(low[key]), 13, 650, true), textWidth(money(high[key]), 13, 650, true))}px`,
     ])) as CSSProperties;
   }, [groups, summaries, summary.groups, summary.assigned, monthActivity, monthAvailable, monthUncategorized, budget.currency, budget.numberFormat, hidden]);
   // The month's figures share the widest one's width, so a figure gaining a digit doesn't push
@@ -385,6 +388,11 @@ export function BudgetPage({
     store.set(collapsedKey, [...next]);
   };
   const toggle = (group: string) => {
+    // Folded from the place its name keeps at the top, part of the way through its categories: the
+    // page goes back to where the group starts, so its name stays under the pointer.
+    const card = [...document.querySelectorAll<HTMLElement>(".budget-group")].find((g) => g.dataset.group === group);
+    const passed = card ? card.firstElementChild!.getBoundingClientRect().top - card.getBoundingClientRect().top : 0;
+    if (passed > 0) card!.closest(".budget-main")?.scrollBy(0, -passed);
     const next = new Set(collapsed);
     if (!next.delete(group)) next.add(group);
     persistCollapsed(next);
@@ -436,18 +444,47 @@ export function BudgetPage({
   monthRef.current = month;
   const orderRef = useRef(visibleOrder);
   orderRef.current = visibleOrder;
-  const select = useCallback((id: string, e: { ctrl: boolean; shift: boolean }) => {
-    setSelected((current) => {
-      if (e.shift && anchor.current) {
-        const order = orderRef.current;
-        const [a, b] = [order.indexOf(anchor.current), order.indexOf(id)].sort((x, y) => x - y);
-        return a < 0 ? [id] : order.slice(a, b + 1);
-      }
-      anchor.current = id;
-      if (e.ctrl) return current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
-      return current.length === 1 && current[0] === id ? current : [id];
+  // Another selection, or the calendar, closes the target editor beside the list: with something
+  // typed in it, it asks first, as its own Cancel does.
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const ownLeaving = useRef<Leaving | null>(null);
+  const targetLeaving = outerLeaving ?? ownLeaving;
+  const leaveTarget = useCallback((go: () => void) => {
+    const then = () => {
+      setTargetFor(null);
+      go();
+    };
+    if (targetLeaving.current) targetLeaving.current.leave(then);
+    else then();
+  }, [targetLeaving]);
+  const targetForRef = useRef(targetFor);
+  targetForRef.current = targetFor;
+  /** Selects a category with its target editor open; one open on it already stays as it is. */
+  const editTarget = useCallback((id: string) => {
+    const now = selectedRef.current;
+    if (targetForRef.current === id && now.length === 1 && now[0] === id) return;
+    leaveTarget(() => {
+      setSelected([id]);
+      setTargetFor(id);
     });
-  }, []);
+  }, [leaveTarget]);
+  const select = useCallback((id: string, e: { ctrl: boolean; shift: boolean }) => {
+    const current = selectedRef.current;
+    if (e.shift && anchor.current) {
+      const order = orderRef.current;
+      const [a, b] = [order.indexOf(anchor.current), order.indexOf(id)].sort((x, y) => x - y);
+      return leaveTarget(() => setSelected(a < 0 ? [id] : order.slice(a, b + 1)));
+    }
+    if (!e.ctrl && current.length === 1 && current[0] === id) {
+      anchor.current = id;
+      return;
+    }
+    leaveTarget(() => {
+      anchor.current = id;
+      setSelected(!e.ctrl ? [id] : current.includes(id) ? current.filter((x) => x !== id) : [...current, id]);
+    });
+  }, [leaveTarget]);
   const assign = useCallback(
     (categoryId: string, amount: number) => {
       const month = monthRef.current;
@@ -504,10 +541,7 @@ export function BudgetPage({
         {
           label: isLinked(c, s) ? t("Edit plan…") : s?.hasTarget ? t("Edit target…") : t("Create target…"),
           icon: <Target size={14} />,
-          onSelect: () => {
-            setSelected([c.id]);
-            setTargetFor(c.id);
-          },
+          onSelect: () => editTarget(c.id),
         },
         ...(s?.snooze
           ? [{
@@ -542,7 +576,7 @@ export function BudgetPage({
       ];
       setMenu({ x, y, items, label: t("Actions for {name}", { name: c.name }) });
     },
-    [act, toast],
+    [act, toast, editTarget],
   );
   const openRegisterRef = useRef(onOpenRegister);
   openRegisterRef.current = onOpenRegister;
@@ -637,7 +671,7 @@ export function BudgetPage({
     }
     if (action.kind === "select" || action.kind === "activity" || action.kind === "moves") {
       if (!c) return;
-      setSelected([c.id]);
+      if (only !== c.id) leaveTarget(() => setSelected([c.id]));
       if (row && action.kind === "activity") showActivity(c, row);
       else if (row && action.kind === "moves") showMoves(c, row);
       return;
@@ -645,8 +679,7 @@ export function BudgetPage({
     if (action.kind === "assign" || !c) {
       if (rtaButton.current) setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rtaRef.current, anchor: rtaButton });
     } else if (action.kind === "target") {
-      setSelected([c.id]);
-      setTargetFor(c.id);
+      editTarget(c.id);
     } else if (el) {
       setMover({ source: c.id, name: c.name, available: summariesRef.current.get(c.id)?.available ?? 0, anchor: { current: el }, into: action.kind === "fund" });
     }
@@ -655,6 +688,7 @@ export function BudgetPage({
   // isn't applied yet stays for when the planner opens again.
   const [onTable, setOnTable] = useState<BudgetAction | null>(null);
   useBudgetActions((action) => {
+    if (action.kind === "calendar") return leaveTarget(() => setPlanner({}));
     if (!planning || action.kind === "restore") return guideAction(action);
     setPlanner(null);
     setOnTable(action);
@@ -749,7 +783,7 @@ export function BudgetPage({
     if (!selected.length) return;
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !(e.target as HTMLElement).closest?.("input,select,textarea,.modal,.popover"))
-        setSelected([]);
+        leaveTarget(() => setSelected([]));
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -786,7 +820,7 @@ export function BudgetPage({
 
   const rta = summary.readyToAssign;
   const practiceId = usePracticeId();
-  // The guide's tip showing above the summary (GuideTipCard): undefined until it's known.
+  // The guide's tip showing under Needs you (GuideTipCard): undefined until it's known.
   const [tipShown, setTipShown] = useState<string | null | undefined>(undefined);
   // One guide card at a time: in practice only its bar (App), no tips; otherwise a tip when one
   // is due, and the setup card or the first-month card only when none is.
@@ -800,14 +834,29 @@ export function BudgetPage({
   // Spending with no category yet: overspending until it has one, as in YNAB.
   // How many, and how much: the one Needs-a-category set through today (needsCategory.ts).
   const needs = useNeedsCategory(budget);
-  const uncategorized = { total: needs?.count ?? 0, amount: needs?.amount ?? 0 };
+  // The Overspent view's categories, and what covers them all.
+  const overspentBy = useMemo(
+    () => budget.categories.reduce((n, c) => n - (c.hidden ? 0 : Math.min(0, summaries.get(c.id)?.available ?? 0)), 0),
+    [budget.categories, summaries],
+  );
+  // Money given to later months is no problem: Unassigned says it holds some back. A month that is
+  // short says so itself (NeedsYou), and a past month's later assignments may be from later money.
+  const setAside = !summary.futureShortfalls.length && summary.futureAssigned > 0 && summary.futureReadyToAssign + summary.futureAssigned >= 0
+    ? summary.futureAssigned : 0;
+  // The tips that say what a row of Needs you, or Unassigned's own line, says already. They wait
+  // rather than being put away: one still due comes once its row has gone.
+  const saidAlready = [
+    ...(counts.overspent ? ["overspent", "overspendCarried", "cardOverspent"] : []),
+    ...(needs?.count === 0 ? [] : ["toCategorize"]),
+    ...(setAside || summary.futureShortfalls.length ? ["ahead"] : []),
+  ];
   // This month's share, as YNAB's Uncategorized row, in the views overspending shows in.
   const showUncategorized = monthUncategorized < 0 && (view === "all" || view === "overspent");
   const reviewUncategorized = onOpenRegister
     ? () => onOpenRegister({ accountId: "all", uncategorized: true, from: `${month}-01`, to: monthEnd(month) })
     : undefined;
   const rtaButton = useRef<HTMLButtonElement>(null);
-  const pinned = usePinned();
+  const bars = usePinnedBars();
   const selectedCategories = selected
     .map((id) => budget.categories.find((c) => c.id === id))
     .filter((c): c is Category => !!c);
@@ -891,63 +940,48 @@ export function BudgetPage({
           focus={planner}
           onFocus={setPlanner}
           onClose={() => setPlanner(null)}
-          // This month's target, or a first one, in the inspector's target editor: the plan's changes
-          // start next month. What's not applied yet stays for when the planner opens again.
-          onEditTarget={(categoryId, at) => {
-            setPlanner(null);
-            if (at !== month) onMonth?.(at);
-            setSelected([categoryId]);
-            setTargetFor(categoryId);
-          }}
         />
       </div>
     );
   return (
     <div className="budget-layout">
       {/* The column scrolls as one, so its scrollbar runs from the top; the summary and toolbar
-          stay pinned above the table, whose header and total stick while the rows scroll. */}
-      <div className="budget-main">
-        <div className="budget-pinned" ref={pinned.ref}>
-          {cardsFree && setupCard}
-          <GuideTipCard
-            budget={budget}
-            month={month}
-            hidden={inPractice}
-            onShown={setTipShown}
-            onCover={(id) => {
-              const c = budget.categories.find((x) => x.id === id);
-              const row = document.querySelector<HTMLElement>(`.budget-row[data-category="${CSS.escape(id)}"] .available`);
-              // The popover opens beside the category, so it's brought into view first.
-              row?.scrollIntoView?.({ block: "nearest" });
-              const el = row ?? rtaButton.current;
-              if (c && el) openMover(c, el);
-            }}
-            onAssign={() => setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rta, anchor: rtaButton })}
-            onFund={(id) => guideAction({ kind: "fund", categoryId: id })}
-          />
-          {/* Not on the sample or practice budgets: their milestones aren't anyone's. */}
-          {cardsFree && !setupShown && !budget.sample && !inPractice && <JourneyCard budget={budget} budgetId={budgetId} month={month} />}
-          <div className="summary-strip">
-            <button
-              ref={rtaButton}
-              data-tour="unassigned"
-              className={`rta ${tone(rta)}`}
-              title={rta >= 0 ? t("Assign this money") : t("Take money back from categories")}
-              onClick={() => setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rta, anchor: rtaButton })}
-            >
-              <span>{t("Unassigned")}</span>
-              {/* Another month's figure fades in where the last one was. */}
-              <strong key={rta} className={fresh}>{money(rta, { symbol: true })}</strong>
-              <small className="rta-hint">
-                {rta < 0
-                  ? t("More is assigned than you have")
-                  : rta === 0
-                    ? budget.accounts.length
-                      ? t("All of it is assigned")
-                      : t("No money in yet")
-                    : t("Select to assign")}
-              </small>
-            </button>
+          (its bars) stay at the top, and under them the table's header and the name of the group
+          that's passing, while the rest scrolls. */}
+      <div className="budget-main" ref={bars}>
+        {/* Beside the month it's about, in the page header. */}
+        <HeaderSlot>
+          <MonthNote budget={budget} month={month} edit={edit} />
+        </HeaderSlot>
+        <div className="budget-sheet" style={amountColumns}>
+          <div className="budget-bar summary-strip" data-bar>
+            {/* Its own bar where the page is too narrow to keep the month's figures beside it. */}
+            <div className="budget-bar rta-bar" data-bar>
+              <button
+                ref={rtaButton}
+                data-tour="unassigned"
+                className={`rta ${tone(rta)}`}
+                title={rta >= 0 ? t("Assign this money") : t("Take money back from categories")}
+                onClick={() => setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rta, anchor: rtaButton })}
+              >
+                <span className="rta-figure">
+                  <span>{t("Unassigned")}</span>
+                  {/* Another month's figure fades in where the last one was. */}
+                  <strong key={rta} className={fresh}>{money(rta, { symbol: true })}</strong>
+                </span>
+                <small className="rta-hint">
+                  {rta < 0
+                    ? t("More is assigned than you have")
+                    : setAside
+                    ? t("{amount} is set aside for later months", { amount: money(setAside, { symbol: true }) })
+                    : rta === 0
+                      ? budget.accounts.length
+                        ? t("All of it is assigned")
+                        : t("No money in yet")
+                      : t("Select to assign")}
+                </small>
+              </button>
+            </div>
             <dl className="stats" style={statWidth}>
               <div>
                 <dt>{t("Assigned")}</dt>
@@ -984,50 +1018,42 @@ export function BudgetPage({
               {backsBudget(budget) && <LockedStat budget={budget} onOpen={onOpenLiquidity} />}
             </dl>
           </div>
-          {backsBudget(budget) && <CashShortNotice budget={budget} onOpen={onOpenLiquidity} />}
-          {/* The engine lists each short future month, from the calculation month on. Before it,
-              money that came in later funds the later months, so a past month lists none. */}
-          {/* The Assigned ahead tip says the same while it shows; a month that's short still says so. */}
-          <Reveal open={(!!summary.futureAssigned && tipShown !== "ahead") || !!summary.futureShortfalls.length}>
-            <div className={`notice${summary.futureShortfalls.length ? " error" : ""}`}>
-              {!!summary.futureAssigned && (
-                <>
-                  {!summary.futureShortfalls.length && summary.futureAssigned > 0 && summary.futureReadyToAssign + summary.futureAssigned >= 0
-                    ? t("Assigned to future months: {amount}. It's set aside for then, so it isn't in this month's Unassigned.", { amount: money(summary.futureAssigned, { symbol: true }) })
-                    : t("Assigned to future months: {amount}.", { amount: money(summary.futureAssigned, { symbol: true }) })}{" "}
-                </>
-              )}
-              {!!summary.futureShortfalls.length && (
-                <>{summary.futureShortfalls.map((s) => t("{month} is short by {amount}.", { month: monthName(s.month), amount: money(s.amount) })).join(" ")} {t("Move money back from a future month.")}</>
-              )}
-            </div>
-          </Reveal>
-          {/* As the register marks them: the attention colour, and what it costs until it's fixed. */}
-          <Reveal open={uncategorized.total > 0}>
-            <div className="needs-banner" role="status">
-              <Info size={18} aria-hidden />
-              <p>
-                <strong>
-                  {tn(uncategorized.total, "{count} transaction needs a category", "{count} transactions need a category")}
-                </strong>
-                <span>
-                  {tn(
-                    uncategorized.total,
-                    "{amount} counts as overspending until it has one.",
-                    "{amount} counts as overspending until they have one.",
-                    { amount: money(uncategorized.amount, { symbol: true }) },
-                  )}
-                </span>
-              </p>
-              {onOpenRegister && (
-                <button className="needs-banner-review" onClick={() => onOpenRegister({ accountId: "all", needsCategoryOn: needs?.asOfDate })}>
-                  {t("Review")}
-                  <ChevronRight size={15} aria-hidden />
-                </button>
-              )}
-            </div>
-          </Reveal>
-          <div className="budget-toolbar">
+          {/* These scroll away with the rows: the bars keep the room for the categories. */}
+          <div className="budget-notices">
+            <NeedsYou
+              overspent={{ count: counts.overspent, amount: overspentBy }}
+              needs={needs}
+              shortfalls={summary.futureShortfalls}
+              cash={backsBudget(budget) ? { budget, onOpen: onOpenLiquidity } : null}
+              onOverspent={() => {
+                setMembers(null);
+                setView("overspent");
+              }}
+              onCategorize={onOpenRegister && (() => onOpenRegister({ accountId: "all", needsCategoryOn: needs?.asOfDate }))}
+              onMonth={onMonth}
+            />
+            {cardsFree && setupCard}
+            <GuideTipCard
+              budget={budget}
+              month={month}
+              hidden={inPractice}
+              covered={saidAlready}
+              onShown={setTipShown}
+              onCover={(id) => {
+                const c = budget.categories.find((x) => x.id === id);
+                const row = document.querySelector<HTMLElement>(`.budget-row[data-category="${CSS.escape(id)}"] .available`);
+                // The popover opens beside the category, so it's brought into view first.
+                row?.scrollIntoView?.({ block: "nearest" });
+                const el = row ?? rtaButton.current;
+                if (c && el) openMover(c, el);
+              }}
+              onAssign={() => setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rta, anchor: rtaButton })}
+              onFund={(id) => guideAction({ kind: "fund", categoryId: id })}
+            />
+            {/* Not on the sample or practice budgets: their milestones aren't anyone's. */}
+            {cardsFree && !setupShown && !budget.sample && !inPractice && <JourneyCard budget={budget} budgetId={budgetId} month={month} />}
+          </div>
+          <div className="budget-bar budget-toolbar" data-bar>
             <Tabs<View>
               label={t("Show categories")}
               value={view}
@@ -1038,7 +1064,6 @@ export function BudgetPage({
               }}
               tabs={listedTabs}
             />
-            <MonthNote budget={budget} month={month} edit={edit} />
             <span className="toolbar-buttons">
               <button
                 className="icon-button bordered target-bars-toggle"
@@ -1055,205 +1080,200 @@ export function BudgetPage({
                 onClick={foldAll}
               >
                 {folded ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />}
-                {folded ? t("Expand all") : t("Collapse all")}
+                <span className="toolbar-label">{folded ? t("Expand all") : t("Collapse all")}</span>
               </button>
-              <button className="secondary" title={t("Every category's targets and money, month by month")} onClick={() => setPlanner({})}>
+              <button className="secondary" title={t("Every category's targets and money, month by month")} onClick={() => leaveTarget(() => setPlanner({}))}>
                 <CalendarRange size={15} /> {t("Calendar")}
               </button>
-              <button className="secondary" data-search-anchor="newGroup" onClick={() => setAddingGroup(true)}>
-                <FolderPlus size={15} /> {t("Group")}
+              <button className="secondary" data-search-anchor="newGroup" title={t("Add a group")} onClick={() => setAddingGroup(true)}>
+                <FolderPlus size={15} /> <span className="toolbar-label">{t("Group")}</span>
               </button>
               <PageHelpButton page="budget" />
             </span>
           </div>
-        </div>
-        {/* With subcategory rows anywhere, every category keeps a chevron's room before its name. */}
-        <div
-          className={`budget-table${withRows.size || addingSubcategory ? " has-subcategories" : ""}`}
-          style={amountColumns}
-          role="grid"
-          aria-label={t("Monthly plan")}
-          aria-multiselectable
-        >
-          <div className="budget-head" role="row">
-            <span role="columnheader" className="row-gutter">
-              {/* Selects every category on screen; a dash when only some are selected. */}
-              <input
-                type="checkbox"
-                className="row-select"
-                aria-label={t("Select all categories")}
-                checked={allChosen}
-                disabled={!visibleOrder.length}
-                ref={(el) => {
-                  if (el) el.indeterminate = selected.length > 0 && !allChosen;
-                }}
-                onChange={() => setSelected(allChosen ? [] : visibleOrder)}
-              />
-            </span>
-            <span role="columnheader" className="category-cell">
-              <span className="category-name">
-                <span className="name">{t("Category")}</span>
-                <span />
-                {showNeeded && <span className="row-status">{t("Target")}</span>}
-              </span>
-            </span>
-            <span role="columnheader" className="num">
-              {t("Assigned")}
-            </span>
-            <span role="columnheader" className="num">
-              {t("Activity")}
-            </span>
-            <span role="columnheader" className="num">
-              {t("Available")}
-            </span>
-            <span aria-hidden className="row-actions" />
-          </div>
-          {addingGroup && (
-            <div className="group-row adding" role="row">
-              <span className="row-gutter" />
-              <div className="group-cell">
-                <NameInput value="" label={t("New group name")} placeholder={t("New group name")} onDone={addGroupNamed} />
-              </div>
-            </div>
-          )}
-          {/* It comes and goes as spending gets its categories: the rows below ease to their place. */}
-          <Reveal key={view} open={showUncategorized}>
-            <UncategorizedRow activity={monthUncategorized} credit={summary.uncategorizedCredit} onReview={reviewUncategorized} />
-          </Reveal>
-          {shown.map(({ name, categories }) => {
-            const totals = totalsOf(name);
-            const real = name !== HIDDEN_GROUP;
-            const closed = collapsed.has(name);
-            return (
-              <div key={name} className="budget-group" role="rowgroup" data-group={name}>
-                <GroupRow
-                  name={name}
-                  count={categories.length}
-                  totals={totals}
-                  open={!closed}
-                  editable={real}
-                  renaming={renaming?.kind === "group" && renaming.id === name}
-                  drop={drop?.kind === "group" && drop.id === name ? drop.where : null}
-                  dragging={dragging === name}
-                  dnd={real && view === "all" ? dnd : null}
-                  movable={real}
-                  onToggle={() => toggle(name)}
-                  onStartRename={() => setRenaming({ kind: "group", id: name })}
-                  onRename={(to) => renameGroupTo(name, to)}
-                  onAdd={() => {
-                    if (closed) toggle(name);
-                    setAdding(name);
+          <div
+            className="budget-table"
+            role="grid"
+            aria-label={t("Monthly plan")}
+            aria-multiselectable
+          >
+            <div className="budget-head" role="row">
+              <span role="columnheader" className="row-gutter">
+                {/* Selects every category on screen; a dash when only some are selected. */}
+                <input
+                  type="checkbox"
+                  className="row-select"
+                  aria-label={t("Select all categories")}
+                  checked={allChosen}
+                  disabled={!visibleOrder.length}
+                  ref={(el) => {
+                    if (el) el.indeterminate = selected.length > 0 && !allChosen;
                   }}
-                  onStep={(delta) => {
-                    const i = realGroups.indexOf(name);
-                    if (delta < 0 && i <= 0) return;
-                    const before = delta < 0 ? realGroups[i - 1] : (realGroups[i + 2] ?? null);
-                    edit((d) => moveGroup(d, name, before));
-                  }}
-                  onMenu={(x, y) => setMenu({ x, y, label: t("Actions for group {name}", { name }), items: groupMenu(name, categories) })}
+                  onChange={() => leaveTarget(() => setSelected(allChosen ? [] : visibleOrder))}
                 />
-                {!closed &&
-                  categories.map((c) => {
-                    const count = withRows.get(c.id) ?? 0;
-                    const open = count > 0 && !closedSubcategories.has(c.id);
-                    const addingHere = addingSubcategory === c.id;
-                    return (
-                      <div key={c.id} data-category={c.id}>
-                        <CategoryRow
-                          category={c}
-                          showTargetBars={showTargetBars}
-                          showNeeded={showNeeded}
-                          summary={summaries.get(c.id) ?? blank(c)}
-                          selected={selected.includes(c.id)}
-                          renaming={renaming?.kind === "category" && renaming.id === c.id}
-                          drop={drop?.kind === "category" && drop.id === c.id ? drop.where : null}
-                          dragging={dragging === c.id}
-                          dnd={view === "all" && real ? dnd : null}
-                          onSelect={select}
-                          onAssign={assign}
-                          onRename={rename}
-                          onStartRename={startRename}
-                          onMenu={categoryMenu}
-                          onMoveMoney={openMover}
-                          onActivity={showActivity}
-                          onMoves={showMoves}
-                          onStep={step}
-                          subcategories={count ? (open ? "open" : "closed") : undefined}
-                          subcategoryCount={count}
-                          onToggleSubcategories={toggleSubcategories}
-                        />
-                        {(open || addingHere) && (
-                          <SubcategoryRows
-                            budget={budget}
+              </span>
+              <span role="columnheader" className="category-cell">
+                <span className="name-slot">{t("Category")}</span>
+                <span className="target-cell">{showNeeded && <span className="row-status">{t("Target")}</span>}</span>
+              </span>
+              <span role="columnheader" className="num">
+                {t("Assigned")}
+              </span>
+              <span role="columnheader" className="num activity-cell">
+                {t("Activity")}
+              </span>
+              <span role="columnheader" className="num">
+                {t("Available")}
+              </span>
+              <span aria-hidden className="row-actions" />
+            </div>
+            {addingGroup && (
+              <div className="group-row adding" role="row">
+                <span className="row-gutter" />
+                <div className="group-cell">
+                  <NameInput value="" label={t("New group name")} placeholder={t("New group name")} onDone={addGroupNamed} />
+                </div>
+              </div>
+            )}
+            {/* It comes and goes as spending gets its categories: the rows below ease to their place. */}
+            <Reveal key={view} open={showUncategorized}>
+              <UncategorizedRow activity={monthUncategorized} credit={summary.uncategorizedCredit} onReview={reviewUncategorized} />
+            </Reveal>
+            {shown.map(({ name, categories }) => {
+              const totals = totalsOf(name);
+              const real = name !== HIDDEN_GROUP;
+              const closed = collapsed.has(name);
+              return (
+                <div key={name} className="budget-group" role="rowgroup" data-group={name}>
+                  <GroupRow
+                    name={name}
+                    count={categories.length}
+                    totals={totals}
+                    open={!closed}
+                    editable={real}
+                    renaming={renaming?.kind === "group" && renaming.id === name}
+                    drop={drop?.kind === "group" && drop.id === name ? drop.where : null}
+                    dragging={dragging === name}
+                    dnd={real && view === "all" ? dnd : null}
+                    movable={real}
+                    onToggle={() => toggle(name)}
+                    onStartRename={() => setRenaming({ kind: "group", id: name })}
+                    onRename={(to) => renameGroupTo(name, to)}
+                    onAdd={() => {
+                      if (closed) toggle(name);
+                      setAdding(name);
+                    }}
+                    onStep={(delta) => {
+                      const i = realGroups.indexOf(name);
+                      if (delta < 0 && i <= 0) return;
+                      const before = delta < 0 ? realGroups[i - 1] : (realGroups[i + 2] ?? null);
+                      edit((d) => moveGroup(d, name, before));
+                    }}
+                    onMenu={(x, y) => setMenu({ x, y, label: t("Actions for group {name}", { name }), items: groupMenu(name, categories) })}
+                  />
+                  {!closed &&
+                    categories.map((c) => {
+                      const count = withRows.get(c.id) ?? 0;
+                      const open = count > 0 && !closedSubcategories.has(c.id);
+                      const addingHere = addingSubcategory === c.id;
+                      return (
+                        <div key={c.id} data-category={c.id}>
+                          <CategoryRow
                             category={c}
-                            month={month}
-                            open={open}
-                            canAdd={supportsPlans(budget) && subcategories.canHaveChildren(c.id)}
-                            adding={addingHere}
-                            onAdding={setAddingSubcategory}
-                            add={addSubcategory}
-                            renaming={renamingSubcategory}
-                            onStartRename={(s) => setRenamingSubcategory(s.id)}
-                            onRename={renameSubcategoryTo}
-                            onOpen={openSubcategory}
-                            onMenu={subcategoryMenu}
+                            showTargetBars={showTargetBars}
+                            showNeeded={showNeeded}
+                            summary={summaries.get(c.id) ?? blank(c)}
+                            selected={selected.includes(c.id)}
+                            renaming={renaming?.kind === "category" && renaming.id === c.id}
+                            drop={drop?.kind === "category" && drop.id === c.id ? drop.where : null}
+                            dragging={dragging === c.id}
+                            dnd={view === "all" && real ? dnd : null}
+                            onSelect={select}
+                            onAssign={assign}
+                            onRename={rename}
+                            onStartRename={startRename}
+                            onMenu={categoryMenu}
+                            onMoveMoney={openMover}
+                            onActivity={showActivity}
+                            onMoves={showMoves}
+                            onStep={step}
+                            subcategories={count ? (open ? "open" : "closed") : undefined}
+                            subcategoryCount={count}
+                            onToggleSubcategories={toggleSubcategories}
                           />
-                        )}
+                          {(open || addingHere) && (
+                            <SubcategoryRows
+                              budget={budget}
+                              category={c}
+                              month={month}
+                              open={open}
+                              canAdd={supportsPlans(budget) && subcategories.canHaveChildren(c.id)}
+                              adding={addingHere}
+                              onAdding={setAddingSubcategory}
+                              add={addSubcategory}
+                              renaming={renamingSubcategory}
+                              onStartRename={(s) => setRenamingSubcategory(s.id)}
+                              onRename={renameSubcategoryTo}
+                              onOpen={openSubcategory}
+                              onMenu={subcategoryMenu}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  {adding === name && (
+                    <div className="budget-row adding" role="row">
+                      <span className="row-gutter" />
+                      <div className="category-cell">
+                        <NameInput
+                          value=""
+                          label={t("New category in {name}", { name })}
+                          placeholder={t("New category name")}
+                          onDone={(categoryName) => addCategoryTo(name, categoryName)}
+                        />
                       </div>
-                    );
-                  })}
-                {adding === name && (
-                  <div className="budget-row adding" role="row">
-                    <span className="row-gutter" />
-                    <div className="category-cell">
-                      <NameInput
-                        value=""
-                        label={t("New category in {name}", { name })}
-                        placeholder={t("New category name")}
-                        onDone={(categoryName) => addCategoryTo(name, categoryName)}
-                      />
                     </div>
-                  </div>
-                )}
-                {real && !closed && !categories.length && adding !== name && view === "all" && (
-                  <div className="group-empty" role="row">
-                    <button className="link-button" onClick={() => setAdding(name)}>
-                      <Plus size={13} /> {t("Add a category")}
+                  )}
+                  {real && !closed && !categories.length && adding !== name && view === "all" && (
+                    <div className="group-empty" role="row">
+                      <button className="link-button" onClick={() => setAdding(name)}>
+                        <Plus size={13} /> {t("Add a category")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {!shown.length && (
+              <div className="empty-state compact">
+                {view === "all" ? (
+                  <>
+                    <p>{t("Create a group, then categories for rent, groceries, saving, or anything you care about.")}</p>
+                    <button className="secondary" onClick={() => setAddingGroup(true)}>
+                      {t("Add a group")}
                     </button>
-                  </div>
+                  </>
+                ) : (
+                  <p>{t("No categories match this view this month.")}</p>
                 )}
               </div>
-            );
-          })}
-          {!shown.length && (
-            <div className="empty-state compact">
-              {view === "all" ? (
-                <>
-                  <p>{t("Create a group, then categories for rent, groceries, saving, or anything you care about.")}</p>
-                  <button className="secondary" onClick={() => setAddingGroup(true)}>
-                    {t("Add a group")}
-                  </button>
-                </>
-              ) : (
-                <p>{t("No categories match this view this month.")}</p>
-              )}
+            )}
+            <div className="budget-total" role="row">
+              <span className="row-gutter" />
+              <span role="rowheader" className="category-cell">
+                {t("Total")}
+              </span>
+              <span role="gridcell" className="num">
+                {money(summary.assigned)}
+              </span>
+              <span role="gridcell" className="num activity-cell">
+                {money(monthActivity)}
+              </span>
+              <span role="gridcell" className="num">
+                {money(monthAvailable)}
+              </span>
+              <span className="row-actions" />
             </div>
-          )}
-          <div className="budget-total" role="row">
-            <span className="row-gutter" />
-            <span role="rowheader" className="category-cell">
-              {t("Total")}
-            </span>
-            <span role="gridcell" className="num">
-              {money(summary.assigned)}
-            </span>
-            <span role="gridcell" className="num">
-              {money(monthActivity)}
-            </span>
-            <span role="gridcell" className="num">
-              {money(monthAvailable)}
-            </span>
-            <span className="row-actions" />
           </div>
         </div>
       </div>
@@ -1271,10 +1291,11 @@ export function BudgetPage({
           onEditCategory={onEditCategory}
           onAsk={onAsk}
           onPayCard={onPayCard}
-          onClear={() => setSelected([])}
+          onClear={() => leaveTarget(() => setSelected([]))}
           edit={edit}
           targetOpen={!!targetFor && selected.length === 1 && selected[0] === targetFor}
           onTargetOpen={(open) => setTargetFor(open && selected.length === 1 ? selected[0] : null)}
+          targetLeaving={targetLeaving}
           onSaved={undoToast}
           onPlan={(id) => setPlanner({ categoryId: id, month })}
           onSnooze={(c, on) => void snooze(c, on)}

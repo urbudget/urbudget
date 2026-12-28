@@ -26,7 +26,7 @@ import { startLocal, web } from "./sync-v2-local.mjs";
 const data = resolve(web, "../crates/target/sync-v2-checks");
 await mkdir(data, {recursive:true});
 const root = await mkdtemp(resolve(data,"run-"));
-const current = resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
+const current = process.env.SYNC_QA_LOCAL_BINARY ? resolve(process.env.SYNC_QA_LOCAL_BINARY) : resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
 const option = (name) => process.argv.flatMap((a, i) => (a === name ? [process.argv[i + 1]] : []));
 const old = [...option("--old"), ...(process.env.URBUDGET_SYNC_QA_OLD ?? "").split(delimiter).filter(Boolean)].map((p) => resolve(p));
 // With a compatibility-release build as current, supply a full-feature writer
@@ -38,7 +38,7 @@ if (process.argv.includes("--compat") || process.argv.includes("--snapshot-live"
 }
 const structural = process.argv.includes("--structural");
 const selectedSuite = structural || ["--ordered", "--actions", "--atomic"].some(flag => process.argv.includes(flag));
-const legacyFixtures = !selectedSuite && (!only.size || only.has("X02") || only.has("LEGACY-NINE") || only.has("MIXED-IMPORT"));
+const legacyFixtures = !process.argv.includes("--first-use") && !selectedSuite && (!only.size || only.has("X02") || only.has("LEGACY-NINE") || only.has("MIXED-IMPORT"));
 const local = await startLocal({ legacyFixtures, repairMode: process.argv.includes("--live-off") ? "off" : undefined, port: Number(process.env.SYNC_V2_CHECKS_PORT ?? 8790) });
 assert.ok(new URL(local.url).hostname === "127.0.0.1", "local Worker only");
 const passphrase = "correct horse battery staple";
@@ -60,6 +60,11 @@ async function proxy() {
         state.beforeCommit = undefined;
         await compete();
       }
+      if (state.failReport && request.url === "/api/v2/sync/installations/synced") {
+        state.requests.push({method:request.method, path:request.url, status:503});
+        response.writeHead(503).end();
+        return;
+      }
       const upstream = await fetch(local.url + request.url, { method: request.method, headers, ...(body.length ? { body } : {}) });
       let bytes = Buffer.from(await upstream.arrayBuffer());
       if (upstream.ok && request.url.endsWith("/prepare")) {
@@ -78,6 +83,10 @@ async function proxy() {
         const receipt = JSON.parse(bytes).receipt;
         if (receipt?.kind === "convertLegacy") state.receipts.push(receipt);
       }
+      if (state.dropGrant && upstream.ok && request.url.endsWith("/upgrade/reserve")) {
+        state.dropGrant = false;
+        return request.socket.destroy();
+      }
       if (state.dropCommitted && upstream.ok && request.url.endsWith("/commit")) {
         state.dropCommitted = false;
         return request.socket.destroy();
@@ -89,6 +98,10 @@ async function proxy() {
       }
       if (request.url==="/api/v2/sync/bootstrap" && upstream.ok) {
         const info = JSON.parse(bytes);
+        if (state.beforeDeviceReports) {
+          delete info.deviceReports;
+          bytes = Buffer.from(JSON.stringify(info));
+        }
         if (state.beforeReceipts) {
           for (const key of ["snapshotEdits", "editReceipts", "editProofs", "effects", "waitsForUpdates", "convertLegacy"]) delete info[key];
           bytes = Buffer.from(JSON.stringify(info));
@@ -286,8 +299,7 @@ async function ownership() {
     for (const reverse of [false,true]) {
       const [first,last] = reverse ? [b,a] : [a,b];
       const [x,y] = reverse ? ["Y","X"] : ["X","Y"];
-      const remote = await share(a,ds,budget("Ownership "+mode+reverse,{
-        schemaVersion:4,
+      const remote = await share(a,ds,budget("Ownership "+mode+reverse,{schemaVersion:4,
         transactions:[tx("X",{payee:"Shop"}),tx("Y",{payee:"Shop"})],
       }));
       if (mode !== "inferred") await steps(first,[clear(x)]);
@@ -345,9 +357,8 @@ async function confirmSavings(d, warning, changePolicy = false) {
   if (changePolicy) {
     d.fault.pauseEffects = true;
     await wake(d);
-    const revised = await d.call("edit_budget",{...p,approval:{previewKey:review.previewKey}});
-    assert.match(revised.review?.syncWarning ?? "",/pause sync for this budget/);
-    assert.notEqual(revised.review.previewKey,review.previewKey);
+    await assert.rejects(d.call("edit_budget",{...p,approval:{previewKey:review.previewKey}}),/new sync isn't available/);
+    await assert.rejects(d.call("edit_budget",p),/new sync isn't available/);
     assert.equal((await load(d)).token,before.token);
     d.fault.pauseEffects = false;
     await wake(d);
@@ -356,7 +367,267 @@ async function confirmSavings(d, warning, changePolicy = false) {
   assert.ok(!saved.review);
   assert.equal((await load(d)).budget.schemaVersion,5);
 }
+// Run with --first-use, a 1.1.1 current client, --feature-client and --old.
+// Every case owns its account and restarts only this local Worker.
+async function firstUse() {
+  assert.ok(featureClient && old.length, "supply --feature-client and --old");
+  const fixture = name => {
+    const b=budget(name);
+    b.accounts.push({id:"bank",name:"Reserve",kind:"cash",accountType:"savings",openingBalance:0,archived:false});
+    b.smsImportedMessageIds=["history-1","history-2"];
+    return b;
+  };
+  const samples = {
+    goal: [{"method":"savings","params":{"accountId":"bank","mode":"goal","categoryId":"food","target":"2000"}}],
+    oncd: [{"method":"accountCreate","params":{"id":"cdin","name":"Protected cash","accountType":"termDeposit","onBudget":true}},{"method":"termDeposit","params":{"accountId":"cdin","mode":"open","date":"2026-12-21","maturity":"2027-12-21","principal":"1500","quoted":"25","destination":"checking","reference":"QA111","plan":"redeem"}}],
+    offcd: [{"method":"accountCreate","params":{"id":"cdout","name":"Separate deposit","accountType":"termDeposit","onBudget":false}},{"method":"termDeposit","params":{"accountId":"cdout","mode":"open","date":"2026-12-21","maturity":"2027-12-21","principal":"2500","quoted":"25","destination":"checking","reference":"QA222","plan":"redeem"}}],
+  };
+  async function author(d, list, review=false) {
+    const before=await load(d);
+    const p={expectedToken:before.token,month:"2026-12",asOfMonth:"2026-12",steps:list};
+    const first=await d.call("edit_budget",p);
+    if (!review) {assert.ok(!first.review,'ordinary save requested confirmation');return first;}
+    assert.deepEqual(first.review?.approvals,['syncChange']);
+    assert.equal((await load(d)).token,before.token);
+    const result=await d.call("edit_budget",{...p,approval:{previewKey:first.review.previewKey}});
+    assert.ok(!result.review);return result;
+  }
+  const unlock = async(d)=>d.call("sync_unlock",{secret:passphrase});
+  const cold = async(d,binary=d.binary)=>{
+    const stopped=new Promise(ok=>d.child.once("exit",ok));d.child.kill("SIGKILL");await stopped;
+    d.binary=binary;d.start();if(!d.fault.offline)await unlock(d);
+  };
+  await check("RESERVE-RETRY", {proves:"A lost reservation response changes no rows. The exact same approved CD can be retried once."}, async () => {
+    await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
+    const devices = await fleet("reserve-retry", [["writer",featureClient],["compat"]]);
+    const [writer] = devices;
+    const id = await share(writer, devices, fixture("Retry"));
+    const before = await load(writer);
+    const request = {expectedToken:before.token,month:"2026-12",asOfMonth:"2026-12",steps:samples.oncd};
+    const {review} = await writer.call("edit_budget",request);
+    const approved = {...request, approval:{previewKey:review.previewKey}};
+    writer.fault.dropGrant = true;
+    await assert.rejects(writer.call("edit_budget", approved), /isn't available|offline|unavailable|connect/i);
+    assert.equal(writer.fault.dropGrant,false);
+    assert.equal((await load(writer)).token,before.token);
+    // Reopening the library intentionally discards this window's approval.
+    // Check the queue without tearing down the reviewed command.
+    assert.equal((await entries(writer)).find(e=>e.remoteId===id)?.pending,false);
+    const committed = await writer.call("edit_budget",approved);
+    assert.ok(!committed.review);
+    await cold(writer);
+    await settle(devices);
+    const final = await converged(devices,id);
+    assert.equal(final.termDeposits.length,1);
+    assert.equal(final.transactions.filter(t=>t.id===final.termDeposits[0].fundingId).length,1);
+  });
+  await check("CLOSED",{proves:"A closed service refuses savings and either CD. The next ordinary purchase reaches the released app."},async()=>{
+    await local.restart({SYNC_EFFECTS_ENABLED:"0"});
+    const devices=await fleet('closed',[['feature',featureClient],['compat'],['old',older('desktop')]]);
+    const [w]=devices;const id=await share(w,devices,fixture("Plain"));
+    assert.equal((await load(w)).authoringLimit,2);
+    const before=(await load(w)).token;
+    for(const kind of ['goal','oncd','offcd']){
+      await assert.rejects(author(w,samples[kind]),/new sync isn't available/);
+      assert.equal((await load(w)).token,before);assert.equal((await open(w,id)).pending,false);
+    }
+    await author(w,[saveRow(tx("works"))]);await settle(devices);
+    const b=await converged(devices,id);assert.ok(find(b,"works"));assert.equal(b.schemaVersion,2);
+  });
+  for(const first of ['goal','oncd','offcd']) await check("FIRST-"+first,{proves:"First "+first+" needs consent. Process kill, lost receipt, 1.1.1 read and in-place upgrade retain exactly one copy of each deposit."},async()=>{
+    await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
+    const devices=await fleet('first'+first,[['feature',featureClient],['reader'],['phone']]);
+    const [w,r,phone]=devices;const id=await share(w,devices,fixture("Household"));
+    const before=await load(w);
+    assert.equal(before.authoringLimit,5);
+    const req={expectedToken:before.token,month:'2026-12',asOfMonth:'2026-12',steps:samples[first]};
+    assert.deepEqual((await w.call('edit_budget',req)).review?.approvals,['syncChange']);
+    await cold(w);
+    assert.equal((await load(w)).token,before.token);assert.equal((await open(w,id)).pending,false);
+    await author(w,req.steps,true);
+    assert.equal((await format(w)).schema,5);
+    if(first==="goal") await local.restart({SYNC_EFFECTS_ENABLED:"0"});
+    await cold(w);
+    w.fault.dropCommitted=true;
+    await wake(w).catch(()=>{});assert.equal(w.fault.dropCommitted,false);
+    await cold(w);await settle(devices);await converged(devices,id);
+    for(const kind of ['goal','oncd','offcd']) if(kind!==first)await author(w,samples[kind]);
+    await settle(devices);await converged(devices,id);
+    phone.fault.offline=true;
+    await author(phone,[saveRow(tx("offline111"))]);await cold(phone,featureClient);
+    assert.ok(find((await load(phone)).budget,"offline111"));phone.fault.offline=false;await unlock(phone);
+    await author(r,[saveRow(tx("other111"))]);await settle(devices,5);
+    const b=await converged(devices,id);
+    for(const mid of ['offline111','other111'])assert.equal(b.transactions.filter(t=>t.id===mid).length,1);
+    assert.deepEqual(b.smsImportedMessageIds,['history-1','history-2']);
+    assert.deepEqual(b.savingsPlans[0].goals,[{id:'food',target:200000}]);
+    assert.deepEqual(b.termDeposits.map(x=>[x.accountId,x.principal]).sort(),[['cdin',150000],['cdout',250000]]);
+    assert.equal(new Set(b.termDeposits.map(x=>x.fundingId)).size,2);
+    for(const t of b.termDeposits)assert.equal(b.transactions.filter(x=>x.id===t.fundingId).length,1);
+    const reports=[];
+    for(const d of devices){
+      assert.equal((await open(d,id)).pending,false);
+      reports.push((await d.call('query_budget',{method:'savingsReport',params:{today:'2026-12-26',from:'2026-01',to:'2026-12',accountIds:[]}})).combined);
+    }
+    assert.ok(reports[0]);assert.deepEqual(reports[0],reports[1]);assert.deepEqual(reports[1],reports[2]);
+  });
+  for (const kind of ["goal","oncd","offcd"]) await check("POLICY-"+kind,{proves:"A withdrawn policy cannot leave the first "+kind+" and the next purchase waiting. Check another budget too."},async()=>{
+    await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
+    const devices=await fleet("stale"+kind,[["writer",featureClient],["reader"]]);
+    const [w,r]=devices;
+    const separate=await share(w,devices,fixture('Other'));
+    const id=await share(w,devices,fixture('Offline'));
+    const before=(await load(w)).token;
+    const backupsBefore=(await backups(w)).length;
+    w.fault.offline=true;await local.restart({SYNC_EFFECTS_ENABLED:"0"});
+    await assert.rejects(author(w,samples[kind],true),/isn't available|offline|unavailable|connect/i);
+    const changed=(await load(w)).token!==before;
+    const backupCount=(await backups(w)).length-backupsBefore;
+    await author(w,[saveRow(tx("after-policy"))]);
+    await cold(w);
+    assert.ok(find((await load(w)).budget,"after-policy"));
+    w.fault.offline=false;await unlock(w);
+    await open(w,separate);await author(w,[saveRow(tx("other-budget"))]);
+    await settle(devices,4);
+    const other=await converged(devices,separate);assert.equal(other.transactions.filter(t=>t.id==="other-budget").length,1);
+    const pending=(await open(w,id)).pending;
+    await open(r,id);const received=Boolean(find((await load(r)).budget,'after-policy'));
+    assert.equal(changed,false,"cached policy allowed a first upgrade");
+    assert.equal(backupCount,0);
+    assert.equal(pending,false);
+    assert.ok(received);
+  });
+}
+
 async function runAll() {
+  if (featureClient || only.has("FILING-UPGRADE")) await check("FILING-UPGRADE", {
+    versions:"compatibility + feature",
+    proves:"An old queued import stays uncategorized. A reviewed category survives a killed writer, sync to the old client and offline reimport."
+  }, async () => {
+    assert.ok(featureClient, "supply --feature-client");
+    const ds = await fleet("filing-upgrade",[["old"],["upgrading"]]);
+    const [reader,writer] = ds;
+    const transactions = Array.from({length:5},(_,i)=>tx("old"+i,{payee:"Shop",date:"2025-08-0"+(i+1),status:"cleared"}));
+    const remote = await share(reader, ds, budget("Category upgrade",{transactions}));
+    const importStep = row => ({method:"bankApply",params:{accountId:"checking",choices:[{row,action:"new",matchId:null}]}});
+    async function crashAndReopen() {
+      const stopped = new Promise(resolve=>writer.child.once("exit",resolve));
+      writer.child.kill("SIGKILL");
+      await stopped;
+      writer.binary = featureClient;
+      writer.version = basename(featureClient);
+      writer.fault.offline = false;
+      writer.start();
+      await writer.call("sync_unlock",{secret:passphrase});
+      await settle(ds,4);
+      return await converged(ds,remote);
+    }
+    const legacy = await preview(writer,"checking","-8.20","old-purchase");
+    assert.equal(legacy.filing,undefined);
+    writer.fault.offline = true;
+    await steps(writer,[importStep(legacy)]);
+    const migrated = await crashAndReopen();
+    const before = line(find(migrated,legacy.id)).categoryId;
+    assert.notEqual(before,"food");
+    await open(writer,remote);
+    const row = await preview(writer,"checking","-6.20","new-purchase");
+    assert.equal(row.filing?.suggestion?.automatic,true);
+    assert.equal(row.filing.suggestion.categoryId,"food");
+    row.reviewedFiling = {source:"history",categoryId:"food"};
+    writer.fault.offline = true;
+    await steps(writer,[importStep(row)]);
+    const recovered = await crashAndReopen();
+    assert.equal(recovered.schemaVersion,2);
+    assert.equal(line(find(recovered,legacy.id)).categoryId,before);
+    assert.equal(recovered.transactions.filter(t=>t.id===row.id).length,1);
+    assert.equal(line(find(recovered,row.id)).categoryId,"food");
+    assert.equal(find(recovered,row.id).approved,false);
+    assert.equal(JSON.stringify(recovered).includes("reviewedFiling"),false);
+    await open(reader,remote);
+    assert.equal((await preview(reader,"checking","-6.20","new-purchase")).duplicate,true);
+    await steps(reader,[saveRow(tx("old-follow-up"))]);
+    await settle(ds);
+    const final = await converged(ds,remote);
+    assert.equal(line(find(final,row.id)).categoryId,"food");
+    assert.equal(final.transactions.length,8);
+  });
+  if (featureClient || only.has("DEVICE-REFRESH")) await check("DEVICE-REFRESH", {
+    versions: "compatibility to feature",
+    proves: "An offline edit survives a crash and upgrade. Device information refreshes in place, then only the other device can remove the registration."
+  }, async () => {
+    assert.ok(featureClient, "supply --feature-client");
+    const ds = await fleet("device-refresh", [["observer", featureClient], ["upgrading"]]);
+    const [observer, upgrading] = ds;
+    const remote = await share(observer, ds, budget("Refresh"));
+    const devices = async () => (await observer.call("sync_devices")).devices;
+    const [self, previous] = await devices();
+    assert.ok(self.current && !previous.current);
+    assert.equal(previous.deviceInfo, null);
+    assert.equal(previous.lastSyncedAt, null);
+    assert.ok(previous.contactNote);
+    upgrading.fault.offline = true;
+    await steps(upgrading, [saveRow(tx("waiting"))]);
+    const stopped = new Promise(ok => upgrading.child.once("exit", ok));
+    upgrading.child.kill("SIGKILL");
+    await stopped;
+    upgrading.binary = featureClient;
+    upgrading.version = basename(featureClient);
+    upgrading.fault.offline = false;
+    upgrading.start();
+    await upgrading.call("sync_unlock", {secret: passphrase});
+    await settle(ds, 4);
+    const after = await converged(ds, remote);
+    assert.equal(after.transactions.filter(t => t.id === "waiting").length, 1);
+    // A successful report is asynchronous and never delays the sync pass.
+    let list = await devices();
+    for (let i = 0; i < 30 && !list[1]?.lastSyncedAt; ++i) {
+      await new Promise(ok => setTimeout(ok, 100));
+      list = await devices();
+    }
+    assert.deepEqual(list.map(d => d.id), [self.id, previous.id]);
+    assert.equal(list[1].addedAt, previous.addedAt);
+    assert.ok(list[1].deviceInfo && list[1].deviceInfo === list[0].deviceInfo, JSON.stringify(list));
+    assert.ok(list[1].lastSyncedAt && !list[1].contactNote && !list[1].pending, JSON.stringify(list));
+    await assert.rejects(observer.call("sync_remove_device", {id: self.id}), /can't remove this device/i);
+    // A stale device can have work the server has never seen.
+    upgrading.fault.offline = true;
+    await steps(upgrading, [saveRow(tx("while-away"))]);
+    await observer.call("sync_remove_device", {id: previous.id});
+    assert.deepEqual((await devices()).map(d => d.id), [self.id]);
+    upgrading.fault.offline = false;
+    await settle(ds, 4);
+    const returned = await converged(ds, remote);
+    assert.equal(returned.transactions.filter(t => t.id === "while-away").length, 1);
+    const rows = await devices();
+    assert.equal(rows.length, 2);
+    assert.notEqual(rows[1].id, previous.id);
+  });
+  if (featureClient || only.has("DEVICE-REPORT")) await check("DEVICE-REPORT", {
+    versions: "feature + compatibility",
+    proves: "An older server or a failing device report cannot block an upload, cause a duplicate or sign a device out."
+  }, async () => {
+    assert.ok(featureClient, "supply --feature-client");
+    const ds = await fleet("device-report", [["writer",featureClient],["compat"]]);
+    const [writer] = ds;
+    writer.fault.beforeDeviceReports = true;
+    const remote = await share(writer, ds, budget("Device reports"));
+    const reports = () => writer.fault.requests.filter(r => r.path.endsWith("/installations/synced"));
+    assert.equal(reports().length, 0);
+    writer.fault.beforeDeviceReports = false;
+    writer.fault.failReport = true;
+    await steps(writer, [saveRow(tx("during-outage"))]);
+    assert.equal((await wake(writer)).state, "ok");
+    await settle(ds);
+    assert.ok(reports().some(r => r.status === 503));
+    writer.fault.failReport = false;
+    await steps(writer, [saveRow(tx("after-outage"))]);
+    await settle(ds);
+    const final = await converged(ds, remote);
+    for (const id of ["during-outage", "after-outage"]) {
+      assert.equal(final.transactions.filter(t => t.id === id).length, 1);
+    }
+    assert.ok(reports().some(r => r.status === 204));
+  });
   if (featureClient || only.has("BRIDGE")) await check("BRIDGE", {
     versions:"compatibility + released + feature",
     proves:"Reject incompatible edits and imports without touching the file. Keep syncing older apps and edit a subsequently upgraded budget."
@@ -621,15 +892,25 @@ async function runAll() {
   });
   await check("MIXED-SAVINGS", {versions:"current + released",proves:"A previously held savings change and ordinary edit survive restart, then sync once to the current reader while an older one remains registered."}, async row => {
     if (!requireOld(row)) return;
-    const ds = await fleet("mixed-savings", [["desktop",older("desktop")],["phone",featureClient],["current-reader"]]);
+    const prior = option("--pre-reservation-client")[0];
+    const ds = await fleet("mixed-savings", [["desktop",older("desktop")],["phone",prior ? resolve(prior) : featureClient],["current-reader"]]);
     const [desk,phone,reader] = ds;
     const initial = budget("Household");
     initial.accounts.push({id:"bank",name:"Savings",kind:"cash",accountType:"savings",openingBalance:0,archived:false});
     const remote = await share(desk, ds, initial);
     const initialId = (await open(desk,remote)).id;
-    phone.fault.pauseEffects = true;
+    // Simulate an already saved edit whose policy is withdrawn between
+    // the local commit and the first upload. Never bypass a closed policy.
     const sent = phone.fault.publications.length;
-    await confirmSavings(phone, /pause sync for this budget/);
+    await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
+    try {
+      await wake(phone);
+      await confirmSavings(phone, /older apps will need an update/);
+      // Recreate a file from before reservations when no historical
+      // writer was supplied. This deletes only this synthetic account's grant.
+      if (!prior) await local.execute(`UPDATE sync_heads_v2 SET upgrade_scope=NULL WHERE user_id='${phone.accountId}'`);
+      phone.fault.pauseEffects = true;
+    } finally { await local.restart({}); }
     await wake(phone);
     await steps(phone,[saveRow(tx("everyday"))]);
     const checkHold = async () => {
@@ -779,10 +1060,38 @@ async function runAll() {
     proves:"bank ownership, explicit clearing and recovery survive batching, skipped versions and restart",
   },ownership);
 
-  await check("FACTS-REBASE", {proves:"a third writer changes the head between merge and commit without losing manual clearing or independent edits"}, async () => {
-    const ds = await fleet("facts-rebase",[["first"],["pending"],["third"]]);
+  if (featureClient) await check("BANK-LEGACY", {proves:"An unmarked old match produces a visible review notice and a protected copy."}, async () => {
+    const ds = await fleet("bank-legacy",[["old"],["pending",featureClient],["reader",featureClient]]);
+    const [a,b] = ds;
+    const remote = await share(a,ds,budget("Old writer",{schemaVersion:2,
+      transactions:[tx("X",{payee:"Shop"}),tx("Y",{payee:"Shop"})],
+    }));
+    const bank = d=>preview(d,"checking","-10.00","oldmatch");
+    await steps(a,[
+      action({type:"bulk",operation:"status",accountId:"checking",value:"cleared",ids:["X"]}),
+      match("checking",await bank(a),"X"),
+    ]);
+    await steps(b,[match("checking",await bank(b),"Y")]);
+    await wake(a);
+    const copies = (await backups(b)).length;
+    const result = await wake(b);
+    assert.ok((await backups(b)).length > copies);
+    assert.ok(result.budgets.some(budget=>budget.notes.some(note=>note.includes("cleared status"))));
+    await b.restart();
+    await b.call("sync_unlock",{secret:passphrase});
+    await settle(ds);
+    const out = await converged(ds,remote);
+    assert.equal(out.schemaVersion,2);
+    assert.equal(find(out,"X").bankImportMatches,undefined);
+    assert.ok(find(out,"Y").bankImportMatches.checking);
+  });
+  // Reproduce both the original same-writer race and an already installed
+  // compatibility writer winning a conflict with a new client.
+  for (const schema of featureClient ? [0,2,3,4,5] : [0]) {
+  await check(schema ? "BANK-"+schema : "FACTS-REBASE", {proves:"a third writer changes the head between merge and commit without losing manual clearing or independent edits"}, async () => {
+    const ds = await fleet("facts-rebase",[["first",featureClient],["pending",schema ? current : featureClient],["third",featureClient]]);
     const [a,b,c] = ds;
-    const remote = await share(a,ds,budget("Conditional publish",{
+    const remote = await share(a,ds,budget("Conditional publish",{schemaVersion:schema || 2,
       transactions:[tx("X",{payee:"Shop"}),tx("Y",{payee:"Shop"})],
     }));
     const bank = d=>preview(d,"checking","-10.00","compete");
@@ -807,6 +1116,8 @@ async function runAll() {
     const out=await converged(ds,remote);
     const x=find(out,"X"), y=find(out,"Y");
     assert.deepEqual([x.memo,x.status,x.bankImportMatches,y.status],["third writer","cleared",undefined,"cleared"]);
+    assert.equal(x.bankManualClears,undefined);
+    assert.equal(out.schemaVersion,schema || 2);
     assert.ok(y.bankImportMatches.checking);
     for (const d of ds) assert.equal((await open(d,remote)).pending,false);
     const commits = () => ds.map(d=>d.fault.requests.filter(r=>r.path.endsWith("/commit")).length);
@@ -814,6 +1125,7 @@ async function runAll() {
     await settle(ds,1);
     assert.deepEqual(commits(),count,"no-op sync published another version");
   });
+  }
   await check("FACTS-UPGRADE", {versions:"current + old",proves:"an older reader keeps offline edits through an evidence upgrade and catches up after restart"},async row=>{
     if (!requireOld(row)) return;
     const ds = await fleet("facts-upgrade",[["current"],["older",older("android")],["reader"]]);
@@ -1595,7 +1907,8 @@ try {
     const { orderedCases } = await import("./sync-v2-ordered.mjs");
     await orderedCases({ fleet, check, share, budget, tx, steps, action, preview, match, settle, load, find, wake, entries, open, converged, format, saveRow, backups, summary, passphrase });
   } else {
-    await runAll();
+    if (process.argv.includes("--first-use")) await firstUse();
+    else await runAll();
   }
 } finally {
   for (const d of live) d.stop();

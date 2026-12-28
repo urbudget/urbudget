@@ -43,6 +43,13 @@ export function currencySymbol(code: string) {
   }
   return symbol;
 }
+/** A file's size as people read it ("2.1 MB"). */
+export function fileSize(bytes: number) {
+  const mb = bytes >= 1_000_000;
+  return new Intl.NumberFormat(document.documentElement.lang || undefined, {
+    style: "unit", unit: mb ? "megabyte" : "kilobyte", maximumFractionDigits: 1,
+  }).format(bytes / (mb ? 1_000_000 : 1_000));
+}
 /** Where a currency's symbol goes unless the budget says otherwise: before a sign ($1.00, €1.00), after a code (1.00 SAR). */
 export const defaultSymbol = (code: string): NumberFormat["symbol"] =>
   currencySymbol(code) === code ? "after" : "before";

@@ -43,8 +43,9 @@ struct TransactionEditor: View {
     @State private var checkpoint: EditorDraftCheckpoint?
     @State private var nextPurchaseID: String?
     private var purchaseID: String { nextPurchaseID ?? request.id.uuidString.lowercased() }
-    /// The form as it opened, to tell the pane when something has been typed since.
+    /// The form as it opened, to know when something has been typed since.
     @State private var opening: JSON?
+    @State private var edits = FormEdits()
     // Save & add another defers the review until this editor actually closes.
     @State private var addedTransaction = false
     @State private var loaded = false
@@ -233,16 +234,26 @@ struct TransactionEditor: View {
         return draft
     }
 
-    /// The form changed, by a field or a key of the keypad: the draft checkpoint has it, and the
-    /// pane knows whether there's something to lose and what to carry on from if the form moves.
+    /// The draft without a category that only follows its payee: the engine's suggestion can come
+    /// after the form has opened, and isn't a change of the person's.
+    static func typed(_ draft: JSON) -> JSON {
+        guard ["none", "suggested"].contains(draft["categoryChoice"].text("provenance", "none")) else { return draft }
+        var typed = draft
+        for key in ["categoryChoice", "category", "child", "unassigned"] { typed.remove(key) }
+        return typed
+    }
+
+    /// The form changed, by a field or a key of the keypad: the draft checkpoint has it, the form
+    /// knows whether there's something to lose, and the pane what to carry on from if it moves.
     private func drafted() {
         let value = rawDraft
         checkpoint?.save(value)
         // Save & add another starts a new form, which opens as it's first laid out.
         if opening == nil { opening = value }
+        let dirty = Self.typed(value) != opening.map(Self.typed)
+        edits.mark(dirty)
         // A form another row has taken the place of says nothing for that row's.
         guard let host, host.request?.id == request.id else { return }
-        let dirty = value != opening
         if host.dirty != dirty { host.dirty = dirty }
         host.carry(EditorCarry(request: request.id, draft: value, lines: splits.map(\.original), opening: opening,
                                statusTouched: statusTouched, checkpoint: checkpoint))
@@ -427,11 +438,10 @@ struct TransactionEditor: View {
             .scrollsToGuideField(scroll)
             }
             .lockedWhileSaving(saving)
-            .interactiveDismissDisabled(saving)
             .navigationTitle(original == nil ? "New transaction" : "Edit transaction")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { checkpoint?.discard(); close() }.lockedWhileSaving(saving) }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving, action: leave) }
                 ToolbarItem(placement: .trailingBar) { GuideFormHelpButton { startTour() }.lockedWhileSaving(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     SaveButton(title: scheduled || repeatable && repeatEvery != "never" && date > today ? String(localized: "Schedule") : String(localized: "Save"),
@@ -502,6 +512,7 @@ struct TransactionEditor: View {
         // The tour is the form's, drawn over it and its bar inside the cover.
         .environment(tour)
         .overlay { GuideFormTourLayer(tour: tour) }
+        .asksBeforeDiscarding(edits, saving: saving, close: leave)
         .onDisappear {
             tour.end()
             // Gone without Cancel, Save or Delete (another row opened beside the register): its
@@ -617,6 +628,12 @@ struct TransactionEditor: View {
         guard let host else { dismiss(); return }
         // A form another row has taken the place of leaves that row's open.
         if host.request?.id == request.id { host.close() }
+    }
+
+    /// Cancel: closes the form and lets go of its draft.
+    private func leave() {
+        checkpoint?.discard()
+        close()
     }
 
     private func load() {

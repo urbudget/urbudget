@@ -21,6 +21,7 @@ pub struct Filter {
 pub struct Month {
     pub month: String,
     pub income: i64,
+    /// The part of it the forecast works out for itself: certificates' profit and savings interest.
     #[serde(skip)]
     pub(crate) deposit_income: i64,
     pub spending: i64,
@@ -273,7 +274,7 @@ pub fn calculate_on(b: &Budget, f: &Filter, today: Option<&str>) -> Result<Repor
     let mut days = BTreeMap::new();
     let mut income = 0;
     let mut spending = 0;
-    let profits = crate::savings::interest_and_deposit_ids(b);
+    let profits = crate::savings::income_apart(b);
     let mut invested = 0;
     let mut opening_accounts: BTreeMap<_, _> = b
         .accounts
@@ -486,6 +487,9 @@ pub struct ForecastEvent {
     /// How many unentered occurrences it stands for, when more than one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
+    /// What a certificate or a savings account should pay: expected, with nothing entered or scheduled.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub expected: bool,
 }
 
 /// Unentered money already due: a schedule's occurrences or a planned loan's installments on or
@@ -558,6 +562,9 @@ pub struct Forecast {
     /// A planned loan couldn't be projected, so its payments are missing.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub incomplete: bool,
+    /// Certificates and savings accounts that pay into an account closed since: that money is missing.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub closed_payouts: Vec<crate::deposits::ClosedPayout>,
     /// Average monthly spending in the three full months before this one.
     pub recent_spending: i64,
     /// What the forecast assumes beyond these events, for the accounts asked for (ahead.rs).
@@ -717,6 +724,7 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
                     by_category,
                     due_date: due.map(|(d, _)| d.to_owned()),
                     count: due.map(|(_, n)| n).filter(|n| *n > 1),
+                    expected: false,
                 });
             }
             Ok(())
@@ -878,6 +886,11 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
         events.push(payment.event(b));
     }
     let incomplete = loan.incomplete;
+    let mut closed_payouts = vec![];
+    if whole {
+        closed_payouts = crate::deposits::closed_payouts(b, today, through)?;
+        closed_payouts.extend(crate::savings::closed_payouts(b, today, through)?);
+    }
     let loans: Vec<_> = loan.payments.into_iter()
         .filter(|p| p.source_account_id.as_ref().map_or(whole, |a| ids.contains(a)))
         .collect();
@@ -945,6 +958,7 @@ pub(crate) fn project(b: &Budget, today: &str, through: &str, account_ids: &[Str
         recent_spending: recent.months[..3].iter().map(|m| m.spending).sum::<i64>() / 3,
         ahead,
         figures,
+        closed_payouts,
     })
 }
 #[cfg(test)]

@@ -15,7 +15,7 @@ pub use report::report;
 mod tests;
 
 mod budgeting;
-pub(crate) use budgeting::{category_usage, replace_category};
+pub(crate) use budgeting::{category_usage, move_finer_rates, replace_category};
 pub mod liquidity;
 pub const KEY: &str = "termDeposits";
 pub fn budget_label(included: bool) -> &'static str {
@@ -56,6 +56,11 @@ struct Term {
     // A quoted amount for the term, or simple annual rate in basis points (actual/365).
     quoted: Option<i64>,
     rate: Option<i64>,
+    // The same rate in millionths where the bank quotes more than two decimals (4.125%). `rate`
+    // stays its nearest basis point, all an earlier version reads; one that changed `rate` since
+    // drops this or leaves it apart, and `rate` is right again (`rate_ppm`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rate_ppm: Option<i64>,
     interval: u32,
     funding_id: Option<String>,
     previous_id: Option<String>,
@@ -110,12 +115,24 @@ impl Term {
     fn paid(&self) -> i64 {
         self.paid_before + self.payments.iter().map(|p| p.profit).sum::<i64>()
     }
+    fn rate_ppm(&self) -> Option<i64> {
+        let rate = self.rate?;
+        Some(self.rate_ppm.filter(|ppm| basis_points(*ppm) == rate).unwrap_or(rate * 100))
+    }
+    /// The whole term's profit: as quoted, or at its rate on the principal that was there each day.
+    /// A withdrawal before maturity stops earning from its day on.
     fn estimate(&self) -> Option<i64> {
         self.quoted.or_else(|| {
-            let days = (day(&self.maturity).ok()? - day(&self.start).ok()?).num_days();
-            let value =
-                (self.principal as i128 * self.rate? as i128 * days as i128 + 1825000) / 3650000;
-            i64::try_from(value).ok().filter(|&n| valid_money(n))
+            let (mut from, end) = (day(&self.start).ok()?, day(&self.maturity).ok()?);
+            let (mut left, mut earning) = (self.principal, 0i128);
+            for p in self.payments.iter().filter(|p| p.mode == "partial") {
+                let on = day(&p.date).ok()?.clamp(from, end);
+                earning += i128::from(left) * i128::from((on - from).num_days());
+                left -= p.principal;
+                from = on;
+            }
+            earning += i128::from(left) * i128::from((end - from).num_days());
+            earned(earning, self.rate_ppm()?)
         })
     }
     fn outstanding(&self) -> Option<i64> {
@@ -153,16 +170,19 @@ impl Term {
                 dates.push(d.to_string());
             }
         }
-        dates.push(self.maturity.clone());
-        let n = dates.len() as i128;
         let total = self.estimate().unwrap_or(0);
-        let mut paid = self.paid();
+        self.settle_dates(&mut dates, total);
+        dates.push(self.maturity.clone());
+        // What is still to come, evenly over the dates it's still to come on.
+        let n = dates.len() as i128;
+        let left = (total - self.paid()).max(0);
+        let mut given = 0;
         let mut rows = vec![];
         for (i, date) in dates.into_iter().enumerate() {
             let last = date == self.maturity;
-            let target = (total as i128 * (i as i128 + 1) / n) as i64;
-            let profit = (target - paid).max(0);
-            paid += profit;
+            let target = (left as i128 * (i as i128 + 1) / n) as i64;
+            let profit = target - given;
+            given = target;
             let cash = if last {
                 match self.plan.as_str() {
                     "redeem" => self.remaining() + profit,
@@ -178,6 +198,59 @@ impl Term {
         }
         rows
     }
+    /// Match credits against the original calendar. Splitting one month's payment into
+    /// several credits must not make the next credit settle an older, missed month.
+    fn settle_dates(&self, dates: &mut Vec<String>, total: i64) {
+        const EARLY: i64 = 7;
+        if dates.is_empty() {
+            return;
+        }
+        let periods = dates.len() as i128 + 1; // Includes the final payment at maturity.
+        let shares = |paid: i128| {
+            let total = i128::from(total);
+            if total <= 0 { 0 } else { ((2 * paid * periods + total) / (2 * total)).min(periods) as usize }
+        };
+        let before = shares(i128::from(self.paid_before)).min(dates.len());
+        dates.drain(..before);
+        if dates.is_empty() {
+            return;
+        }
+        // Slot zero holds credits before the first due date. The other slots are
+        // numbered by how many payments have come due, allowing a week for early credits.
+        let mut credits = vec![(0i128, false); dates.len() + 1];
+        for payment in self.payments.iter().filter(|p| p.profit > 0) {
+            let Ok(on) = day(&payment.date) else { continue };
+            let by = on + chrono::Duration::days(EARLY);
+            let period = dates.partition_point(|d| day(d).is_ok_and(|due| due <= by));
+            credits[period].0 += i128::from(payment.profit);
+            credits[period].1 |= payment.mode == "payout";
+        }
+
+        // A regular payout settles its own date even for a short month. Only a
+        // combined amount covering multiple periods also settles earlier arrears.
+        // Early and withdrawal credits count by amount alone.
+        let prepaid = shares(credits[0].0);
+        let mut outstanding = Vec::with_capacity(dates.len());
+        for (i, date) in dates.drain(..).enumerate() {
+            if i < prepaid {
+                continue;
+            }
+            outstanding.push(date);
+            let (paid, payout) = credits[i + 1];
+            let settled = shares(paid).max(usize::from(payout));
+            outstanding.truncate(outstanding.len().saturating_sub(settled));
+        }
+        *dates = outstanding;
+    }
+}
+/// The nearest basis point to a rate in millionths.
+fn basis_points(ppm: i64) -> i64 {
+    (ppm + 50) / 100
+}
+/// Simple interest (actual/365) on cents times days, at a rate in millionths.
+fn earned(cent_days: i128, ppm: i64) -> Option<i64> {
+    const YEAR: i128 = 365_000_000;
+    i64::try_from((cent_days * i128::from(ppm) + YEAR / 2) / YEAR).ok().filter(|&n| valid_money(n))
 }
 pub(crate) fn day(s: &str) -> Result<NaiveDate, String> {
     NaiveDate::parse_from_str(s, "%Y-%m-%d")
@@ -277,7 +350,9 @@ fn validate_terms(t: &Term) -> Result<(), String> {
         || t.quoted.is_some_and(|v| v < 0 || !valid_money(v))
         || t.paid_before < 0
         || !valid_money(t.paid_before)
-        || t.rate.is_some() && t.estimate().is_none()
+        || t.rate_ppm.is_some_and(|r| !(0..=1_000_000).contains(&r))
+        || t.quoted.is_none()
+            && t.rate_ppm().is_some_and(|r| earned(i128::from(t.principal) * i128::from(duration), r).is_none())
     {
         return Err(t!("Check the reference, dates, principal, annual rate and payout terms."));
     }
@@ -514,7 +589,9 @@ fn configure(t: &mut Term, p: &Value) -> Result<(), String> {
     t.profit_destination = optional(p, "profitDestination").filter(|id| id != &t.destination);
     t.plan = optional(p, "plan").unwrap_or_else(|| "review".into());
     t.quoted = money(p, "quoted")?;
-    t.rate = money(p, "rate")?;
+    let ppm = optional(p, "rate").map(|rate| crate::savings::rate(&rate)).transpose()?;
+    t.rate = ppm.map(basis_points);
+    t.rate_ppm = ppm.filter(|ppm| ppm % 100 != 0);
     t.interval = optional(p, "interval")
         .unwrap_or_else(|| "0".into())
         .parse()
@@ -659,6 +736,7 @@ fn open(seed: &str, b: &mut Budget, rows: &mut Vec<Term>, p: &Value) -> Result<(
         plan: String::new(),
         quoted: None,
         rate: None,
+        rate_ppm: None,
         interval: 0,
         funding_id: None,
         previous_id: None,
@@ -726,7 +804,14 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
         _ => return Err(t!("Choose a deposit action.")),
     };
     let renewing = mode.starts_with("renew");
-    let profit = money(p, "profit")?.unwrap_or(0);
+    let profit = match money(p, "profit")? {
+        Some(n) => n,
+        // Its form asks for it (views.rs): left out, nothing would be recorded as what the bank paid.
+        None if (renewing || mode == "redeem") && date < t.maturity.as_str() => {
+            return Err(t!("Enter the profit the bank paid, or 0 if it paid none."));
+        }
+        None => 0,
+    };
     let fee = money(p, "fee")?.unwrap_or(0);
     let net = amount + profit - fee;
     let mut destination = optional(p, "destination").unwrap_or_else(|| {
@@ -852,6 +937,7 @@ fn settle(seed: &str, b: &mut Budget, t: &mut Term, p: &Value) -> Result<Option<
         // After a principal change the old return quote is unreliable.
         t.quoted = None;
         t.rate = None;
+        t.rate_ppm = None;
     }
     t.payments.push(payment);
     if mode == "partial" {
@@ -946,7 +1032,17 @@ fn revision(t: &Term) -> String {
     crate::financial::operation_id(&json!(t))
 }
 
-pub(crate) use report::write_csv;
+/// The certificate still to pay into `account`, its principal or its profit, by the name it goes by.
+pub(crate) fn paying_into(b: &Budget, account: &str) -> Result<Option<String>, String> {
+    let pays = |t: &Term| {
+        // With no rate or quote, what it will earn isn't known, but it will go somewhere.
+        t.estimate().is_none() && t.plan != "renewAll" && t.profit_account() == account
+            || t.projections().iter().any(|(date, profit, cash)| t.receipts(date, *profit, *cash).iter().any(|r| r.0 == account && r.1 > 0))
+    };
+    Ok(terms(b)?.iter().find(|t| t.pending() && pays(t)).map(views::name))
+}
+
+pub(crate) use report::{closed, closed_payouts, write_csv, ClosedPayout};
 /// Bank-text analysis only needs the masked reference, amount, date and account names.
 pub fn sms_context(b: &Budget) -> Vec<Value> {
     let name = |id: &str| {

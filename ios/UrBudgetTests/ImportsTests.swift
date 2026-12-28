@@ -3,6 +3,81 @@ import XCTest
 
 /// The bank review's defaults and choices, as Android's BankReviewDefaultsTest checks them.
 final class BankReviewTests: XCTestCase {
+    func testCategoryEvidenceSurvivesTheNativePreviewAndOnlyTheChoiceReachesTheBudget() throws {
+        var budget = try NativeCore.engine("defaultBudget", params: ["name": "Test", "currency": "SAR"])
+        try budget.upsertRecord("accounts", ["id": "cash", "name": "Checking", "kind": "cash", "openingBalance": 30000, "archived": false])
+        try budget.upsertRecord("categories", ["id": "cafe", "name": "Cafe", "group": "Food", "target": 0])
+        for i in 1...5 {
+            let id = JSON.string("past\(i)")
+            let date = JSON.string("2025-01-0\(i)")
+            try budget.upsertRecord("transactions", ["id": id, "date": date, "accountId": "cash", "payee": "Coffee", "memo": "",
+                                                     "amount": -600, "status": "cleared", "splits": [["categoryId": "cafe", "amount": -600]]])
+        }
+        let preview = try review(budget, account: "cash", content: "Date,Payee,Amount\n2025-03-14,COFFEE 22,-6.25\n")
+        let rows = try BankReview.prepare(rows: preview.rows("items"), budget: budget, allowIdlessDuplicate: true, candidateSets: preview["candidateSets"].array)
+        let smart = BankReview.choices(rows, [:], allowIdlessDuplicate: true, mode: "smart")
+        XCTAssertEqual(smart[0]["row"]["reviewedFiling"].text("categoryId"), "cafe")
+        let filed = try EngineEdits.applying("bankApply", to: budget, ["accountId": "cash", "choices": smart])
+        XCTAssertEqual(try NativeCore.engine("categoryReview", budget: filed).long("total"), 0)
+        let rules = BankReview.choices(rows, [:], allowIdlessDuplicate: true, mode: "rules")
+        let open = try EngineEdits.applying("bankApply", to: budget, ["accountId": "cash", "choices": rules])
+        let waiting = try NativeCore.engine("categoryReview", budget: open)
+        XCTAssertEqual(waiting.long("total"), 1)
+        XCTAssertEqual(waiting["items"][0]["suggestion"].text("categoryId"), "cafe")
+    }
+
+    func testBankCategoryConsent() {
+        let source: JSON = ["id":"r","filing":["suggestion":["automatic":true,"categoryId":"food","subcategoryId":"coffee"]]]
+        var row = BankReviewRow(id:"r",source:source,options:[],initial:"new",manualImportId:"x",previouslyMatched:[])
+        func choice(_ mode:String,_ action:String="new", _ categories:[Int:JSON] = [:]) -> JSON {
+            BankReview.choices([row], [0:action], allowIdlessDuplicate:false, mode:mode,categories:categories)[0]["row"]["reviewedFiling"]
+        }
+        XCTAssertTrue(choice("rules").isNull)
+        XCTAssertEqual(choice("smart").text("subcategoryId"), "coffee")
+        XCTAssertEqual(choice("assistant").text("source"), "history")
+        XCTAssertTrue(choice("smart","match:tx").isNull)
+        XCTAssertTrue(choice("smart","skip").isNull)
+        XCTAssertEqual(choice("smart","new",[0:["categoryId":"home","source":"manual"]]).text("categoryId"),"home")
+        XCTAssertFalse(row.source.has("reviewedFiling"))
+        row.source["filing"]["suggestion"]["automatic"] = false
+        XCTAssertTrue(choice("smart").isNull)
+    }
+
+    /// Where a purchase's category comes from: a choice here, the payee's rule, then past purchases.
+    func testFilingSaysWhereACategoryComesFrom() {
+        func past(_ automatic: Bool, _ matches: Int, _ total: Int, price: Bool = false) -> JSON {
+            ["categoryId": "food", "subcategoryId": "coffee", "automatic": .bool(automatic), "matches": .int(Int64(matches)), "total": .int(Int64(total)), "price": .bool(price)]
+        }
+        let ruled: JSON = ["categoryId": "home"], plain: JSON = [:]
+        let rule = Filing(source: ruled, suggestion: past(true, 6, 6), pick: nil, suggests: true)
+        XCTAssertEqual([rule.category, rule.reason], ["home", "From your payee rule"])
+        let sure = Filing(source: plain, suggestion: past(true, 6, 6), pick: nil, suggests: true)
+        XCTAssertEqual([sure.category, sure.child, sure.reason], ["food", "coffee", "Same as the last 6 times"])
+        XCTAssertNil(sure.offer)
+        // One that isn't sure is offered and never used until it's taken.
+        let unsure = Filing(source: plain, suggestion: past(false, 3, 5, price: true), pick: nil, suggests: true)
+        XCTAssertEqual(unsure.origin, .none)
+        XCTAssertEqual(unsure.offer?.reason, "3 of the last 5 times · Similar amount")
+        XCTAssertEqual(Filing(source: plain, suggestion: past(false, 1, 1), pick: nil, suggests: true).offer?.reason, "Same as last time")
+        XCTAssertNil(Filing(source: plain, suggestion: past(true, 6, 6), pick: nil, suggests: false).offer)
+        // Left without one on purpose: the suggestion is offered again, not put back.
+        let cleared = Filing(source: ruled, suggestion: past(true, 6, 6), pick: Filing.pick(""), suggests: true)
+        XCTAssertEqual(cleared.origin, .none)
+        XCTAssertNotNil(cleared.offer)
+    }
+
+    /// One edit for each category chosen, in the order they were first chosen.
+    func testFilingEditsGroupByCategory() {
+        func chosen(_ category: String, _ child: String? = nil) -> Filing {
+            Filing(source: [:], suggestion: .null, pick: Filing.pick(category, child), suggests: true)
+        }
+        let edits = Filing.edits([("a", chosen("food")), ("b", chosen("home")), ("c", chosen("food")), ("d", chosen("food", "coffee")), ("e", chosen(""))])
+        XCTAssertEqual(edits.map { $0["ids"].array.map(\.string) }, [["a", "c"], ["b"], ["d"]])
+        XCTAssertEqual(edits.map { $0.text("value") }, ["food", "home", "food"])
+        XCTAssertEqual(edits.map { $0.text("subcategoryId") }, ["", "", "coffee"])
+        XCTAssertTrue(edits.allSatisfy { $0.flag("onlyUncategorized") })
+    }
+
     override func setUp() {
         super.setUp()
         Money.configure(budget: ["currency": "SAR"])
@@ -269,6 +344,13 @@ final class BankReviewTests: XCTestCase {
         XCTAssertEqual([unlinked.account, unlinked.from], ["", "2026-11-06"])
         XCTAssertFalse(unlinked.flip)
         let card = try JSON.parse(#"{"id":"card","name":"Card","simplefin":{"id":"ACT-1","from":"2026-09-01","flipSigns":true,"lastSync":"2026-12-01"}}"#)
+        // One that isn't linked starts on the account with its name, when just one open account has it.
+        func start(_ accounts: String) throws -> String {
+            BankLinkStart(linked: nil, today: "2026-12-06", name: "Everyday", accounts: try JSON.parse(accounts).array).account
+        }
+        XCTAssertEqual(try start(#"[{"id":"a","name":"everyday"},{"id":"b","name":"Savings"}]"#), "a")
+        XCTAssertEqual(try start(#"[{"id":"a","name":"Everyday"},{"id":"b","name":"Everyday"}]"#), "")
+        XCTAssertEqual(try start(#"[{"id":"a","name":"Everyday","simplefin":{"id":"ACT-2"}},{"id":"b","name":"Everyday","archived":true}]"#), "")
         let linked = BankLinkStart(linked: card, today: "2026-12-06")
         XCTAssertEqual([linked.account, linked.from], ["card", "2026-09-01"])
         XCTAssertTrue(linked.flip)

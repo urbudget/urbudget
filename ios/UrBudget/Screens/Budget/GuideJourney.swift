@@ -16,7 +16,7 @@ struct GuideJourneyCard: View {
     var body: some View {
         let next = Guide.nextMilestone(journey)
         let shown = journey.milestones.first { $0.id == chosen } ?? next
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Button { withAnimation(.snappy) { open.toggle(); chosen = nil } } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -80,9 +80,7 @@ struct GuideJourneyCard: View {
                     .buttonStyle(.borderless)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.urAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .guideCard()
         // A milestone just done: on to the next.
         .onChange(of: journey.doneCount) { _, _ in chosen = nil }
     }
@@ -94,7 +92,7 @@ struct GuideJourneySummary: View {
     var hide: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.urPositive).accessibilityHidden(true)
                 Text("All five milestones done").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
@@ -109,9 +107,7 @@ struct GuideJourneySummary: View {
                 Text(amounts: summary).font(.subheadline).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.urPositive.opacity(0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .guideCard(Color.urPositive.opacity(0.1))
     }
 }
 
@@ -357,8 +353,13 @@ enum GuideReminder {
     /// Asks for permission if it hasn't been, and schedules the reminder; false when notifications
     /// aren't allowed.
     static func turnOn(_ time: Time = .load()) async -> Bool {
-        guard (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true else { return false }
+        guard await ask() else { return false }
         return await schedule(time)
+    }
+
+    /// Whether this phone lets UrBudget notify, asking the first time.
+    static func ask() async -> Bool {
+        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true
     }
 
     /// The one request, for `time`: added under `id`, which replaces the one waiting.

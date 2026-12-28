@@ -255,6 +255,8 @@ data class ReportFigures(
     val accountsRange: List<AccountRange> = emptyList(), val biggestMover: String? = null,
     val incomeReceived: Long = 0, val incomeTakenOut: Long = 0, val biggestSource: String? = null, val incomeMonths: Int = 0,
     val spendingPerMonth: Long = 0, val spendingPerDay: Long? = null,
+    /** How many months every average a month is over: the range's, from the budget's first transaction through this month. */
+    val averageMonths: Int = 0,
     /** Income, the surplus, the net flow, money in and money out a month, over the same months as [spendingPerMonth]. */
     val incomePerMonth: Long = 0, val surplusPerMonth: Long = 0, val netFlowPerMonth: Long = 0, val inflowPerMonth: Long = 0, val outflowPerMonth: Long = 0,
     val averages: ReportAverages = ReportAverages(),
@@ -423,7 +425,7 @@ internal fun parseFigures(json: JSONObject): ReportFigures {
         // A source's key is its payee, and the payee may be blank: the engine's null is none.
         biggestSource = if (json.has("biggestSource") && !json.isNull("biggestSource")) json.optString("biggestSource") else null,
         incomeMonths = json.optInt("incomeMonths"),
-        spendingPerMonth = json.optLong("spendingPerMonth"), spendingPerDay = json.long("spendingPerDay"),
+        averageMonths = json.optInt("averageMonths"), spendingPerMonth = json.optLong("spendingPerMonth"), spendingPerDay = json.long("spendingPerDay"),
         incomePerMonth = json.optLong("incomePerMonth"), surplusPerMonth = json.optLong("surplusPerMonth"), netFlowPerMonth = json.optLong("netFlowPerMonth"),
         inflowPerMonth = json.optLong("inflowPerMonth"), outflowPerMonth = json.optLong("outflowPerMonth"),
         averages = ReportAverages(averages.optJSONObject("groups").amounts(), averages.optJSONObject("categories").amounts(),
@@ -1351,6 +1353,12 @@ fun flatCategoryView(data: ReportData, ctx: ReportBudget, today: LocalDate): Cat
 /** How many months the total is over; one month says nothing, its name being over the report. */
 private fun spanNote(data: ReportData): String? = if (data.months.size == 1) null else Words.count(R.plurals.report_over_months, max(1, data.months.size).toLong())
 
+/** How many months an average a month is over, said only when that isn't all the report shows. */
+private fun averageNote(data: ReportData): String? = data.figures.averageMonths.takeIf { it in 1 until data.months.size }?.let { Words.count(R.plurals.report_over_months, it.toLong()) }
+
+/** "1,200.00 a month", and over how many when that isn't all the report shows. */
+private fun aMonth(amount: String, data: ReportData): String = Money.joined(listOfNotNull(Words[R.string.report_a_month, amount], averageNote(data)))
+
 /**
  * Beside the total: a longer period's monthly average, or one month's average a day (this month's, over
  * the days so far), as the engine works them out, for all spending or for one [group].
@@ -1359,7 +1367,7 @@ private fun averageTile(data: ReportData, ctx: ReportBudget, group: String? = nu
     val f = data.figures
     return if (data.months.size == 1) Tile(Words[R.string.report_average_a_day],
         (if (group == null) f.spendingPerDay else f.calendar.days.takeIf { it > 0 }?.let { f.averages.groupsPerDay[group] ?: 0L })?.let(ctx::money) ?: "—")
-    else Tile(Words[R.string.report_monthly_average], ctx.money(if (group == null) f.spendingPerMonth else f.averages.groups[group] ?: 0L))
+    else Tile(Words[R.string.report_monthly_average], ctx.money(if (group == null) f.spendingPerMonth else f.averages.groups[group] ?: 0L), averageNote(data))
 }
 
 /** Where spending went, by group or by category within one group, with the last month against the average. */
@@ -1441,7 +1449,7 @@ fun subcategoryView(data: ReportData, ctx: ReportBudget, category: String, group
     val tiles = listOf(
         Tile(Words[R.string.report_spent_in, name], ctx.money(total), Words[R.string.report_of_all_spending, share(total, data.spending)]),
         if (data.months.size == 1) Tile(Words[R.string.report_average_a_day], figures.averagePerDay?.let(ctx::money) ?: "—")
-        else Tile(Words[R.string.report_monthly_average], ctx.money(f.averages.categories[category] ?: 0L)),
+        else Tile(Words[R.string.report_monthly_average], ctx.money(f.averages.categories[category] ?: 0L), averageNote(data)),
         Tile(Words[R.string.report_biggest_subcategory], top?.name ?: "—", top?.let { "${ctx.money(it.amount)} · ${share(it.amount, total)}" }),
         Tile(Words[R.string.report_subcategories_with_spending], Money.count(children.count { it.amount > 0 }.toLong())),
     )
@@ -1586,7 +1594,7 @@ fun overTimeView(data: ReportData, ctx: ReportBudget, byGroup: Boolean): OverTim
         if (byGroup) shown else listOf(ColumnSeries("total", Words[R.string.report_spending], 0, totals.map { it.toDouble() })), fmt, moneyAxis, ctx.axisUnit,
         average = Words[R.string.report_average] to average.toDouble())
     val rows = data.months.map { FigureRow(it.month, reportMonthName(it.month, short = true), ctx.money(it.spending)) } +
-        FigureRow("__average", Words[R.string.report_average], ctx.money(average), style = RowStyle.Total)
+        FigureRow("__average", Words[R.string.report_average], ctx.money(average), averageNote(data), style = RowStyle.Total)
     // Each month as a bar in the chart's colours, as long as its spending beside the longest month's:
     // the groups' figures in words made a paragraph of every row.
     fun parts(value: (ColumnSeries) -> Double) = chart.series.map { it to value(it) }.filter { it.second != 0.0 }
@@ -1688,9 +1696,9 @@ fun incomeExpenseView(data: ReportData, ctx: ReportBudget, someCategories: Boole
     val surplus = Words[R.string.report_budget_surplus]
     val surplusRate = Words[R.string.report_budget_surplus_rate]
     val tiles = listOf(
-        Tile(income, ctx.money(data.income), Words[R.string.report_a_month, ctx.money(f.incomePerMonth)]),
-        Tile(spending, ctx.money(data.spending), Words[R.string.report_a_month, ctx.money(f.spendingPerMonth)]),
-        Tile(surplus, ctx.money(kept), Words[R.string.report_a_month, ctx.signed(f.surplusPerMonth)], toned(kept)),
+        Tile(income, ctx.money(data.income), aMonth(ctx.money(f.incomePerMonth), data)),
+        Tile(spending, ctx.money(data.spending), aMonth(ctx.money(f.spendingPerMonth), data)),
+        Tile(surplus, ctx.money(kept), aMonth(ctx.signed(f.surplusPerMonth), data), toned(kept)),
         Tile(surplusRate, rateText, Words[R.string.report_surplus_share_of_income]),
         Tile(Words[R.string.report_positive_surplus_months], Words[R.string.report_x_of_y, "${f.surplusMonths}", "${data.months.size}"], f.bestMonth?.let { Words[R.string.report_best_month, reportMonthName(it)] }),
     )
@@ -1755,7 +1763,7 @@ fun incomeView(data: ReportData, ctx: ReportBudget): IncomeView {
     val tiles = listOf(
         Tile(Words[R.string.report_income], ctx.money(data.income),
             if (f.incomeTakenOut > 0) Words[R.string.report_after_taken_out, ctx.money(f.incomeTakenOut)] else Words.count(R.plurals.report_from_sources, positive.size.toLong())),
-        Tile(Words[R.string.report_monthly_average], ctx.money(f.incomePerMonth)),
+        Tile(Words[R.string.report_monthly_average], ctx.money(f.incomePerMonth), averageNote(data)),
         Tile(Words[R.string.report_largest_source], top?.second ?: "—", top?.let { "${ctx.money(it.third)} · ${share(it.third, total)}" }),
         Tile(Words[R.string.report_months_with_income], Words[R.string.report_x_of_y, "${f.incomeMonths}", "${data.months.size}"]),
     )
@@ -1795,10 +1803,10 @@ fun cashFlowView(data: ReportData, ctx: ReportBudget, someCategories: Boolean = 
         FigureRow(m, reportMonthName(m, short = true), ctx.money(net[i]),
             Words[R.string.report_cash_flow_month_detail, ctx.money(inflow[i]), ctx.money(outflow[i]), ctx.money(cumulative[i])], if (net[i] < 0) Tone.Negative else Tone.None)
     } + FigureRow("__average", Words[R.string.report_average], ctx.money(f.netFlowPerMonth),
-        Words[R.string.report_cash_flow_average_detail, ctx.money(f.inflowPerMonth), ctx.money(f.outflowPerMonth)], style = RowStyle.Total)
+        Money.joined(listOfNotNull(Words[R.string.report_cash_flow_average_detail, ctx.money(f.inflowPerMonth), ctx.money(f.outflowPerMonth)], averageNote(data))), style = RowStyle.Total)
     return CashFlowView(listOf(
-        Tile(moneyIn, ctx.money(totalIn), Words[R.string.report_a_month, ctx.money(f.inflowPerMonth)]),
-        Tile(moneyOut, ctx.money(totalOut), Words[R.string.report_a_month, ctx.money(f.outflowPerMonth)]),
+        Tile(moneyIn, ctx.money(totalIn), aMonth(ctx.money(f.inflowPerMonth), data)),
+        Tile(moneyOut, ctx.money(totalOut), aMonth(ctx.money(f.outflowPerMonth), data)),
         Tile(netFlow, ctx.money(f.netFlow), tone = toned(f.netFlow)),
         Tile(Words[R.string.report_months_in_black], Words[R.string.report_x_of_y, "${f.flowMonths}", "${keys.size}"]),
     ), chart, listOf(LegendItem(moneyIn, 0), LegendItem(moneyOut, 1), LegendItem(netFlow, ReportColors.LINE, line = true)),
@@ -2921,7 +2929,9 @@ fun overviewModel(data: ReportData, ctx: ReportMoney, portfolio: Portfolio? = nu
 data class ForecastEvent(val date: String, val amount: Long, val payee: String, val accountId: String, val peerId: String?, val categoryId: String?, val scheduleId: String?,
     val invested: Boolean = false, val spending: Long = 0, val needsCategory: Boolean = false,
     /** Already due and not entered (B02): its original due date (the earliest of [count]), counted on the first future day. */
-    val dueDate: String? = null, val count: Int = 1)
+    val dueDate: String? = null, val count: Int = 1,
+    /** What a certificate or a savings account should pay: nothing is entered or scheduled for it. */
+    val expected: Boolean = false)
 
 /**
  * A bill from a target on its due date (with its [categoryId]), income on payday, or ([kind] "loan")
@@ -2988,7 +2998,12 @@ internal fun parseForecastSummary(json: JSONObject): ForecastSummary = OverviewF
     val accountCount: Int = 0, override val opening: Long = 0, val knownIn: Long = 0, val knownOut: Long = 0, val known: List<Long> = emptyList(), val line: List<Long> = emptyList(),
     override val lowest: ForecastPoint? = null, val end: Long = 0, override val monthEnds: List<ForecastPoint> = emptyList(), val comingUp: List<ForecastItem> = emptyList(),
     /** What came in and went out on each day through today, when asked from an earlier day (forecast_past.rs). */
-    val pastDays: List<ForecastPastDay> = emptyList()) : ForecastSummary
+    val pastDays: List<ForecastPastDay> = emptyList(),
+    /** Accounts whose money was to go into one that's closed since, so it isn't in the forecast. */
+    val closedPayouts: List<ClosedPayout> = emptyList()) : ForecastSummary
+
+/** An account ([name]) that pays into [destination], which is closed. */
+@Immutable data class ClosedPayout(val name: String, val destination: String)
 
 /** A day's money in and out through today, between the budget's accounts and the world (forecast_past.rs `PastDay`). */
 @Immutable data class ForecastPastDay(val date: String, val moneyIn: Long, val moneyOut: Long)
@@ -3000,7 +3015,7 @@ fun parseForecast(json: JSONObject): ForecastData {
     val events = json.list("events").map { e ->
         ForecastEvent(e.str("date"), e.optLong("amount"), e.str("payee"), e.str("accountId"), e.str("peerId").ifEmpty { null },
             e.str("categoryId").ifEmpty { null }, e.str("scheduleId").ifEmpty { null }, e.optBoolean("invested"), e.optLong("spending"),
-            e.optBoolean("needsCategory"), e.str("dueDate").ifEmpty { null }, e.optInt("count", 1).coerceAtLeast(1))
+            e.optBoolean("needsCategory"), e.str("dueDate").ifEmpty { null }, e.optInt("count", 1).coerceAtLeast(1), e.optBoolean("expected"))
     }
     val ahead = json.optJSONObject("ahead")?.let { a ->
         ForecastAhead(a.optLong("everyday"), a.optLong("suggested"), a.str("everydaySource").ifEmpty { "none" }, a.optBoolean("everydayTyped"),
@@ -3028,6 +3043,7 @@ fun parseForecast(json: JSONObject): ForecastData {
                 c.long("planned")?.let { ahead.planned.getOrNull(it.toInt()) }, c.optLong("balance"))
         },
         json.list("pastDays").map { ForecastPastDay(it.str("date"), it.optLong("moneyIn"), it.optLong("moneyOut")) },
+        json.list("closedPayouts").map { ClosedPayout(it.str("name"), it.str("destination")) },
     )
 }
 
@@ -3079,8 +3095,12 @@ data class ForecastView(
     val wholeBudget: Boolean = true, val footnote: String = "",
     /** The budget's expected income when that's what it goes by; null when it goes by what came in. */
     val expected: Long? = null,
-    /** What is due now and not entered, for the chosen accounts (B02), and whether a planned loan couldn't be projected. */
-    val dueNow: List<ForecastDueRow> = emptyList(), val incomplete: Boolean = false,
+    /** What is due now and not entered, for the chosen accounts (B02). */
+    val dueNow: List<ForecastDueRow> = emptyList(),
+    /** Said with what's due: a planned loan couldn't be projected, so its payments are left out. */
+    val incomplete: String? = null,
+    /** Said with what's coming up: money that was to go into a closed account, so it's left out, a sentence each. */
+    val missing: List<String> = emptyList(),
 )
 
 /** The forecast's page from the engine's figures for the accounts the read asked for, from [start] (today). */
@@ -3110,7 +3130,7 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, months: Int, start: Loca
         val p = item.planned
         val (title, other) = if (e != null) {
             val payee = e.payee.ifEmpty { transferName(e.scheduleId, e.accountId) ?: Words[R.string.payee_none] }
-            (if (e.scheduleId == null) Words[R.string.report_entered_suffix, payee] else payee) to
+            (if (e.expected) Words[R.string.report_expected_suffix, payee] else if (e.scheduleId == null) Words[R.string.report_entered_suffix, payee] else payee) to
                 listOf(ctx.accountName(e.accountId), if (e.peerId != null) Words[R.string.transfer_to_account, ctx.accountName(e.peerId)]
                     else if (e.categoryId != null) categoryName[e.categoryId].orEmpty() else if (e.needsCategory) ctx.needsCategory else Words[R.string.category_unassigned])
         } else if (p?.kind == "loan") {
@@ -3146,7 +3166,9 @@ fun forecastView(data: ForecastData, ctx: ReportBudget, months: Int, start: Loca
         Words.count(R.plurals.report_transactions_plural, data.comingUp.size.toLong()), rows,
         a.incomeMonthly, ctx.money(a.incomeMonthly), incomeHelp(a), a.payday, a.wholeBudget,
         Words[if (a.planned.isEmpty()) R.string.reports_known_balances else R.string.reports_planned_balances],
-        expected = a.incomeMonthly.takeIf { a.incomeSource == "expected" }, dueNow = dueNow, incomplete = data.incomplete)
+        expected = a.incomeMonthly.takeIf { a.incomeSource == "expected" }, dueNow = dueNow,
+        incomplete = if (data.incomplete) Words[R.string.forecast_loan_incomplete] else null,
+        missing = data.closedPayouts.map { Words[R.string.forecast_closed_payout, Money.own(it.name), Money.own(it.destination)] })
 }
 
 // ---------- The transactions behind a figure ----------

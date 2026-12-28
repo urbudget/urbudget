@@ -535,6 +535,16 @@ pub fn draft(b: &Budget, category_id: &str, form: &Value) -> Result<Option<Draft
     Ok(goal(&stored(c, &form), &form).ok().map(|goal| Draft { target: form.amount, goal }))
 }
 
+/// The `targetGoal` read (`{categoryId, form}`): `{goal, words}`, the goal a target editor's `form`
+/// would save and how it reads ([`words`]), or why it can't be saved yet, as saving would refuse it.
+/// For an editor that shows what a target does before it's saved (the desktop planner's changes
+/// not applied yet).
+pub fn goal_read(b: &Budget, params: &Value) -> Result<Value, String> {
+    let c = category(b, params["categoryId"].as_str().unwrap_or_default())?;
+    let goal = goal_for(c, &parse(&params["form"])?)?;
+    Ok(json!({ "words": words(goal.as_ref().and_then(Value::as_object)), "goal": goal }))
+}
+
 /// `action` (`setTarget`'s, or `setTargetChange`'s for a `change`) with what its `form` saves in
 /// place of its `target`, `goal` and, for a change, `from`; `None` when it has no form, and its
 /// `goal` is the one to save. A `target` or `from` it also says must be the form's.

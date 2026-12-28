@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ColumnChart, Legend } from "../charts/Charts";
-import { certificateRate, certificateStanding, savingsRate, stepText, useDepositReport, useSavingsReport, yieldText, type DepositReport, type SavingsReport } from "../deposits";
+import { certificateStanding, savingsRate, stepText, useDepositReport, useSavingsReport, yieldText, type DepositReport, type SavingsReport } from "../deposits";
 import { formatDate, money, monthName } from "../format";
 import { formatCount, t, tc } from "../i18n";
 import { Goal } from "../TermDeposits";
@@ -126,7 +126,7 @@ function DepositsBody({ r, onOpenAccount }: { r: DepositReport; onOpenAccount: P
       <Tiles items={[
         { label: t("Term deposits"), value: fmt(totals.balance), note: t("Today") },
         { label: t("Net Earnings"), value: signed(totals.gain), tone: toned(totals.gain), note: range(r) },
-        { label: t("New Deposits"), value: fmt(totals.placed) },
+        { label: t("New certificates"), value: fmt(totals.placed) },
         { label: t("Principal Returned"), value: fmt(totals.returned) },
       ]} />
       <Panel title={t("Balance by Month")}>
@@ -174,7 +174,7 @@ function CertificatesPanel({ r, onOpenAccount }: { r: DepositReport; onOpenAccou
                 <td>{c.name}</td>
                 <td><AccountLink id={c.accountId} name={c.bank} open={onOpenAccount} /></td>
                 <td>{formatDate(c.maturity)} <span className={c.next?.due ? "warning-text" : "muted"}>· {certificateStanding(c)}</span></td>
-                <td className="num">{c.rate ? certificateRate(c.rate) : "—"}</td>
+                <td className="num">{c.ratePpm ? savingsRate(c.ratePpm) : "—"}</td>
                 <td className="num">{money(c.outstanding)}</td>
                 <td className="num">{c.estimatedProfit === null ? "—" : money(c.estimatedProfit)}</td>
               </tr>

@@ -100,6 +100,12 @@
     display: none;
   }
 }
+/* Approve all takes the count's room, rather than a line of its own: the rows are all it counts. */
+@container register-toolbar (max-width: 1179px) {
+  .register-toolbar .approve-all ~ .count {
+    display: none;
+  }
+}
 @container register-toolbar (max-width: 779px) {
   :is(.schedules-button, .filters-button, .views-button) .toolbar-label {
     position: absolute;
@@ -1668,6 +1674,42 @@ body:has(.bulk-dock) .toasts {
 }
 .schedule-actions-row .danger-hover:hover {
   color: var(--negative);
+}
+/* Payments found repeating with no schedule yet (Repeating.tsx): as a schedule's row, with what
+   can be done about it in words. */
+.repeating {
+  margin-top: 18px;
+}
+.repeating h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.repeating > .link-button {
+  margin-top: 8px;
+  /* In line with the names above it. */
+  margin-inline-start: 10px;
+}
+.repeating-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 8px 0;
+  padding-inline-start: 14px;
+}
+.repeating .schedule-amount small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.repeating-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding-inline-end: 6px;
 }
 
 /* Money back for an expense (Reimburse.tsx), beside its category: filled once it's all come back

@@ -1,5 +1,5 @@
 import { createElement, Fragment, memo, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { CalendarDays, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CreditCard, History, MoonStar, MoreHorizontal, Plus } from "lucide-react";
+import { CalendarDays, ChevronDown, CircleAlert, CircleCheck, CreditCard, History, MoonStar, MoreHorizontal, Plus } from "lucide-react";
 import { deadline, editableAmount, evaluateAmount, money } from "./format";
 import type { Category, Summary, TargetLine } from "./types";
 import { NEEDS_CATEGORY } from "./uncategorized";
@@ -327,6 +327,7 @@ export const CategoryRow = memo(function CategoryRow({
     e.preventDefault();
     onMenu(category, e.clientX, e.clientY);
   };
+  const statusId = `target-${category.id}`;
   const canDrag = !!dnd && !renaming;
   const dragStart = (e: DragEvent) => {
     if (pressedBox.current) e.preventDefault();
@@ -399,70 +400,78 @@ export const CategoryRow = memo(function CategoryRow({
         onDragStart={canDrag ? dragStart : undefined}
         onDragEnd={dnd?.end}
       >
-        {/* Before the name, drawn like a group's: shows or hides the subcategory rows. */}
-        {subcategories && (
-          <button
-            type="button"
-            className="subcategory-toggle"
-            aria-expanded={subcategories === "open"}
-            aria-label={
-              subcategories === "open"
-                ? t("Hide subcategories of {name}", { name: category.name })
-                : t("Show subcategories of {name}", { name: category.name })
-            }
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSubcategories?.(category.id);
-            }}
-          >
-            {subcategories === "open" ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
-          </button>
-        )}
         {renaming ? (
           <NameInput value={category.name} label={t("Rename {name}", { name: category.name })} onDone={(name) => onRename(category.id, name)} />
         ) : (
-          <button
-            className="category-name"
-            data-row-focus
-            onDoubleClick={() => !category.paymentAccountId && onStartRename(category.id)}
-            onKeyDown={(e) => {
-              if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
-                e.preventDefault();
-                onStep(category.id, e.key === "ArrowUp" ? -1 : 1);
-              } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-                e.preventDefault();
-                moveFocus(e, e.key === "ArrowUp" ? -1 : 1);
-              } else if (e.key === " ") {
-                // Space toggles the row in the selection, as its checkbox does; Enter selects it alone.
-                e.preventDefault();
-                onSelect(category.id, { ctrl: true, shift: e.shiftKey });
-              } else if (e.key === "F2" && !category.paymentAccountId) onStartRename(category.id);
-              else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-                e.preventDefault();
-                const r = e.currentTarget.getBoundingClientRect();
-                onMenu(category, startEdge(r), r.bottom);
-              }
-            }}
-            title={category.note ? `${category.name}\n${category.note}` : category.name}
-          >
-            <span className="name">
-              {category.name}
-              {/* "Dining Out · 2": a closed category's subcategory rows, counted. */}
-              {subcategories === "closed" && <span className="subcategory-count"> · {formatCount(subcategoryCount)}</span>}
-            </span>
-            {/* Meters line up across targets; without a meter the name can use its space. */}
-            {showTargetBars && state.progress !== null ? (
-              <span
-                className={`target-bar${state.status === "negative" ? " over" : state.needed ? "" : state.eventually ? " optional" : " funded"}`}
-                title={progressText}
+          <>
+            <span className="name-slot">
+              <button
+                className="category-name"
+                data-row-focus
+                aria-describedby={statusId}
+                onDoubleClick={() => !category.paymentAccountId && onStartRename(category.id)}
+                onKeyDown={(e) => {
+                  if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                    e.preventDefault();
+                    onStep(category.id, e.key === "ArrowUp" ? -1 : 1);
+                  } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                    e.preventDefault();
+                    moveFocus(e, e.key === "ArrowUp" ? -1 : 1);
+                  } else if (e.key === " ") {
+                    // Space toggles the row in the selection, as its checkbox does; Enter selects it alone.
+                    e.preventDefault();
+                    onSelect(category.id, { ctrl: true, shift: e.shiftKey });
+                  } else if (e.key === "F2" && !category.paymentAccountId) onStartRename(category.id);
+                  else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                    e.preventDefault();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    onMenu(category, startEdge(r), r.bottom);
+                  }
+                }}
+                title={category.note ? `${category.name}\n${category.note}` : category.name}
               >
-                <i style={{ width: `${state.progress}%` }} />
-              </span>
-            ) : (
-              <span className="target-bar none" />
-            )}
-            {status}
-          </button>
+                <span className="name">
+                  {category.name}
+                  {/* "Dining Out · 2": a closed category's subcategory rows, counted. */}
+                  {subcategories === "closed" && <span className="subcategory-count"> · {formatCount(subcategoryCount)}</span>}
+                </span>
+              </button>
+              {/* After the name, as a group's is, so every name starts at the same edge: shows or
+                  hides the subcategory rows. */}
+              {subcategories && (
+                <button
+                  type="button"
+                  className="subcategory-toggle"
+                  aria-expanded={subcategories === "open"}
+                  aria-label={
+                    subcategories === "open"
+                      ? t("Hide subcategories of {name}", { name: category.name })
+                      : t("Show subcategories of {name}", { name: category.name })
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleSubcategories?.(category.id);
+                  }}
+                >
+                  <ChevronDown size={14} aria-hidden />
+                </button>
+              )}
+            </span>
+            {/* What its target asks for, over how far along it is: the table's Target column. */}
+            <span className="target-cell" id={statusId}>
+              {status}
+              {showTargetBars && state.progress !== null ? (
+                <span
+                  className={`target-bar${state.status === "negative" ? " over" : state.needed ? "" : state.eventually ? " optional" : " funded"}`}
+                  title={progressText}
+                >
+                  <i style={{ width: `${state.progress}%` }} />
+                </span>
+              ) : (
+                <span className="target-bar none" />
+              )}
+            </span>
+          </>
         )}
       </div>
       <div
@@ -482,7 +491,7 @@ export const CategoryRow = memo(function CategoryRow({
         )}
         <AmountInput label={t("Assigned to {name}", { name: category.name })} amount={s.assigned} onSave={(v) => onAssign(category.id, v)} />
       </div>
-      <div role="gridcell" className={`num muted${s.activity ? "" : " zero"}`}>
+      <div role="gridcell" className={`num muted activity-cell${s.activity ? "" : " zero"}`}>
         {s.activity ? (
           <button
             className="activity-button"
@@ -551,16 +560,20 @@ export function UncategorizedRow({ activity, credit, onReview }: { activity: num
     <div role="row" className="budget-row uncategorized-row">
       <div role="gridcell" className="row-gutter" />
       <div role="gridcell" className="category-cell">
-        <button className="category-name" data-row-focus onClick={onReview} title={t("Show this month's spending that needs a category")}>
-          <span className="name">{t("Uncategorized")}</span>
-          <span className="target-bar none" />
+        <span className="name-slot">
+          <button className="category-name" data-row-focus onClick={onReview} title={t("Show this month's spending that needs a category")}>
+            <span className="name">{t("Uncategorized")}</span>
+          </button>
+        </span>
+        <span className="target-cell">
           <span className="row-status">{t(NEEDS_CATEGORY)}</span>
-        </button>
+          <span className="target-bar none" />
+        </span>
       </div>
       <div role="gridcell" className="num muted zero">
         {money(0)}
       </div>
-      <div role="gridcell" className="num muted">
+      <div role="gridcell" className="num muted activity-cell">
         {money(activity)}
       </div>
       <div role="gridcell" className="num">
@@ -637,21 +650,14 @@ export function GroupRow({
         onMenu(e.clientX, e.clientY);
       }}
     >
-      {/* The gutter holds the chevron, so group and category names share one edge. It drags the
-          group, as the name does. */}
+      {/* Drags the group, as the name does. */}
       <div
         role="gridcell"
         className="row-gutter"
         draggable={canDrag}
         onDragStart={canDrag ? (e) => dnd.start("group", name, e) : undefined}
         onDragEnd={dnd?.end}
-      >
-        {/* The name button carries the state for keyboards and screen readers; this is a bigger
-            target for the mouse. */}
-        <span className="group-chevron" aria-hidden onClick={onToggle}>
-          {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-        </span>
-      </div>
+      />
       <div
         role="rowheader"
         className="group-cell"
@@ -682,6 +688,7 @@ export function GroupRow({
           >
             <span>{name === HIDDEN_GROUP ? t(HIDDEN_GROUP) : name}</span>
             <small className="group-count">{count}</small>
+            <ChevronDown className="group-chevron" size={14} aria-hidden />
           </button>
         )}
         {editable && !renaming && (
@@ -693,7 +700,7 @@ export function GroupRow({
       <div role="gridcell" className={`num${totals.assigned ? "" : " zero"}`}>
         {money(totals.assigned)}
       </div>
-      <div role="gridcell" className={`num${totals.activity ? "" : " zero"}`}>
+      <div role="gridcell" className={`num activity-cell${totals.activity ? "" : " zero"}`}>
         {money(totals.activity)}
       </div>
       <div role="gridcell" className={`num${totals.available ? "" : " zero"}`}>

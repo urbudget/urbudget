@@ -200,14 +200,15 @@
   font-size: 12px;
 }
 
-/* The tip card on Budget, in the setup card's place */
+/* The tip card on Budget, in the setup card's place: its words and their button on one line where
+   there's room, the button under them where there isn't. */
 .guide-tip {
   display: flex;
   flex: none;
   align-items: flex-start;
   gap: 10px;
   margin-bottom: 10px;
-  padding-block: 10px;
+  padding-block: 6px;
   padding-inline: 14px 8px;
   border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
   border-radius: var(--radius-lg);
@@ -216,23 +217,31 @@
 }
 .guide-tip-icon {
   flex: none;
-  margin-top: 2px;
+  margin-top: 6px;
   color: var(--accent);
 }
 .guide-tip-body {
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
   min-width: 0;
 }
 .guide-tip-body p {
-  margin: 2px 0 8px;
+  flex: 1 1 340px;
+  margin: 0;
+  padding-block: 4px;
   color: var(--text);
   line-height: 1.45;
 }
 .guide-tip-actions {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 4px 10px;
+  max-width: 100%;
 }
 @keyframes guide-in {
   from {
@@ -1082,6 +1091,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+[dir="rtl"] .learn-more .link-button svg {
+  transform: scaleX(-1);
 }
 .guide-help-more {
   display: inline-flex;

@@ -10,6 +10,7 @@ vi.mock("./simplefin", async (original) => ({
     // The step an import saves is the real one.
     importStep: (await original<typeof import("./simplefin")>()).simplefin.importStep,
     status: vi.fn(),
+    preview: vi.fn(),
     connect: vi.fn(),
     refresh: vi.fn(),
     disconnect: vi.fn(),
@@ -161,17 +162,17 @@ it("respects hidden currency for source bank balances", async () => {
   expect(within(row).getAllByRole("cell")[1].textContent).toBe("1.00");
 });
 
-it("removes the connection and unlinks the accounts", async () => {
+it("disconnects the device without erasing the budget mappings", async () => {
   const b = linkedTo(usd(), "checking");
   vi.mocked(simplefin.status).mockResolvedValue(status());
   vi.mocked(simplefin.disconnect).mockResolvedValue(status({ connected: false, accounts: [] }));
   render(<Settings initial={b} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Remove connection" }));
-  expect(screen.getByText(/Transactions already imported stay/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect this device" }));
+  expect(screen.getByText(/Account links and imported transactions stay/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect this device" }));
   await screen.findByLabelText("Setup token");
   expect(simplefin.disconnect).toHaveBeenCalled();
-  await waitFor(() => expect(links().every((l) => l === null)).toBe(true));
+  expect(links()[0]).toMatchObject({id:"ACT-1"});
 });
 
 const row = (id: string, payee: string, amount: number, duplicate = false) => ({
@@ -518,3 +519,48 @@ function SyncDialog({ onCategorize, close = vi.fn() }: { onCategorize: (u: { ids
     />
   ) : null;
 }
+it("missing rows reported by the bank must not acknowledge the account", async()=>{
+  vi.mocked(simplefin.sync).mockResolvedValue(synced([review("checking",[],{error:"Some transactions are missing."})],["Checking: Some transactions are missing."]));
+  render(<Dialog initial={linkedTo(usd(),"checking")} />);
+  await screen.findByText("Checking: Some transactions are missing.");
+  expect(imported()).toEqual([]);
+});
+it("saved credentials survive first list failure without asking for a second token",async()=>{
+  vi.mocked(simplefin.status).mockResolvedValueOnce(status({ connected:false, accounts:[] })).mockResolvedValue(status({connected:true,accounts:[]}));
+  vi.mocked(simplefin.connect).mockRejectedValue("Listing the bank accounts timed out.");
+  render(<Settings />);
+  fireEvent.change(await screen.findByLabelText("Setup token"),{target:{value:"synthetic-once"}});
+  fireEvent.click(screen.getByRole("button",{name:"Connect"}));
+  await screen.findByText("Listing the bank accounts timed out.");
+  await waitFor(() => expect(screen.queryByLabelText("Setup token")).toBeNull());
+});
+it("creates and links together using the estimated opening amount, invalidating stale previews",async()=>{
+  vi.mocked(simplefin.status).mockResolvedValue(status());
+  vi.mocked(simplefin.preview).mockResolvedValue({amount:-4000,example:"Pantry",openingBalance:10000,count:2,requests:1,from:daysAgo(30)});
+  render(<Settings/>);
+  fireEvent.change(await screen.findByLabelText("Account for Everyday Checking"),{target:{value:"#new"}});
+  const save=screen.getByRole("button",{name:"Add account"}) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button",{name:/Preview/}));
+  await screen.findByText(/Estimated opening balance/);
+  expect(save.disabled).toBe(false);
+  fireEvent.click(screen.getByLabelText("Purchases arrive as money in"));
+  expect(save.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button",{name:/Preview/}));
+  await screen.findByText(/Estimated opening balance/);
+  fireEvent.click(save);
+  await waitFor(()=>expect(links().at(-1)).toMatchObject({id:"ACT-1",flipSigns:true}));
+});
+it("offers listing again when the credential was stored but the initial list failed",async()=>{
+  vi.mocked(simplefin.status).mockResolvedValue(status({ connected:false, accounts:[] }));
+  vi.mocked(simplefin.connect).mockResolvedValue(status({connected:true,accounts:[],messages:["Timed out"]}));
+  vi.mocked(simplefin.refresh).mockResolvedValue(status());
+  render(<Settings/>);
+  fireEvent.change(await screen.findByLabelText("Setup token"),{target:{value:"first"}});
+  fireEvent.click(screen.getByRole("button",{name:"Connect"}));
+  await screen.findByText("Timed out");
+  expect(screen.queryByLabelText("Setup token")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:/List my accounts|Refresh accounts/}));
+  await screen.findByLabelText("Account for Everyday Checking");
+  expect(simplefin.connect).toHaveBeenCalledTimes(1);
+});

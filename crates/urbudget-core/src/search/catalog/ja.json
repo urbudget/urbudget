@@ -78,6 +78,18 @@
       "受取利息",
       "投資収益"
     ],
+    "report.savings.balances": [
+      "貯蓄",
+      "貯蓄レポート",
+      "貯蓄口座",
+      "受け取った利息",
+      "定期預金"
+    ],
+    "report.savings.liquidity": [
+      "流動性",
+      "今使えるお金",
+      "定期預金で引き出せないお金"
+    ],
     "report.forecast.forecast": [
       "予測",
       "今後の見通し",

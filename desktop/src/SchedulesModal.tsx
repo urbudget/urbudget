@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { CornerDownLeft, Pause, Play, Plus, SkipForward, Trash2 } from "lucide-react";
 import { Modal } from "./forms";
 import { formatDate, money } from "./format";
@@ -7,6 +7,7 @@ import { today, type Budget, type Schedule } from "./types";
 import type { Upcoming } from "./Register";
 import { api } from "./bridge";
 import { t, tn } from "./i18n";
+import { usePref } from "./prefs";
 import { useFlip } from "./ui";
 import { usePageData } from "./ui/page";
 import { takeScheduleFocus } from "./search/requests";
@@ -65,6 +66,7 @@ export function SchedulesModal({
   onSkip,
   onPause,
   onDelete,
+  found,
 }: {
   title: string;
   items: Upcoming[];
@@ -79,7 +81,10 @@ export function SchedulesModal({
   onSkip: (u: Upcoming) => void;
   onPause: (s: Schedule, paused: boolean) => void;
   onDelete: (u: Upcoming) => void;
+  /** Under the schedules: payments that repeat and aren't scheduled yet (Repeating.tsx). */
+  found?: ReactNode;
 }) {
+  const [enterDue] = usePref("enterDue");
   const list = [...items].sort(
     (a, b) => Number(a.s.paused) - Number(b.s.paused) || a.date.localeCompare(b.date),
   );
@@ -131,7 +136,9 @@ export function SchedulesModal({
         </button>
       </div>
       <p className="help">
-        {t("A transaction dated ahead waits here and is entered on its date, uncleared and waiting for approval; a repeating one carries on from there.")}
+        {enterDue
+          ? t("A transaction dated ahead waits here and is entered on its date, uncleared and waiting for approval; a repeating one carries on from there.")
+          : t("A transaction dated ahead waits here until you enter it; a repeating one carries on from there.")}
       </p>
       {!list.length ? (
         <div className="schedules-empty">
@@ -193,6 +200,7 @@ export function SchedulesModal({
           })}
         </ul>
       )}
+      {found}
     </Modal>
   );
 }

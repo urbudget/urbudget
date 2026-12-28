@@ -80,6 +80,9 @@ struct BankConnectionsView: View {
     @State private var skipped: Set<String> = []
     @State private var imported: Set<String> = []
     @State private var first: String?
+    /// Purchases still without a category, and their page (`NeedsCategoryView`).
+    @State private var uncategorized = FilingCounts()
+    @State private var filing = false
 
     init() {}
 
@@ -130,6 +133,14 @@ struct BankConnectionsView: View {
                 Notice(text: message, icon: "exclamationmark.triangle.fill").listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
             if download != nil { downloadSection }
+            if uncategorized.total > 0 && !store.viewOnly {
+                Section {
+                    Button { filing = true } label: {
+                        BankActionRow(title: String(localized: "\(uncategorized.total) transactions need a category", locale: .app),
+                                      detail: String(localized: "See what your past purchases suggest, and choose the rest"), symbol: "tag")
+                    }
+                }
+            }
             if connected {
                 Section {
                     Button("Disconnect this device", role: .destructive) { confirmDisconnect = true }.disabled(looksBusy)
@@ -143,7 +154,7 @@ struct BankConnectionsView: View {
         .whenSlow(busy, $slow)
         .loadPage("bank.status", version: statusReads, refresh: .everyVisit, into: $connection) { try await store.service("simplefin_status") }
         .sheet(item: $linking) { request in
-            BankLinkSheet(bank: request.bank, linked: linkedAccounts[request.bank.text("id")]) {
+            BankLinkSheet(bank: request.bank, linked: linkedAccounts[request.bank.text("id")], accounts: store.budget?.rows("accounts") ?? []) {
                 // A changed link changes what a download brings in.
                 download = nil
                 entries = []
@@ -151,10 +162,12 @@ struct BankConnectionsView: View {
             }
         }
         .sheet(isPresented: $reviewing) { reviewSheet }
+        .filingCounts($uncategorized, wanted: !store.viewOnly)
+        .needsCategorySheet($filing)
         .confirmationDialog("Disconnect SimpleFIN on this device?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { disconnect() }
         } message: {
-            Text("UrBudget forgets the connection. Linked accounts keep their transactions. SimpleFIN Bridge keeps the bank connection until you remove it there too.")
+            Text("Account links and imported transactions stay in your budget. Remove the bank at SimpleFIN Bridge to stop its access.")
         }
         .confirmationDialog(unlinkTitle, isPresented: Binding(get: { unlinking != nil }, set: { if !$0 { unlinking = nil } }),
                             titleVisibility: .visible) {
@@ -285,7 +298,7 @@ struct BankConnectionsView: View {
             Spacer(minLength: 8)
             if !bank["balance"].isNull {
                 Text(amounts: money(bank.long("balance"), bank.text("currency").isEmpty ? store.currency : bank.text("currency")))
-                    .monospacedDigit().foregroundStyle(bank.long("balance") < 0 ? Color.urNegative : .primary)
+                    .monospacedDigit().foregroundStyle(bank.long("balance") < 0 && !AmountPrivacy.shared.hidden ? Color.urNegative : .primary)
             }
         }
     }
@@ -440,6 +453,7 @@ struct BankConnectionsView: View {
     private func disconnect() {
         run {
             show(try await store.service("simplefin_disconnect"))
+            BankReviewDraft.clear()
             download = nil
             entries = []
             reviewing = false
@@ -531,6 +545,7 @@ struct BankConnectionsView: View {
             // One that changes protected entries is reviewed first (F05); declined, nothing is saved.
             try await store.edit("simplefin_import", ["account": .string(entry.accountId), "through": .string(through), "choices": choices,
                                                                "expectedToken": .string(revision)])
+            BankReviewDraft.remove(entry.review.text("draftKey"))
             let name = entry.name
             let date = Money.date(through)
             // The message offers the assistant for the ones that came in with no category.
@@ -600,7 +615,9 @@ private struct BankActionRow: View {
 
 private enum LinkRoute: Hashable { case account }
 
-/// Which budget account a SimpleFIN account fills, from which day, and whether its signs are reversed.
+/// Which budget account a SimpleFIN account fills, from which day, and whether its signs are
+/// reversed. The account can be a new one, which starts at the balance the bank's own balance
+/// and activity give it: seen first, and added together with its link.
 private struct BankLinkSheet: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -612,14 +629,24 @@ private struct BankLinkSheet: View {
     @State private var error: String?
     @State private var confirmUnlink = false
     @State private var route: [LinkRoute] = []
+    /// A new account is added for it, rather than one the budget has.
+    @State private var creating = false
+    @State private var type = "checking"
+    /// The next download goes further back than the last one did.
+    @State private var older = false
+    @State private var preview: JSON?
+    @State private var previewRevision = ""
+    @State private var busy = false
+    @State private var edits = FormEdits()
 
     /// `linked` is the budget account the bank account fills now, when one does: the form is on
     /// its link from the first frame. Filled in as the sheet appeared, it was drawn unlinked and
-    /// then again with the link, while it rose.
-    init(bank: JSON, linked: JSON?, onChange: @escaping () -> Void) {
+    /// then again with the link, while it rose. One that isn't linked opens on the account of the
+    /// same name (`accounts`: the budget's), when there's just one.
+    init(bank: JSON, linked: JSON?, accounts: [JSON], onChange: @escaping () -> Void) {
         self.bank = bank
         self.onChange = onChange
-        let start = BankLinkStart(linked: linked, today: Dates.today)
+        let start = BankLinkStart(linked: linked, today: Dates.today, name: bank.text("name"), accounts: accounts)
         _account = State(initialValue: start.account)
         _from = State(initialValue: start.from)
         _flip = State(initialValue: start.flip)
@@ -627,12 +654,15 @@ private struct BankLinkSheet: View {
 
     private var bankId: String { bank.text("id") }
     private var existing: JSON? { store.budget?.rows("accounts").first { $0["simplefin"].text("id") == bankId } }
+    /// Each 45 days of history is a request of its own.
+    private var requests: Int { 1 + (1...8).filter { Dates.addDays(Dates.today, -45 * $0) >= from }.count }
+    private var ready: Bool { creating ? preview.map { !$0["openingBalance"].isNull } ?? false : !account.isEmpty }
 
     var body: some View {
         let budget = store.budget ?? [:]
         let chosen = budget.row("accounts", id: account)
         let otherLink = chosen.map { $0["simplefin"].text("id") }.flatMap { $0.isEmpty || $0 == bankId ? nil : $0 }
-        let lastSync = chosen?.text("id") == existing?.text("id") ? existing?["simplefin"].text("lastSync") ?? "" : ""
+        let lastSync = !creating && chosen?.text("id") == existing?.text("id") ? existing?["simplefin"].text("lastSync") ?? "" : ""
         let today = Dates.today
         NavigationStack(path: $route) {
             CompactForm {
@@ -643,14 +673,37 @@ private struct BankLinkSheet: View {
                     }
                 }
                 Section {
-                    NavigationLink(value: LinkRoute.account) {
-                        LabeledContent("Budget account", value: chosen?.text("name") ?? String(localized: "Choose"))
+                    if existing == nil {
+                        Picker("Budget account", selection: $creating.animation(.snappy)) {
+                            Text("An account you have").tag(false)
+                            Text("New account").tag(true)
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
                     }
-                    DayField(iso: $from, earliest: Dates.addDays(today, -365), latest: today) { Text("First import from") }
-                    Toggle("Reverse bank amount signs", isOn: $flip)
+                    if creating {
+                        Picker("Account type", selection: $type) {
+                            Text("Checking").tag("checking")
+                            Text("Savings").tag("savings")
+                            Text("Credit card").tag("creditCard")
+                        }
+                    } else {
+                        NavigationLink(value: LinkRoute.account) {
+                            LabeledContent("Budget account", value: chosen?.text("name") ?? String(localized: "Choose"))
+                        }
+                    }
                 } footer: {
-                    Text(footer(otherLink: otherLink != nil, chosen: chosen?.text("name") ?? "", lastSync: lastSync))
+                    if otherLink != nil && !creating { Text("\(chosen?.text("name") ?? "") is linked to another bank account now. Linking it here replaces that link.") }
                 }
+                Section {
+                    if !lastSync.isEmpty { Toggle("Check older activity", isOn: $older.animation(.snappy)) }
+                    if lastSync.isEmpty || older {
+                        DayField(iso: $from, earliest: Dates.addDays(today, -365), latest: today) { Text("First import from") }
+                    }
+                    Toggle("Purchases arrive as money in", isOn: $flip)
+                } footer: {
+                    Text(footer(lastSync: lastSync))
+                }
+                if creating { previewSection }
                 if existing != nil {
                     Section {
                         Button("Unlink account", role: .destructive) { confirmUnlink = true }
@@ -658,12 +711,21 @@ private struct BankLinkSheet: View {
                 }
                 if let error { FormErrorView(message: error) }
             }
+            .disabled(busy)
+            // What was seen no longer holds once what it was asked with changes.
+            .onChange(of: from) { preview = nil }
+            .onChange(of: flip) { preview = nil }
+            .onChange(of: store.revision) { preview = nil }
+            .onChange(of: older) {
+                guard let first = existing?["simplefin"].text("from"), Dates.day(first) != nil else { return }
+                from = older ? max(Dates.addDays(first, -30), Dates.addDays(today, -365)) : first
+            }
             .navigationTitle("Link \(bank.text("name"))")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: busy) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }.fontWeight(.semibold).disabled(account.isEmpty)
+                    Button(creating ? "Add account" : "Save") { save() }.fontWeight(.semibold).disabled(busy || !ready)
                 }
             }
             .navigationDestination(for: LinkRoute.self) { _ in
@@ -678,18 +740,77 @@ private struct BankLinkSheet: View {
                 Text("Its budget account keeps the transactions already imported. Downloads stop bringing in this bank account.")
             }
         }
-        .sheetDetents([.medium, .large])
+        .notingEdits(edits, ["account": .string(account), "from": .string(from), "flip": .bool(flip), "creating": .bool(creating), "type": .string(type), "older": .bool(older)])
+        .asksBeforeDiscarding(edits, saving: busy)
+        // A new account needs the room: what it starts at is the last thing on the form.
+        .sheetDetents(creating ? [.large] : [.medium, .large])
     }
 
-    private func footer(otherLink: Bool, chosen: String, lastSync: String) -> String {
-        var parts = [String(localized: "Up to one year of history, downloaded in 45-day windows. Each window uses one request."),
-                     String(localized: "Reverse the signs for a card whose purchases arrive as money in.")]
-        if !lastSync.isEmpty {
-            let date = Money.date(lastSync)
-            parts.append(String(localized: "Synced through \(date); the next download starts a week before that."))
+    /// What the new account will start at, and its latest transaction, which shows whether the
+    /// bank's signs are the right way round. Asked for, as each look uses requests.
+    private var previewSection: some View {
+        Section {
+            if let preview {
+                if preview["openingBalance"].isNull {
+                    Label("Balance unavailable. Create the account manually or try again.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline).foregroundStyle(Color.urWarning)
+                } else {
+                    let opening = preview.long("openingBalance")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Estimated opening balance").font(.footnote).foregroundStyle(Color.secondary)
+                        Text(amounts: money(opening, store.currency)).font(.title2.weight(.bold)).monospacedDigit()
+                            .foregroundStyle(opening < 0 && !AmountPrivacy.shared.hidden ? Color.urNegative : .primary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if !preview["amount"].isNull {
+                    LabeledContent {
+                        Text(amounts: money(preview.long("amount"), store.currency)).monospacedDigit()
+                    } label: {
+                        Text("Latest: \(preview.text("example"))").lineLimit(2)
+                    }
+                }
+            }
+            if preview.map({ $0["openingBalance"].isNull }) ?? true {
+                Button { loadPreview() } label: {
+                    SlowSpinner(busy: busy) {
+                        Label(preview == nil ? "Preview" : "Try again", systemImage: preview == nil ? "eye" : "arrow.clockwise")
+                    }
+                }
+            }
+        } footer: {
+            if preview == nil {
+                Text([String(localized: "See the opening balance before anything is added."), String(localized: "Uses \(requests) requests to SimpleFIN.", locale: .app)].joined(separator: " "))
+            }
         }
-        if otherLink { parts.append(String(localized: "\(chosen) is linked to another bank account now. Linking it here replaces that link.")) }
+    }
+
+    private func footer(lastSync: String) -> String {
+        if older { return String(localized: "The next sync goes back to this day. Transactions already in your budget are skipped.") }
+        var parts = [String(localized: "Reverse the signs for a card whose purchases arrive as money in.")]
+        if lastSync.isEmpty {
+            parts.insert(String(localized: "Up to one year of history, downloaded in 45-day windows. Each window uses one request."), at: 0)
+        } else {
+            let date = Money.date(lastSync)
+            parts.insert(String(localized: "Synced through \(date); the next download starts a week before that."), at: 0)
+        }
         return parts.joined(separator: " ")
+    }
+
+    private func loadPreview() {
+        busy = true
+        error = nil
+        let revision = store.revision, day = from, reversed = flip
+        let input: JSON = ["id": .string(bankId), "from": .string(day), "flipSigns": .bool(reversed)]
+        Task {
+            defer { busy = false }
+            do {
+                let result = try await store.service("simplefin_preview", input)
+                guard store.revision == revision, from == day, flip == reversed else { return }
+                previewRevision = revision
+                withAnimation(.snappy) { preview = result }
+            } catch { self.error = error.localizedDescription }
+        }
     }
 
     private func save() {
@@ -697,11 +818,29 @@ private struct BankLinkSheet: View {
             guard Dates.day(from) != nil, from <= Dates.today else { throw AppError(String(localized: "Choose today or an earlier date.")) }
             let currency = bank.text("currency")
             guard currency.isEmpty || currency == store.currency else { throw AppError(String(localized: "This bank account uses a different currency.")) }
+            let id = creating ? UUID().uuidString : account
+            let link: JSON = ["type": "setBankLink", "accountId": .string(id), "bankId": .string(bankId),
+                              "name": .string(bank.text("name")), "org": .string(bank.text("org")),
+                              "from": .string(from), "flipSigns": .bool(flip), "backfill": .bool(older && !creating), "requireUnlinked": .bool(creating)]
+            var steps: [(String, JSON)] = []
+            if creating {
+                guard let preview, !preview["openingBalance"].isNull, previewRevision == store.revision else { return }
+                let record: JSON = ["id": .string(id), "name": .string(bank.text("name")),
+                                    "accountType": .string(type), "balance": preview["openingBalance"]]
+                steps.append(("accountCreate", record))
+            }
             // The same account staying linked keeps its last sync, so the next download continues
             // from there; another account linked to this bank account is unlinked.
-            store.workflow(["type": "setBankLink", "accountId": .string(account), "bankId": .string(bankId), "from": .string(from), "flipSigns": .bool(flip)])
-            onChange()
-            dismiss()
+            steps.append(("workflow", ["action": link]))
+            busy = true
+            Task {
+                defer { busy = false }
+                do {
+                    try await store.committing(steps)
+                    onChange()
+                    dismiss()
+                } catch { self.error = error.localizedDescription }
+            }
         }
     }
 
@@ -730,7 +869,11 @@ private struct BankSyncReview: View {
     var onImport: (JSON, Int) -> Void
     @State private var rows: [BankReviewRow]?
     @State private var summary: BankReviewSummary?
+    @AppStorage(Filing.preference) private var filingMode = "smart"
+    @State private var filingFor: FilingAsk?
+    @State private var categoryPicks: [Int:JSON] = [:]
     @State private var decisions: [Int: String] = [:]
+    @State private var restored = false
     @State private var problem: String?
     /// The matches have taken a moment to check: only then is there a spinner.
     @State private var slow = false
@@ -739,13 +882,17 @@ private struct BankSyncReview: View {
         let counts = rows.map { BankReview.counts($0, decisions) } ?? (importing: 0, undecided: 0)
         AppList {
             headerSection
+            if restored {
+                Notice(text: String(localized: "Your earlier choices are back."), tone: "info", icon: "arrow.uturn.backward")
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
             if let notice {
                 Notice(text: notice, tone: "info").listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
             if let message = error ?? problem { FormErrorView(message: message) }
             if let summary {
                 if summary.allIn && entry.credit {
-                    Notice(text: String(localized: "Every new row from this card came in as money in. If these are purchases, the bank sends signs the other way round: turn on Reverse bank amount signs for its link."),
+                    Notice(text: String(localized: "Every new row from this card came in as money in. If these are purchases, the bank sends signs the other way round: turn on “Purchases arrive as money in” for its link."),
                            icon: "arrow.up.arrow.down")
                         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 }
@@ -757,8 +904,9 @@ private struct BankSyncReview: View {
                         Text("No new transactions. Confirm to record the account as checked through \(Money.date(through)).").foregroundStyle(Color.secondary)
                     }
                 } else {
+                    if rows.contains(where: { $0.source.has("filing") }) { Section { SuggestCategoriesToggle().disabled(importing) } }
                     Section {
-                        BankReviewRows(rows: rows, decisions: $decisions, enabled: !importing)
+                        BankReviewRows(rows: rows, decisions: $decisions, enabled: !importing, filing: $categoryPicks, asking: $filingFor)
                     } header: {
                         BankReviewHeader(rows: rows, decisions: $decisions, undecided: counts.undecided, enabled: !importing)
                     } footer: {
@@ -770,6 +918,7 @@ private struct BankSyncReview: View {
             }
         }
         .groupedList()
+        .filingPicker($filingFor) { ask, pick in if let index = Int(ask.id) { categoryPicks[index] = pick } }
         .navigationTitle("Review bank activity")
         .inlineTitle()
         .toolbar {
@@ -786,7 +935,14 @@ private struct BankSyncReview: View {
             }
         }
         .task { await prepare() }
+        .onChange(of: decisions) { saveDraft() }
+        .onChange(of: categoryPicks) { saveDraft() }
         .whenSlow(rows == nil && problem == nil, $slow)
+    }
+
+    private func saveDraft() {
+        guard rows != nil, !importing else { return }
+        BankReviewDraft.save(entry.review.text("draftKey"), decisions, categoryPicks)
     }
 
     private var headerSection: some View {
@@ -817,6 +973,15 @@ private struct BankSyncReview: View {
             let prepared = try await Task.detached(priority: .userInitiated) {
                 try BankReview.prepare(rows: review.rows("rows"), budget: budget, allowIdlessDuplicate: false, candidateSets: review["candidateSets"].array)
             }.value
+            if let draft = BankReviewDraft.load(review.text("draftKey")) {
+                for item in draft.rows("choices") {
+                    let i = Int(item.long("index"))
+                    guard prepared.indices.contains(i) else { continue }
+                    if !item.text("action").isEmpty { decisions[i] = item.text("action") }
+                    if item["pick"].isObject { categoryPicks[i] = item["pick"] }
+                }
+                restored = !decisions.isEmpty || !categoryPicks.isEmpty
+            }
             rows = prepared
             summary = BankReview.summarize(prepared)
         } catch is CancellationError {
@@ -827,10 +992,36 @@ private struct BankSyncReview: View {
 
     private func submit(count: Int) {
         guard let rows else { return }
+        let mode = filingMode, picks = categoryPicks
         let selected = decisions
         Task {
-            let choices = await Task.detached(priority: .userInitiated) { BankReview.choices(rows, selected, allowIdlessDuplicate: false) }.value
+            let choices = await Task.detached(priority: .userInitiated) { BankReview.choices(rows, selected, allowIdlessDuplicate: false, mode: mode, categories: picks) }.value
             onImport(choices, count)
         }
+    }
+}
+
+// Only sparse row decisions and category IDs. No payees, balances, credentials or raw rows.
+private enum BankReviewDraft {
+    static let key = "simplefin.review.1"
+    static let defaults = UserDefaults.standard
+    static var now: Int64 { Int64(Date().timeIntervalSince1970) }
+    static var recent: [JSON] {
+        guard let data = defaults.data(forKey: key), let rows = try? JSON.parse(data) else { return [] }
+        return rows.array.filter { now - $0.long("at") < 604800 }
+    }
+    static func load(_ id: String) -> JSON? { recent.first { $0.text("key") == id && id.count == 64 } }
+    static func clear() { defaults.removeObject(forKey: key) }
+    static func remove(_ id: String) {
+        defaults.set(JSON.array(recent.filter { $0.text("key") != id }).data(), forKey: key)
+    }
+    static func save(_ id: String, _ decisions: [Int:String], _ picks: [Int:JSON]) {
+        guard id.count == 64 else { return }
+        let choices = Set(decisions.keys).union(picks.keys).map { i -> JSON in
+            ["index": .int(Int64(i)), "action": .string(decisions[i] ?? ""), "pick": picks[i] ?? .null]
+        }
+        guard !choices.isEmpty else { remove(id); return }
+        let item: JSON = ["key": .string(id), "at": .int(now), "choices": .array(choices)]
+        defaults.set(JSON.array([item] + recent.filter { $0.text("key") != id }.prefix(7)).data(), forKey: key)
     }
 }

@@ -77,6 +77,18 @@
       "이자 수익",
       "투자 수익"
     ],
+    "report.savings.balances": [
+      "저축",
+      "저축 보고서",
+      "저축 계좌",
+      "받은 이자",
+      "정기 예금"
+    ],
+    "report.savings.liquidity": [
+      "유동성",
+      "지금 쓸 수 있는 돈",
+      "정기 예금에 묶인 돈"
+    ],
     "report.forecast.forecast": [
       "예측",
       "예정 내역",

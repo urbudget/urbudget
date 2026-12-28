@@ -83,7 +83,6 @@ import org.json.JSONObject
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -235,10 +234,7 @@ internal fun ReminderRows(on: Boolean, at: ReminderTime, allowed: Boolean, block
     val context = LocalContext.current
     val locale = Money.interfaceLocale
     val day = { d: DayOfWeek -> d.getDisplayName(TextStyle.FULL_STANDALONE, locale) }
-    val clock = remember(at.hour, at.minute, locale) {
-        val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, if (android.text.format.DateFormat.is24HourFormat(context)) "Hm" else "hm")
-        LocalTime.of(at.hour, at.minute).format(DateTimeFormatter.ofPattern(pattern, locale))
-    }
+    val clock = clockText(at.hour, at.minute)
     val lines = buildList {
         add(stringResource(R.string.guide_reminder_when, day(at.day), clock))
         if (on && allowed) {

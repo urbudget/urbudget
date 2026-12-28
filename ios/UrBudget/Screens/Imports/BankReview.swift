@@ -318,7 +318,7 @@ enum BankReview {
 
     /// The choices for `bankApply` and `simplefin_import`. A row nobody decided on is skipped,
     /// never imported or matched.
-    static func choices(_ rows: [BankReviewRow], _ overrides: [Int: String], allowIdlessDuplicate: Bool) -> JSON {
+    static func choices(_ rows: [BankReviewRow], _ overrides: [Int: String], allowIdlessDuplicate: Bool, mode: String = "rules", categories: [Int:JSON] = [:]) -> JSON {
         var choices: [JSON] = []
         choices.reserveCapacity(rows.count)
         for (index, prepared) in rows.enumerated() {
@@ -337,6 +337,13 @@ enum BankReview {
             let action = matchId != nil ? "match" : other != nil ? "new" : decision
             // The engine's suggestion goes back only with a choice left to it, to be checked again.
             if overrides[index] != nil && row.has("suggestedAction") { row["suggestedAction"] = .string("") }
+            if decision == "new", source.has("filing") {
+                let s = source["filing"]["suggestion"]
+                if let pick = categories[index] { row["reviewedFiling"] = pick }
+                else if mode != "rules" && s.flag("automatic") {
+                    row["reviewedFiling"] = ["source":"history", "categoryId":s["categoryId"], "subcategoryId":s["subcategoryId"]]
+                }
+            }
             choices.append(["row": row, "action": .string(action), "matchId": matchId.map(JSON.string) ?? .null])
         }
         return .array(choices)
@@ -345,12 +352,26 @@ enum BankReview {
 
 // MARK: Review rows
 
-/// One bank row: what the bank says, and what to do with it (add, match or skip).
-struct BankReviewItem: View {
+extension BankReview {
+    /// A choice's symbol.
+    static func symbol(_ choice: String) -> String {
+        switch choice {
+        case "review": return "questionmark.circle"
+        case "new": return "plus.circle"
+        case "skip": return "forward"
+        default: return choice.hasPrefix("transfer:") ? "arrow.left.arrow.right" : "link"
+        }
+    }
+}
+
+/// One bank row: what the bank says, and what to do with it (add, match or skip); `under` is what
+/// that choice needs next, a new purchase's category.
+struct BankReviewItem<Under: View>: View {
     var row: BankReviewRow
     var decision: String
     var enabled: Bool
     var choose: (String) -> Void
+    @ViewBuilder var under: Under
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -359,7 +380,7 @@ struct BankReviewItem: View {
                     .foregroundStyle(row.locked ? .secondary : .primary)
                 Spacer(minLength: 0)
                 Text(amounts: row.amountText).font(.body.weight(.semibold)).monospacedDigit().lineLimit(1)
-                    .foregroundStyle(row.locked ? .secondary : row.amount > 0 ? Color.urPositive : .primary)
+                    .foregroundStyle(row.locked ? .secondary : row.amount > 0 && !AmountPrivacy.shared.hidden ? Color.urPositive : .primary)
             }
             if let bank = row.bankText {
                 Text("Bank: \(bank)").font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
@@ -391,6 +412,7 @@ struct BankReviewItem: View {
                     .font(.footnote).foregroundStyle(Color.secondary)
                 }
                 chooser.padding(.top, 4)
+                under.padding(.top, 4)
             }
         }
         .padding(.vertical, 4)
@@ -408,13 +430,13 @@ struct BankReviewItem: View {
             // scheduled choice names its occurrence ("Rent · due 5 Jan 2027") in the menu (A6-F26).
             ForEach(row.options) { option in
                 Toggle(isOn: Binding(get: { decision == option.id }, set: { if $0 { choose(option.id) } })) {
-                    Label(option.label, systemImage: Self.symbol(option.id))
+                    Label(option.label, systemImage: BankReview.symbol(option.id))
                     if let detail = option.detail { Text(detail) }
                 }
             }
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: Self.symbol(decision))
+                Image(systemName: BankReview.symbol(decision))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(label).multilineTextAlignment(.leading).lineLimit(2)
                     if let detail = chosen?.detail { Text(detail).font(.footnote).multilineTextAlignment(.leading).lineLimit(2) }
@@ -433,38 +455,64 @@ struct BankReviewItem: View {
         .accessibilityLabel("What to do with \(row.payee)")
         .accessibilityValue([label, chosen?.detail].compactMap { $0 }.joined(separator: ", "))
     }
-
-    static func symbol(_ choice: String) -> String {
-        switch choice {
-        case "review": return "questionmark.circle"
-        case "new": return "plus.circle"
-        case "skip": return "forward"
-        default: return choice.hasPrefix("transfer:") ? "arrow.left.arrow.right" : "link"
-        }
-    }
 }
 
-/// A review's rows, each with its choice; swipe right to add a row, left to skip it.
+/// A review's rows, each with its choice; swipe right to add a row, left to skip it. A purchase
+/// that's added has its category under that choice.
 struct BankReviewRows: View {
     var rows: [BankReviewRow]
     @Binding var decisions: [Int: String]
     var enabled: Bool
+    /// The categories chosen here, by each purchase's place in the review; nil for a review that takes none.
+    var filing: Binding<[Int: JSON]>?
+    /// The purchase whose category is being chosen (`filingPicker`), by its place in the review.
+    var asking: Binding<FilingAsk?> = .constant(nil)
+    @AppStorage(Filing.preference) private var mode = "smart"
 
     var body: some View {
+        let same = alike
         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
             let decision = row.decision(decisions[index])
-            BankReviewItem(row: row, decision: decision, enabled: enabled) { decisions[index] = $0 }
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if enabled && !row.locked && decision != "new" && row.options.contains(where: { $0.id == "new" }) {
-                        Button { decisions[index] = "new" } label: { Label("Add", systemImage: "plus.circle") }.tint(.urPositive)
-                    }
+            BankReviewItem(row: row, decision: decision, enabled: enabled, choose: { choice in withAnimation(.snappy) { decisions[index] = choice } }) {
+                if files(row, decision) { line(index, row, same[row.source.text("payee")] ?? []) }
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                if enabled && !row.locked && decision != "new" && row.options.contains(where: { $0.id == "new" }) {
+                    Button { decisions[index] = "new" } label: { Label("Add", systemImage: "plus.circle") }.tint(.urPositive)
                 }
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    if enabled && !row.locked && decision != "skip" && row.options.contains(where: { $0.id == "skip" }) {
-                        Button { decisions[index] = "skip" } label: { Label("Skip", systemImage: "forward") }.tint(.gray)
-                    }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                if enabled && !row.locked && decision != "skip" && row.options.contains(where: { $0.id == "skip" }) {
+                    Button { decisions[index] = "skip" } label: { Label("Skip", systemImage: "forward") }.tint(.gray)
                 }
+            }
         }
+    }
+
+    /// Whether the row will be a purchase of its own, so it takes a category.
+    private func files(_ row: BankReviewRow, _ decision: String) -> Bool { filing != nil && decision == "new" && row.source.has("filing") }
+
+    /// The purchases of each payee with no choice of their own yet, for one choice to reach.
+    private var alike: [String: [Int]] {
+        guard let picks = filing?.wrappedValue, !picks.isEmpty else { return [:] }
+        return Dictionary(grouping: rows.indices.filter { index in
+            let source = rows[index].source, group = source["filing"].text("group")
+            // A payment processor's purchases have no group: one choice never reaches them all.
+            return picks[index] == nil && files(rows[index], rows[index].decision(decisions[index])) && source.text("categoryId").isEmpty
+                && !group.isEmpty && group == source.text("payee")
+        }, by: { rows[$0].source.text("payee") })
+    }
+
+    private func line(_ index: Int, _ row: BankReviewRow, _ others: [Int]) -> some View {
+        let now = Filing(source: row.source, suggestion: row.source["filing"]["suggestion"], pick: filing?.wrappedValue[index], suggests: Filing.suggests(mode))
+        return FilingLine(filing: now, payee: row.payee, more: now.origin == .chosen ? others.count : 0) {
+            asking.wrappedValue = FilingAsk(id: String(index), payee: row.payee, filing: now)
+        } take: { offer in
+            withAnimation(.snappy) { filing?.wrappedValue[index] = offer.pick }
+        } useForMore: {
+            withAnimation(.snappy) { for other in others { filing?.wrappedValue[other] = filing?.wrappedValue[index] } }
+        }
+        .disabled(!enabled)
     }
 }
 

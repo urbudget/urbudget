@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getPref } from "./prefs";
+import { getPref, usePref } from "./prefs";
 import { listen } from "@tauri-apps/api/event";
 import { produce, setAutoFreeze } from "immer";
 import { api, desktop, type EditAt, type Edited, type Reviewed } from "./bridge";
@@ -920,15 +920,16 @@ export function useBudget(month: string, editorOpen = false, readOnly?: { curren
    * the new budget's id. */
   const freshStart = (name: string, localOnly = false) =>
     exclusive(msg("Creating…"), () => api.freshStart(name, today(), token.current, localOnly));
-  /** Restores a backup file as one change, which Undo takes back as any edit (the store keeps a
-   * backup of the budget first). */
-  const restoreBackup = (budget: Budget) =>
+  /** Restores a backup as one change, which Undo takes back as any edit (the store keeps a backup
+   * of the budget first): a .json file's budget, or the path of one of its own backups. */
+  const restoreBackup = (from: Budget | string) =>
     exclusive(msg("Restoring backup…"), async () => {
-      const restored = await api.restoreBackup(budget, token.current);
+      const restored = await (typeof from === "string" ? api.restoreBackupFile(from, token.current) : api.restoreBackup(from, token.current));
       accept(restored.budget, restored);
       setStacks(restored.undoAvailable, restored.redoAvailable);
       await forgetRecovery();
     });
+  const [enterDue] = usePref("enterDue");
   useEffect(() => {
     if (!desktop) return;
     const post = async () => {
@@ -942,7 +943,9 @@ export function useBudget(month: string, editorOpen = false, readOnly?: { curren
         !b ||
         !recoveryReady ||
         (!ahead.length &&
-          (!b.schedules?.some((s) => !s.paused && s.nextDate && s.nextDate <= day) ||
+          // Switched off in Settings, what's due waits for the person to enter it.
+          (!enterDue ||
+            !b.schedules?.some((s) => !s.paused && s.nextDate && s.nextDate <= day) ||
             // What was due entered nothing for this budget today (held, below): asked again once
             // either changes, not at every focus, whose wait holds the window's clicks.
             (enteredNothing.current?.budget === b && enteredNothing.current.day === day))) ||
@@ -959,10 +962,10 @@ export function useBudget(month: string, editorOpen = false, readOnly?: { curren
       operationRef.current = true;
       setOperation(msg("Posting scheduled transactions…"));
       try {
-        // One edit, one Undo: what's ahead to Scheduled, then whatever is due entered.
+        // One edit, one Undo: what's ahead to Scheduled, then whatever is due entered (unless off).
         const steps: Step[] = [
           ...(ahead.length ? [{ method: "saveTransaction", params: { transaction: ahead[0], through: day } }] : []),
-          { method: "applySchedules", params: { through: day } },
+          ...(enterDue ? [{ method: "applySchedules", params: { through: day } }] : []),
         ];
         const after = await send(steps, false);
         for (const t of ahead) askedAhead.current.add(t.id);
@@ -986,7 +989,7 @@ export function useBudget(month: string, editorOpen = false, readOnly?: { curren
       clearInterval(interval);
       window.removeEventListener("focus", post);
     };
-  }, [budget, accept, recoveryReady]);
+  }, [budget, accept, recoveryReady, enterDue]);
 
   /** Saves the open budget, then opens another one and offers its recovery file, if any. */
   const switchBudget = (id: string) =>

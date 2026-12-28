@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FileSpreadsheet, Sparkles } from "lucide-react";
 import { statementFile } from "./BankImport";
 import { Modal } from "./forms";
+import { CancelButton, Unsaved } from "./Unsaved";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { holdings, plain, type PositionsFile } from "./holdings";
 import { t, tn } from "./i18n";
@@ -80,6 +81,7 @@ export function PositionsFileDialog({
   );
   return (
     <Modal title={t("Positions file · {account}", { account: account.name })} close={close} wide>
+      <Unsaved draft={[date, currency, rate]} ready={!!read} />
       <form
         className="holdings-setup"
         onSubmit={async (e) => {
@@ -180,9 +182,7 @@ export function PositionsFileDialog({
             </p>
             {error && <p className="form-error">{error}</p>}
             <div className="modal-actions">
-              <button type="button" className="secondary" onClick={close}>
-                {t("Cancel")}
-              </button>
+              <CancelButton />
               {read.skipped > 0 && toAssistant}
               <button className="primary" disabled={busy || (foreign && !(rate.trim() || remembered))}>
                 <BusyLabel busy={busy} idle={t("Save holdings")} working={t("Saving…")} />
@@ -219,6 +219,7 @@ export function TypedValueDialog({
   const [busy, setBusy] = useState(false);
   return (
     <Modal title={t("Value of {account}", { account: account.name })} close={close}>
+      <Unsaved draft={[value, date]} />
       <form
         className="holdings-setup"
         onSubmit={async (e) => {
@@ -259,9 +260,7 @@ export function TypedValueDialog({
         </p>
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
-            {t("Cancel")}
-          </button>
+          <CancelButton />
           <button className="primary" disabled={busy || !value.trim()}>
             <BusyLabel busy={busy} idle={t("Save value")} working={t("Saving…")} />
           </button>

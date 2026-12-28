@@ -31,6 +31,8 @@ type Event = {
    * `count`), while `date` is the first future day it's counted on. */
   dueDate?: string;
   count?: number;
+  /** What a certificate or a savings account should pay: nothing is entered or scheduled for it. */
+  expected?: boolean;
 };
 /** A bill from a target on its due date (with its category), income on payday, or a planned
  * loan payment: what entered and scheduled payments leave of an installment (funding.rs). */
@@ -104,6 +106,8 @@ export type ForecastData = {
   ahead: Ahead;
   dueNow: DueNow[];
   incomplete?: boolean;
+  /** Accounts whose money was to go into one that's closed since, so it isn't in the forecast. */
+  closedPayouts?: { accountId: string; name: string; destination: string }[];
   /** How many accounts these are: the budget accounts asked for, or every one when none were. */
   accountCount: number;
   opening: number;
@@ -459,12 +463,12 @@ export function Forecast({
         aside={rangeControl}
       >
         <Held when={held}>
-        <PointControls point={point} daily>{point.index >= 0 && <>{t("Forecast")} {money(forecast[point.index])} · {t("Known Transactions Only")} {money(view.known[point.index])}</>}</PointControls>
+        <PointControls point={point} daily>{point.index >= 0 && <>{t("Forecast")} {money(forecast[point.index])} · {t("Only what's scheduled")} {money(view.known[point.index])}</>}</PointControls>
         <LinesChart selection={point}
           keys={view.days}
           series={[
             { key: "forecast", label: t("Forecast"), color: SERIES(0), values: forecast },
-            ...(showKnown ? [{ key: "known", label: t("Known Transactions Only"), color: SERIES(1), values: view.known, dashed: true }] : []),
+            ...(showKnown ? [{ key: "known", label: t("Only what's scheduled"), color: SERIES(1), values: view.known, dashed: true }] : []),
           ]}
           label={tn(
             Number(ahead),
@@ -479,7 +483,7 @@ export function Forecast({
         <Legend
           items={[
             { label: t("Forecast"), color: SERIES(0), line: true },
-            { key: "known", label: t("Known Transactions Only"), color: SERIES(1), line: true, dashed: true,
+            { key: "known", label: t("Only what's scheduled"), color: SERIES(1), line: true, dashed: true,
               visible: showKnown, toggle: () => setShowKnown(v => !v) },
           ]}
         />
@@ -528,6 +532,11 @@ export function Forecast({
         aside={<span className="muted">{tn(view.rows.length, "{count} transaction", "{count} transactions")}</span>}
       >
         <Held when={held}>
+        {view.closedPayouts?.map((p) => (
+          <p key={`${p.accountId} ${p.name} ${p.destination}`} className="notice warning" role="status">
+            {t("{name} pays into {destination}, which is closed, so its money is missing here.", { name: p.name, destination: p.destination })}
+          </p>
+        ))}
         {view.rows.length ? (
           <div className="report-table scrolls forecast-table" ref={scroller}>
             <table className="fixed" style={table.style}>
@@ -555,7 +564,7 @@ export function Forecast({
                   const payee = e
                     ? e.payee || transferName(e.scheduleId, e.amount, e.accountId) || t("No payee")
                     : p?.kind === "loan" ? name(p.loanAccountId ?? "") : p?.categoryId ? category(p.categoryId) : t("Income");
-                  const kind = e ? (!e.scheduleId ? t("entered") : undefined)
+                  const kind = e ? (e.expected ? t("expected") : !e.scheduleId ? t("entered") : undefined)
                     : p?.kind === "loan" ? t("planned loan payment") : p?.categoryId ? t("target") : t("expected");
                   const due = (e?.dueDate ?? p?.dueDate) ? dueLabel(e?.dueDate ?? p!.dueDate!, e?.count ?? p?.count ?? 1) : undefined;
                   return (

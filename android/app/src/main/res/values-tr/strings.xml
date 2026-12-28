@@ -340,7 +340,6 @@
     <string name="fold_side_title">Bu taraf açtığınız öğeler içindir</string>
     <string name="fold_side_detail">Bir kategori, asistan veya yeni bir işlem burada, kat yerinden uzakta açılır.</string>
     <string name="transaction_unsaved_title">Değişikliklerinizden vazgeçilsin mi?</string>
-    <string name="transaction_unsaved_message">Bu işlemde kaydedilmemiş değişiklikler var.</string>
     <string name="transaction_unsaved_discard">Sil</string>
     <string name="transaction_unsaved_keep">Düzenlemeye devam et</string>
     <string name="bulk_categorize">%1$s işlemi kategorize et</string>
@@ -400,11 +399,9 @@
     <string name="split_add_line">Satır ekle</string>
     <string name="split_two_lines">En az iki bölünmüş satır ekleyin.</string>
     <string name="split_must_equal_total">Bölünmüş tutarların toplamı işlem toplamına eşit olmalıdır.</string>
-    <string name="bulk_change">Değiştir</string>
     <string name="bulk_cleared_status">İşlenme durumu</string>
     <string name="bulk_duplicate">Çoğalt</string>
     <string name="bulk_duplicate_help">Seçilen her işlemin bir kopyasını oluşturur.</string>
-    <string name="bulk_delete_confirm">Seçilen işlemleri ve her iki transfer tarafını sil</string>
     <string name="target_funded">Fonlandı</string>
     <string name="ordinal_ends_1">%1$s. gün</string>
     <string name="ordinal_ends_2">%1$s. gün</string>
@@ -432,10 +429,7 @@
     <string name="month_back_to">%1$s sayfasına dön</string>
     <string name="month_previous">Önceki ay</string>
     <string name="month_next">Gelecek ay</string>
-    <string name="future_assigned">Gelecek aylara ayrılan: %1$s.</string>
-    <string name="future_short_by">%1$s için %2$s eksik.</string>
     <string name="future_move_back">Gelecek bir aydan parayı geri alın.</string>
-    <string name="future_held_back">O ay için kenara ayrıldığından bu ayın Ayrılmamış tutarında yer almaz.</string>
     <string name="budget_empty_title">Planınızı başlatın</string>
     <string name="budget_empty_detail">Faturalar, günlük harcamalar ve birikim yaptığınız şeyler için kategoriler oluşturun.</string>
     <string name="category_add">Kategori ekle</string>
@@ -454,7 +448,6 @@
     <string name="arrange_no_categories">Kategori yok</string>
     <string name="arrange_hidden_note">Gizli kategoriler yerlerini korur.</string>
     <string name="arrange_saved">Kategoriler düzenlendi.</string>
-    <string name="arrange_discard_message">Yeni düzeniniz kaydedilmedi.</string>
     <string name="arrange_reorder_groups">Grupları yeniden sırala</string>
     <string name="arrange_drag_named">%1$s öğesini taşımak için sürükleyin</string>
     <string name="arrange_clear">Temizle</string>
@@ -847,7 +840,6 @@
     <string name="report_lead_more">Ortalama olarak kazandığınızdan fazla harcıyorsunuz.</string>
     <string name="report_lead_less">Ortalama olarak kazandığınızdan az harcıyorsunuz.</string>
     <string name="report_forecast">Tahmin</string>
-    <string name="report_known_only">Yalnızca bilinen işlemler</string>
     <string name="report_today">Bugün</string>
     <string name="report_today_lower">bugün</string>
     <string name="report_entered_suffix">%1$s · girildi</string>
@@ -1319,7 +1311,6 @@
     <string name="bank_currency_differs">Bu banka hesabı farklı bir para birimi kullanıyor.</string>
     <string name="bank_budget_account">Bütçe hesabı</string>
     <string name="bank_first_import">İlk içe aktarma başlangıcı</string>
-    <string name="bank_reverse_signs">Banka tutar işaretlerini ters çevir</string>
     <string name="bank_history_note">45 günlük pencereler halinde bir yıla kadar geçmiş indirilir. Her pencere bir istek kullanır.</string>
     <string name="bank_unlink">Hesap bağlantısını kaldır</string>
     <string name="bank_review_title">Banka hareketlerini incele</string>
@@ -1481,9 +1472,7 @@
     <string name="ynab_dmy">Gün / ay / yıl</string>
     <string name="ynab_ymd">Yıl / ay / gün</string>
     <string name="ynab_preview">Dosya içe aktarımını önizle</string>
-    <string name="ynab_replace_note">Bu bütçeyi değiştirmek önceki bütçeyi kurtarma için saklar.</string>
     <string name="ynab_budget_changed">Bütçeniz değişti. Bu dosyaları yeniden önizleyin.</string>
-    <string name="ynab_accept_replace">Önizlemeyi kabul et ve değiştir</string>
     <string name="ynab_difference_values">YNAB %1$s · Hesaplanan %2$s</string>
     <string name="guard_budget_switched">Açık bütçe değişti. Bu düzenleyiciyi hedef bütçede yeniden açın.</string>
     <string name="guard_values_changed">Düzenlediğiniz değerler bu işlem kaydedilmeden önce değişti. Düzenleyiciyi yeniden açıp en son değerleri inceleyin.</string>
@@ -1668,19 +1657,17 @@
     <string name="sms_title">Banka mesajları</string>
     <string name="sms_detail">Banka mesajlarını işlemlere dönüştürün</string>
     <string name="sms_intro_title">Banka mesajlarını işlemlere dönüştürün</string>
-    <string name="sms_intro">UrBudget bankanızın bu telefona gönderdiği mesajları toplar. Asistanınız bunları okuyup işlemleri hazırlar ve herhangi bir şey eklenmeden önce siz kontrol edersiniz. SMS ve yalnızca metin içeren MMS okunur; RCS sohbet mesajları okunmaz.</string>
-    <string name="sms_disclosure">Bankanızın mesajlarını işlemlere dönüştürmek için UrBudget, seçtiğiniz gönderenlerden gelen mesajları bağladığınız asistanın yapay zeka sağlayıcısına gönderir: Banka mesajlarını açtığınızda, açarsanız mesajlar geldikçe ve asistanınıza bu mesajlar hakkında soru sorduğunuzda.\n\nBunun için UrBudget\'ın gönderenleri listelemek ve seçtiğiniz gönderenlerden gelen mesajları uygulama kapalıyken bile toplamak üzere SMS erişimine ihtiyacı vardır. Android tüm mesajlara erişim verir; UrBudget yalnızca seçtiğiniz gönderenlerden gelen mesajları saklar.\n\nYalnızca eklediğiniz işlemler bütçenizin ve isteğe bağlı eşitlemenin parçası olur.</string>
+    <string name="sms_intro">UrBudget bankanızın bu telefona gönderdiği mesajları okuyup işlemleri hazırlar ve herhangi bir şey eklenmeden önce siz kontrol edersiniz. SMS ve yalnızca metin içeren MMS okunur; RCS sohbet mesajları okunmaz.</string>
+    <string name="sms_disclosure">"Yapay zekâ isteğe bağlıdır. İzninizle UrBudget seçili gönderenlerin mesajlarını banka mesajlarını açtığınızda, etkinse mesaj geldiğinde veya asistana sorduğunuzda yapay zekâ sağlayıcınıza gönderebilir.\n\nBunun için UrBudget\'ın gönderenleri listelemek ve seçtiğiniz gönderenlerden gelen mesajları uygulama kapalıyken bile toplamak üzere SMS erişimine ihtiyacı vardır. Android tüm mesajlara erişim verir; UrBudget yalnızca seçtiğiniz gönderenlerden gelen mesajları saklar.\n\nYalnızca eklediğiniz işlemler bütçenizin ve isteğe bağlı eşitlemenin parçası olur."</string>
     <string name="sms_allow">SMS erişimine izin ver</string>
     <string name="sms_open_settings">Uygulama ayarlarını aç</string>
     <string name="sms_not_now">Şimdi değil</string>
     <string name="sms_permission_needed">SMS erişimi kapalı. Gönderenleri seçmek ve mesajlarını okumak için uygulama ayarlarından izin verin.</string>
     <string name="sms_receive_needed">Yeni mesajlar henüz arka planda toplanamıyor. SMS erişimine izin verin veya eksikleri almak için bu sayfayı açın.</string>
     <string name="sms_read_failed">Mesajlar okunamadı. SMS erişimini kontrol edip yeniden deneyin.</string>
-    <string name="sms_connect_assistant">Bu mesajları asistanınız okur. Önce Daha fazla → Asistan bölümünden bir asistan bağlayın.</string>
-    <string name="sms_open_assistant">Asistanı aç</string>
-    <string name="sms_assistant_unknown">Asistanınızın bağlantısı kontrol edilemedi.</string>
+    <string name="sms_connect_assistant">Bunu kullanmak için Diğer → Asistan bölümünden bir asistan bağlayın. O zamana kadar mesajlar bu telefonda okunur.</string>
     <string name="sms_choose_bank_title">Bankanızın gönderenlerini seçin</string>
-    <string name="sms_choose_bank_detail">Bankanızın size mesaj gönderdiği adları seçin. Yalnızca onların mesajları toplanır ve asistanınız işlemleri hazırlamak için bunları okur.</string>
+    <string name="sms_choose_bank_detail">Bankanızın size mesaj gönderdiği adları seçin. Yalnızca onların mesajları toplanır.</string>
     <string name="sms_choose_senders">Gönderenleri seç</string>
     <string name="sms_senders">Gönderenler</string>
     <string name="sms_sender_help">Bankanızın size mesaj gönderdiği adları seçin. Yalnızca onların mesajları toplanır. Bir göndereni kaldırmak, bekleyen mesajlarını UrBudget\'tan siler.</string>
@@ -1728,16 +1715,11 @@
     <string name="sms_card">%1$s ile biten</string>
     <string name="sms_account_gone">Hesap artık açık değil</string>
     <string name="sms_forget">Unut</string>
-    <string name="sms_sending">Asistanınıza gönderim</string>
-    <string name="sms_sending_allowed">Sormadan izin verildi</string>
-    <string name="sms_revoke_title">Göndermeden önce tekrar sorulsun mu?</string>
-    <string name="sms_revoke_detail">Bir sonraki mesaj hazırlayışınızda UrBudget, asistanınıza göndermeden önce size sorar.</string>
-    <string name="sms_revoke">Tekrar sor</string>
     <string name="sms_stop">Durdur ve mesajları temizle</string>
     <string name="sms_stop_detail">Bu bütçe için toplamayı durdurun ve mesajlarını, incelemesini, hatırlanan kartlarını, gönderenlerini ve gönderim iznini bu telefondan kaldırın. Eklediğiniz işlemler ve mesajlaşma uygulamanızdaki mesajlar olduğu gibi kalır.</string>
     <string name="sms_send_title">Asistanınıza gönderilsin mi?</string>
-    <string name="sms_send_notice">UrBudget, seçtiğiniz gönderenlerden gelen mesajları okurken %1$s sağlayıcısına gönderir: Banka mesajlarını açtığınızda ve açarsanız mesajlar geldikçe.\n\nBunlarla birlikte gönderilenler:\n• Hesap ve kategori adlarınız\n• Alıcıları nasıl kategorilendirdiğiniz\n• Son bir yılda hesaplarınız arasında yaptığınız transferler ve en son tutarları\n• Kod gizlenmiş olarak, ödemenin ne için olduğunu belirten doğrulama kodu mesajları\n\nBunlar asistan sohbetlerinizde saklanmaz ve sağlayıcının kendi veri ayarları geçerlidir.\n\nAsistanınıza banka mesajları hakkında soru sorduğunuzda, bu telefondaki seçili gönderenlerden gelen mesajlarda da arama yapabilir ve buldukları siz silene kadar o sohbette saklanır.\n\nSiz inceleyene kadar bütçenize hiçbir şey eklenmez.</string>
-    <string name="sms_send_later">UrBudget bu asistan için bir daha sormayacak. Tekrar sorulmasını istemek için Banka mesajları içinde Asistanınıza gönderim bölümünü açın.</string>
+    <string name="sms_send_notice">"UrBudget, seçtiğiniz gönderenlerden gelen mesajları okurken %1$s sağlayıcısına gönderir: Banka mesajlarını açtığınızda ve açarsanız mesajlar geldikçe.\n\nBunlarla birlikte gönderilenler:\n• Hesap ve kategori adlarınız\n• Alıcıları nasıl kategorilendirdiğiniz\n• Son bir yılda hesaplarınız arasında yaptığınız transferler ve en son tutarları\n\nBunlar asistan sohbetlerinizde saklanmaz ve sağlayıcının kendi veri ayarları geçerlidir.\n\nAsistanınıza banka mesajları hakkında soru sorduğunuzda, bu telefondaki seçili gönderenlerden gelen mesajlarda da arama yapabilir ve buldukları siz silene kadar o sohbette saklanır.\n\nSiz inceleyene kadar bütçenize hiçbir şey eklenmez."</string>
+    <string name="sms_send_later">UrBudget bu asistan için bir daha sormayacak. Bunu Banka mesajları içinde kapatabilirsiniz.</string>
     <string name="sms_send_confirm">%1$s sağlayıcısına gönder</string>
     <string name="sms_default_model">varsayılan modeli</string>
     <string name="sms_review_title">İncele</string>
@@ -1825,14 +1807,14 @@
     <string name="sms_tick_from_day">Belirli bir günden itibaren işaretle</string>
     <string name="sms_from_template">Bu telefondaki bir şablonla okundu ve asistanınız tarafından kontrol edildi.</string>
     <string name="sms_templates_title">Öğrenilen biçimler</string>
-    <string name="sms_templates_none">Henüz yok: asistanınız okudukça bunları oluşturur</string>
+    <string name="sms_templates_none">Henüz öğrenilen biçim yok</string>
     <string name="sms_templates_confirmed">İncelemede %%%1$s onaylandı</string>
     <string name="sms_templates_forget_title">Öğrenilen biçimler unutulsun mu?</string>
-    <string name="sms_templates_forget_detail">Asistanınız tüm biçimleri yeniden baştan okuyacak ve okudukça tekrar öğrenecektir.</string>
+    <string name="sms_templates_forget_detail">Biçimler unutulup yeni mesajlardan tekrar öğrenilsin mi?</string>
     <string name="sms_templates_forget">Unut</string>
     <string name="sms_templates_forget_one">Bu biçimi unut</string>
     <string name="sms_templates_forget_all">Tüm biçimleri unut</string>
-    <string name="sms_templates_help">Asistanınızın okurken oluşturduğu biçimler. Bu biçimlerdeki mesajlar önce bu telefonda okunur ve asistanınız tarafından kontrol edilir; asistan yalnızca yeni biçimleri baştan okur. Yeterince onaylandıktan sonra atlanan biçimler bu telefonda kalır.</string>
+    <string name="sms_templates_help">Düzeltmelerinizden ve asistanınızın okuduklarından öğrenilir. Bu biçimlerdeki mesajlar bu telefonda okunur.</string>
     <string name="sms_templates_drifting">%1$s yazım biçimini değiştirmiş görünüyor: son mesajlarının çoğu yeni biçimlerde. Asistanınız bunları baştan okuyup öğreniyor.</string>
     <string name="sms_templates_trusted">Bu telefonda kalır</string>
     <string name="sms_templates_unreviewed">Henüz incelenmedi</string>
@@ -1970,7 +1952,6 @@
     <string name="assistant_notes_none">Henüz not yok.</string>
     <string name="assistant_categorize">Asistanla kategorize et</string>
     <string name="assistant_categorize_one">%1$s içindeki yeni işlemi kategorize edin.</string>
-    <string name="assistant_cover">Asistan ile kapat</string>
     <string name="assistant_cover_prompt">Bu ay bütçe aşımı olan kategorilerimi kapat.</string>
     <string name="bank_texts_nothing_new">Bekleyen yeni mesaj yok. Açık incelemeyi yeniden okumak için bir not ekleyin.</string>
     <string name="page_ibkr_detail">Yatırım hesaplarınızın varlıkları ve değeri</string>
@@ -2525,10 +2506,6 @@
         <item quantity="one">%1$s işlemi düzenle</item>
         <item quantity="other">%1$s işlemi düzenle</item>
     </plurals>
-    <plurals name="needs_category_notice">
-        <item quantity="one">%1$s işlem kategori bekliyor. %2$s, kategorisi olana kadar bütçe aşımı sayılır.</item>
-        <item quantity="other">%1$s işlem kategori bekliyor. %2$s, kategorileri olana kadar bütçe aşımı sayılır.</item>
-    </plurals>
     <plurals name="arrange_selected">
         <item quantity="one">%1$s seçili</item>
         <item quantity="other">%1$s seçili</item>
@@ -2540,10 +2517,6 @@
     <plurals name="move_to_group_count">
         <item quantity="one">%1$s kategoriyi şuraya taşı</item>
         <item quantity="other">%1$s kategoriyi şuraya taşı</item>
-    </plurals>
-    <plurals name="overspent_categories">
-        <item quantity="one">Bütçe aşımı olan kategori</item>
-        <item quantity="other">Bütçe aşımı olan kategoriler</item>
     </plurals>
     <plurals name="cadence_option_every_months">
         <item quantity="one">Her ay</item>
@@ -2946,8 +2919,8 @@
         <item quantity="other">%1$s bu telefonda atlandı</item>
     </plurals>
     <plurals name="sms_kept_on_phone">
-        <item quantity="one">%1$s gönderilmeden bu telefonda atlandı</item>
-        <item quantity="other">%1$s gönderilmeden bu telefonda atlandı</item>
+        <item quantity="one">Bu telefonda %1$s mesaj işlendi</item>
+        <item quantity="other">Bu telefonda %1$s mesaj işlendi</item>
     </plurals>
     <plurals name="sms_balance_more">
         <item quantity="one">ve %1$s hesap daha</item>
@@ -4328,8 +4301,6 @@
     <string name="library_recover_by_tapping">Kaydedilen çalışmayı ayrı bir kopyada kurtarmak için dokunun.</string>
     <string name="library_review_saved_work">Kaydedilen çalışmayı incele</string>
     <string name="no_unfinished_edits">Tamamlanmamış düzenleme yok.</string>
-    <string name="deposit_accessible_cash">Erişilebilir nakit</string>
-    <string name="deposit_actual_profit_of_each_certificate">Her mevduatın gerçekleşen kazancı</string>
     <string name="deposit_add_each_deposit_your_bank_is_holding_to">Vadesini ve kazancını görmek için bankanızdaki her mevduatı ekleyin.</string>
     <string name="deposit_add_interest_rate">Faiz oranı ekle</string>
     <string name="deposit_add_its_interest_rate_to_see_the_next">Sonraki ödemeyi ve bir yılda ne bekleyebileceğinizi görmek için faiz oranını ekleyin.</string>
@@ -4338,7 +4309,6 @@
     <string name="deposit_amount_isnt_in_a_certificate">%1$s bir mevduatta değil</string>
     <string name="deposit_amount_locked">%1$s bloke</string>
     <string name="deposit_amount_moved_here_on_date_isnt_in_a">%2$s tarihinde buraya aktarılan %1$s henüz bir mevduatta değil.</string>
-    <string name="deposit_amount_not_linked">%1$s bağlı değil</string>
     <string name="deposit_amount_on_budget">%1$s bütçede</string>
     <string name="deposit_amount_short_of_whats_locked">Bloke tutardan %1$s eksik</string>
     <string name="deposit_amount_to_go_of_target">%2$s için %1$s kaldı</string>
@@ -4352,7 +4322,6 @@
     <string name="deposit_categories_with_locked_money">Bloke parası olan kategoriler</string>
     <string name="deposit_certificates">Vadeli mevduatlar</string>
     <string name="deposit_checking_savings_and_cash_accounts">Vadesiz, tasarruf ve nakit hesapları</string>
-    <string name="deposit_combined_credit">Toplu giriş</string>
     <string name="deposit_coming_up">Yaklaşanlar</string>
     <string name="deposit_decide_at_maturity">Vade sonunda karar ver</string>
     <string name="deposit_deposit_profit">Mevduat kazancı</string>
@@ -4381,7 +4350,6 @@
     <string name="deposit_locked_in_certificates">Mevduatlarda bloke</string>
     <string name="deposit_matures">Vade sonu</string>
     <string name="deposit_net_earnings">Net kazanç</string>
-    <string name="deposit_new_deposits">Yeni mevduatlar</string>
     <string name="deposit_next_interest">Sonraki faiz</string>
     <string name="deposit_next_maturity">Sonraki vade sonu</string>
     <string name="deposit_next_payment_date_about_amount">Sonraki ödeme %1$s: yaklaşık %2$s</string>
@@ -4414,7 +4382,6 @@
     <string name="deposit_the_certificates_come_to_amount_more_than">Mevduatların toplamı bu hesabın bakiyesini %1$s aşıyor.</string>
     <string name="deposit_the_rest_of_this_report_covers_investment">Bu raporun geri kalanı yalnızca yatırım hesaplarını kapsar.</string>
     <string name="deposit_total_balance">Toplam bakiye</string>
-    <string name="deposit_use_existing_balance">Mevcut bakiyeyi kullan</string>
     <string name="deposit_what_are_you_saving_for">Ne için birikim yapıyorsunuz?</string>
     <string name="deposit_interest_and_goals">Faiz ve hedefler</string>
     <string name="deposit_locked">Bloke</string>
@@ -4433,7 +4400,127 @@
     <string name="deposit_savings">Tasarruf</string>
     <string name="unfinished_edits">Tamamlanmamış düzenlemeler</string>
     <string name="account_status_closed">kapalı</string>
-    <string name="review_title_save">Bu değişiklik kaydedilsin mi?</string>
     <string name="unassigned_covers_all">Tüm hedeflere yetiyor, %1$s artıyor</string>
     <string name="unassigned_covers_part">Hâlâ gereken %2$s tutarının %1$s kadarını karşılıyor</string>
+    <string name="filing_ask">Önceki seçimlerime göre bu alışverişlere kategori önerin. Emin olmadığınız önerileri belirtin. İşlemleri onaylamayın.</string>
+    <string name="filing_price">Benzer tutar</string>
+    <string name="filing_suggested">Önerilen</string>
+    <string name="categorized_transactions">%1$s kategorize edildi.</string>
+    <string name="filing_account">Aynı hesap</string>
+    <string name="filing_all_done">Tüm alışverişlerin kategorisi var</string>
+    <string name="filing_ask_help">Asistanı bu alışverişlerle açar. Gönder\'e basana kadar hiçbir şey gönderilmez.</string>
+    <plurals name="filing_have_suggestion">
+        <item quantity="one">Bunların %1$s tanesi için kategori önerisi var</item>
+        <item quantity="other">Bunların %1$s tanesi için kategori önerisi var</item>
+    </plurals>
+    <string name="filing_newest">%2$s içinden en yeni %1$s tanesi gösteriliyor.</string>
+    <string name="filing_none">Öneri yok</string>
+    <string name="filing_open_detail">Geçmiş alışverişlerin önerilerini görün, kalanını seçin</string>
+    <string name="filing_rule">Alıcı kuralından</string>
+    <plurals name="filing_same_times">
+        <item quantity="one">Son %1$s seferki gibi</item>
+        <item quantity="other">Son %1$s seferki gibi</item>
+    </plurals>
+    <plurals name="filing_save">
+        <item quantity="one">%1$s alışverişi kategorize et</item>
+        <item quantity="other">%1$s alışverişi kategorize et</item>
+    </plurals>
+    <plurals name="filing_some_times">
+        <item quantity="one">Son %2$s seferin %1$s tanesi</item>
+        <item quantity="other">Son %2$s seferin %1$s tanesi</item>
+    </plurals>
+    <string name="filing_suggest">Kategori öner</string>
+    <string name="filing_suggest_help">Aynı alıcı için daha önce seçtiklerinize göre. Alıcı kuralları her zaman önce gelir.</string>
+    <plurals name="filing_use_more">
+        <item quantity="one">Bu alıcının %1$s işlemi için daha kullan</item>
+        <item quantity="other">Bu alıcının %1$s işlemi için daha kullan</item>
+    </plurals>
+    <string name="filing_last_time">Son seferki gibi</string>
+    <string name="sms_read_here">Bu telefonda oku</string>
+    <string name="sms_read_local">Bu telefonda okundu, asistanınıza gönderilmedi.</string>
+    <string name="sms_reading_local">Mesajlarınız bu telefonda okunuyor</string>
+    <string name="sms_use_assistant">Asistanınızla okuma</string>
+    <string name="sms_use_assistant_help">Yeni biçimleri okuyabilir ve belirsiz tutarları kontrol edebilir. Kapalıyken mesajlar bu telefonda okunur ve hiçbir şey gönderilmez.</string>
+    <string name="review_title_save">Bu değişiklik kaydedilsin mi?</string>
+    <string name="bank_backfill">Eski hareketleri kontrol et</string>
+    <string name="bank_backfill_help">Sonraki eşitleme bu güne kadar geri gider. Bütçenizde zaten olan işlemler atlanır.</string>
+    <string name="bank_estimate">Tahmini açılış bakiyesi</string>
+    <string name="bank_have_account">Var olan hesap</string>
+    <string name="bank_latest">En son: %1$s</string>
+    <string name="bank_no_balance">Bakiye alınamadı. Hesabı elle oluşturun veya tekrar deneyin.</string>
+    <plurals name="bank_preview_cost">
+        <item quantity="one">SimpleFIN\'e %1$s istek kullanır.</item>
+        <item quantity="other">SimpleFIN\'e %1$s istek kullanır.</item>
+    </plurals>
+    <string name="bank_preview_help">Herhangi bir şey eklenmeden önce açılış bakiyesini görün.</string>
+    <string name="bank_resumed">Önceki seçimleriniz geri geldi.</string>
+    <string name="bank_retained">Hesap bağlantıları ve içe aktarılan işlemler bütçede kalır. Erişimi durdurmak için bankayı SimpleFIN Bridge\'den kaldırın.</string>
+    <string name="bank_unlink_help">Bütçe hesabı önceden içe aktarılan işlemleri korur. İndirmeler bu banka hesabını getirmeyi durdurur.</string>
+    <string name="bank_reverse_help">Harcamaları gelen para olarak görünen bir kart için işaretleri ters çevirin.</string>
+    <string name="bank_synced_through">%1$s tarihine kadar eşitlendi; bir sonraki indirme bundan bir hafta önce başlar.</string>
+    <string name="bank_unlink_title">%1$s bağlantısı kaldırılsın mı?</string>
+    <plurals name="needs_counts_as_overspending">
+        <item quantity="one">%1$s, kategorisi olana kadar bütçe aşımı sayılır.</item>
+        <item quantity="other">%1$s, kategorileri olana kadar bütçe aşımı sayılır.</item>
+    </plurals>
+    <string name="unassigned_later_months">Sonraki aylar için %1$s kenara ayrıldı</string>
+    <string name="needs_to_cover">Karşılanacak: %1$s</string>
+    <string name="needs_month_short">%1$s ayında %2$s eksik var</string>
+    <plurals name="bulk_applies">
+        <item quantity="one">Seçili işleme uygulanır. Bunu geri alabilirsiniz.</item>
+        <item quantity="other">Seçili %1$s işlemin tamamına uygulanır. Bunu geri alabilirsiniz.</item>
+    </plurals>
+    <string name="bulk_approved">%1$s onaylandı.</string>
+    <string name="bulk_memo_empty">Açıklamayı silmek için boş bırakın.</string>
+    <string name="bulk_change_memo">Açıklamayı değiştir</string>
+    <string name="bulk_change_payee">Alıcıyı değiştir</string>
+    <string name="bulk_duplicated">%1$s çoğaltıldı.</string>
+    <string name="transactions_approve_all">Tümünü onayla</string>
+    <string name="account_import">İçe aktar</string>
+    <string name="ynab_add_budget">Yeni bütçe olarak ekle</string>
+    <string name="ynab_created">YNAB dışa aktarmasından “%1$s” oluşturuldu ve açıldı.</string>
+    <string name="ynab_replace_message">Bu bütçedeki her şey YNAB dışa aktarımıyla değiştirilir. Bunu geri alabilirsiniz.</string>
+    <string name="ynab_import_named">“%1$s” içe aktar</string>
+    <string name="ynab_replace_title">Bu bütçe değiştirilsin mi?</string>
+    <string name="ynab_replace_this">Bu bütçeyi değiştir…</string>
+    <string name="ynab_replace_with">“%1$s” ile değiştir</string>
+    <string name="bill_lead_three">3 gün önce</string>
+    <string name="bill_still_needs">%1$s. Hâlâ %2$s gerekiyor.</string>
+    <string name="bill_reminders">Fatura hatırlatıcıları</string>
+    <plurals name="bills_due_three">
+        <item quantity="one">Vadesi 3 gün sonra olan %1$s fatura</item>
+        <item quantity="other">Vadesi 3 gün sonra olan %1$s fatura</item>
+    </plurals>
+    <plurals name="bills_due_today">
+        <item quantity="one">Vadesi bugün olan %1$s fatura</item>
+        <item quantity="other">Vadesi bugün olan %1$s fatura</item>
+    </plurals>
+    <plurals name="bills_due_tomorrow">
+        <item quantity="one">Vadesi yarın olan %1$s fatura</item>
+        <item quantity="other">Vadesi yarın olan %1$s fatura</item>
+    </plurals>
+    <string name="repeating_found">İşlemlerinizde bulundu</string>
+    <string name="bill_still_needs_money">Hâlâ para gerekiyor.</string>
+    <string name="bill_due_three">%1$s: vadesine 3 gün var</string>
+    <string name="bill_due_today">%1$s: vadesi bugün</string>
+    <string name="bill_due_tomorrow">%1$s: vadesi yarın</string>
+    <string name="bills_in_all">%1$s. Toplam %2$s.</string>
+    <string name="repeating_next">sonraki %1$s</string>
+    <string name="bill_lead_day">Aynı gün</string>
+    <string name="bill_reminders_help">Açık olan bütçe için günde en fazla bir bildirim.</string>
+    <string name="repeating_found_help">Yinelenen ve henüz planlanmamış ödemeler.</string>
+    <string name="bill_lead_before">Bir gün önce</string>
+    <string name="repeating_was">önceden %1$s</string>
+    <string name="bill_lead_off">Kapalı</string>
+    <string name="deposit_use_existing_balance">Bu bakiyede zaten bulunan bir mevduatı ekle</string>
+    <string name="deposit_amount_not_linked">%1$s bir kategoride değil</string>
+    <string name="deposit_accessible_cash">Şu an harcanabilir nakit</string>
+    <string name="forecast_closed_payout">%1$s, kapalı olan %2$s hesabına ödeniyor; bu yüzden parası burada eksik.</string>
+    <string name="deposit_new_certificates">Yeni mevduatlar</string>
+    <string name="deposit_combined_credit">Birkaçı için tek ödeme</string>
+    <string name="report_known_only">Yalnızca planlananlar</string>
+    <string name="deposit_profit_paid_on_each">Her birinin ödenen kazancı</string>
+    <string name="bank_reverse_signs">Harcamalar gelen para olarak gelir</string>
+    <string name="category_usage_savings_goals">Birikim hedefleri</string>
+    <string name="account_type_term_deposit_one">Vadeli mevduat</string>
 </resources>

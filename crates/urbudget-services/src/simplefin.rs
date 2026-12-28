@@ -24,6 +24,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -81,9 +82,20 @@ pub struct AccountSet {
     connections: Vec<Connection>,
     #[serde(default)]
     accounts: Vec<SfAccount>,
+    /// Keep provenance through merging. Seeing an account once is not proof
+    /// that its entire requested range was returned.
+    #[serde(skip)]
+    coverage: Vec<Coverage>,
+}
+#[derive(Clone)]
+struct Coverage {
+    end: i64,
+    present: HashSet<String>,
 }
 #[derive(Clone, Deserialize)]
 struct Problem {
+    #[serde(default)]
+    code: String,
     #[serde(default)]
     msg: String,
     conn_id: Option<String>,
@@ -242,7 +254,10 @@ fn link(a: &Account) -> Option<Link> {
 fn since(link: &Link, today: NaiveDate) -> NaiveDate {
     let date = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok();
     let start = match link.last_sync.as_deref().and_then(date) {
-        Some(last) => last - Duration::days(OVERLAP_DAYS),
+        Some(last) => {
+            let overlap = last - Duration::days(OVERLAP_DAYS);
+            date(&link.from).map_or(overlap, |first| first.max(overlap))
+        },
         None => date(&link.from).unwrap_or(today - Duration::days(DEFAULT_DAYS)),
     };
     start.clamp(today - Duration::days(HISTORY_DAYS), today)
@@ -390,13 +405,24 @@ pub async fn download(http: &reqwest::Client, access: &Access, windows: &[(i64, 
     let mut all = AccountSet::default();
     for (start, end) in windows {
         let set = fetch(http, access, &[("start-date", start.to_string()), ("end-date", end.to_string())]).await?;
+        all.coverage.push(Coverage {
+            end: *end,
+            present: set.accounts.iter().map(|a| a.id.clone()).collect(),
+        });
+        let mut seen = HashSet::new();
         for account in set.accounts {
+            // Repeated windows overlap safely. Conflicting identifiers within
+            // one response are ambiguous and must never advance the cursor.
+            let mut ids = HashSet::new();
+            if account.id.is_empty() || !seen.insert(account.id.clone()) ||
+                account.transactions.iter().any(|t| !t.pending && (t.id.is_empty() || !ids.insert(&t.id))) {
+                return Err(unreadable());
+            }
             match all.accounts.iter_mut().find(|a| a.id == account.id) {
                 Some(known) => {
                     let mut transactions = std::mem::take(&mut known.transactions);
-                    for t in &account.transactions {
-                        transactions.retain(|old| old.id != t.id);
-                    }
+                    let newer: HashSet<_> = account.transactions.iter().map(|t| &t.id).collect();
+                    transactions.retain(|old| !newer.contains(&old.id));
                     transactions.extend(account.transactions.iter().cloned());
                     *known = SfAccount { transactions, ..account };
                 }
@@ -412,6 +438,37 @@ pub async fn download(http: &reqwest::Client, access: &Access, windows: &[(i64, 
     }
     Ok(all)
 }
+/// An account can acknowledge its download only when every required window
+/// is present and there is no data warning in its scope. Never infer success
+/// merely from zero posted transactions. Legacy unscoped errors fail closed.
+fn incomplete(set: &AccountSet, sf: &SfAccount, start: i64) -> Option<String> {
+    if set.coverage.iter().any(|w| w.end > start && !w.present.contains(&sf.id)) {
+        return Some(t!("SimpleFIN didn't send {account} this time. Its bank may need you to sign in again at SimpleFIN Bridge.", account = clean(&sf.name)));
+    }
+    let quota = |message: &str| {
+        let m = message.to_ascii_lowercase();
+        (m.contains("request limit") || m.contains("quota"))
+            && (m.contains("nearing") || m.contains("close to") || m.contains("approaching"))
+    };
+    for problem in &set.errlist {
+        let applies = if let Some(account) = &problem.account_id {
+            account == &sf.id
+        } else if let Some(connection) = &problem.conn_id {
+            connection == &sf.conn_id || sf.conn_id.is_empty()
+        } else { true };
+        if !applies || (problem.code == "gen.api" && quota(&problem.msg)) { continue; }
+        let message = clean(&problem.msg);
+        return Some(if message.is_empty() { t!("Bank sync stopped. Try again.") } else { message });
+    }
+    for legacy in &set.errors {
+        // Providers sometimes repeat the account-specific warning here.
+        let text = clean(legacy.as_str().unwrap_or_default());
+        if quota(&text) || (!text.is_empty() && set.errlist.iter().any(|p| clean(&p.msg) == text)) { continue; }
+        return Some(if text.is_empty() { t!("Bank sync stopped. Try again.") } else { text });
+    }
+    None
+}
+
 /// SimpleFIN's messages for the user, each once, saying which bank or account it's about.
 fn messages(set: &AccountSet) -> Vec<String> {
     let mut out: Vec<String> = vec![];
@@ -506,9 +563,11 @@ fn holdings_of<Tz: TimeZone>(sf: &SfAccount, fetched: i64, tz: &Tz) -> Option<in
 /// account follows its statement. One that can't take them (Interactive Brokers fills it, or
 /// it's in a currency no rate was given for) is left as it was.
 fn with_holdings<Tz: TimeZone>(mut b: Budget, set: &AccountSet, fetched: i64, tz: &Tz) -> Budget {
-    let linked: Vec<(String, String)> = b.accounts.iter().filter(|a| !a.archived && a.kind == AccountKind::Tracking).filter_map(|a| Some((a.id.clone(), link(a)?.id))).collect();
-    for (account, id) in linked {
-        let Some(snapshot) = set.accounts.iter().find(|s| s.id == id).and_then(|sf| holdings_of(sf, fetched, tz)) else { continue };
+    let linked: Vec<(String, Link)> = b.accounts.iter().filter(|a| !a.archived && a.kind == AccountKind::Tracking).filter_map(|a| Some((a.id.clone(), link(a)?))).collect();
+    for (account, link) in linked {
+        let Some(sf) = set.accounts.iter().find(|s| s.id == link.id) else { continue };
+        if incomplete(set, sf, midnight(since(&link, day(fetched,tz)),tz)).is_some() { continue; }
+        let Some(snapshot) = holdings_of(sf, fetched, tz) else { continue };
         if let Ok(next) = investments::record(b.clone(), &account, snapshot) {
             b = next;
         }
@@ -556,6 +615,10 @@ fn listed<Tz: TimeZone>(set: &AccountSet, tz: &Tz) -> Vec<Listed> {
 #[serde(rename_all = "camelCase")]
 pub struct AccountReview<R = Row> {
     pub account_id: String,
+    /// Device-local review identity, never committed as a transaction field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft_key: Option<String>,
+    pub from: String,
     /// The SimpleFIN account's name.
     pub name: String,
     pub rows: Vec<R>,
@@ -624,11 +687,20 @@ fn account_transactions<Tz: TimeZone>(
         // keeps whichever of those says something more.
         let description = clean(&t.description);
         let payee = t.payee.as_deref().map(clean).filter(|p| !p.is_empty()).unwrap_or(description.clone());
-        let memo = [Some(description), t.memo.as_deref().map(clean)]
+        let mut details = [Some(description), t.memo.as_deref().map(clean)]
             .into_iter()
             .flatten()
-            .find(|m| !m.is_empty() && !m.eq_ignore_ascii_case(&payee))
-            .unwrap_or_default();
+            .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case(&payee));
+        let mut memo = details.next().unwrap_or_default();
+        // Keep the two bank fields distinct when the payee is only a payment
+        // processor. The merchant hint consumes the first line; the source ID
+        // and original payee used for duplicate detection never change.
+        if urbudget_core::filing::processor(&payee) {
+            if let Some(extra) = details.next().filter(|m| !m.eq_ignore_ascii_case(&memo)) {
+                memo.push('\n');
+                memo.push_str(&extra);
+            }
+        }
         let at = t.transacted_at.filter(|at| *at > 0).unwrap_or(t.posted);
         raw.push((
             BankTransaction {
@@ -638,7 +710,7 @@ fn account_transactions<Tz: TimeZone>(
                 date: day(at, tz).to_string(),
                 payee,
                 memo,
-                amount: if link.flip_signs { -amount } else { amount },
+                amount: if link.flip_signs { amount.checked_neg().ok_or_else(unreadable)? } else { amount },
                 transfer_account_id: None,
             },
             at,
@@ -647,6 +719,50 @@ fn account_transactions<Tz: TimeZone>(
     raw.sort_by(|a, b| a.0.date.cmp(&b.0.date));
     Ok(raw.into_iter().unzip())
 }
+/// Show the effects of a proposed mapping without editing a budget. The balance
+/// is a snapshot, so subtract only posted activity included at that instant.
+/// Never pass this estimate to an existing destination.
+fn preview_of<Tz: TimeZone>(budget: &Budget, link: &Link, set: &AccountSet, now: i64, tz: &Tz) -> Result<Value, String> {
+    let start = since(link, day(now, tz));
+    let first = midnight(start, tz);
+    let sf = set.accounts.iter().find(|a| a.id == link.id).ok_or_else(|| t!("Bank sync stopped. Try again."))?;
+    if let Some(error) = incomplete(set, sf, first) {
+        return Err(error);
+    }
+    let (rows, _) = account_transactions(budget, link, sf, (start, now), tz)?;
+    let balance = cents(&sf.balance).and_then(|n| if link.flip_signs { n.checked_neg() } else { Some(n) });
+    let opening = balance.filter(|_| sf.balance_date >= first && sf.balance_date <= now).and_then(|initial| {
+        sf.transactions.iter().filter(|t| !t.pending && t.posted >= first && t.posted < now && t.posted <= sf.balance_date)
+            .try_fold(initial, |total,t| if link.flip_signs {total.checked_add(cents(&t.amount)?)} else {total.checked_sub(cents(&t.amount)?)} )
+    });
+    let example = rows.last();
+    Ok(json!({
+        "from": start.to_string(), "balance": balance, "openingBalance": opening,
+        "count": rows.len(), "amount": example.map(|r| r.amount), "example": example.map(|r| &r.payee),
+        "requests": windows(first, now).len()
+    }))
+}
+
+async fn preview(db: &Database, state: &SimpleFin, params: Value) -> Result<Value,String> {
+    let budget = {
+        let mut store = db.store()?;
+        store.require_resource_owner()?;
+        store.snapshot_draft(None)?
+    };
+    let mut link: Link = serde_json::from_value(params).map_err(|_| t!("Invalid bank identifiers"))?;
+    link.last_sync = None;
+    let now = Utc::now().timestamp();
+    let start = since(&link, day(now, &Local));
+    if link.id.is_empty() || start.to_string() != link.from {
+        return Err(t!("Invalid date"));
+    }
+    let ranges = windows(midnight(start, &Local), now);
+    let access = access()?;
+    state.spend(ranges.len() as u32)?;
+    let set = download(&http()?, &access, &ranges).await?;
+    preview_of(&budget, &link, &set, now, &Local)
+}
+
 /// The reviews for every linked account from one download made at `fetched`.
 fn reviews<Tz: TimeZone>(b: &Budget, set: &AccountSet, fetched: i64, tz: &Tz) -> Vec<AccountReview> {
     reviews_with(b, set, fetched, tz, |b, account, link, sf, window, tz| {
@@ -655,9 +771,10 @@ fn reviews<Tz: TimeZone>(b: &Budget, set: &AccountSet, fetched: i64, tz: &Tz) ->
 }
 
 fn reviews_compact<Tz: TimeZone>(b: &Budget, set: &AccountSet, fetched: i64, tz: &Tz) -> Vec<AccountReview<bank_import::CompactRow>> {
+    let session = bank_import::ReviewSession::new(b);
     reviews_with(b, set, fetched, tz, |b, account, link, sf, window, tz| {
         let (raw, times) = account_transactions(b, link, sf, window, tz)?;
-        let mut review = bank_import::review_compact(b, &account.id, raw)?;
+        let mut review = session.review(&account.id, raw)?;
         // Keep the bank's timestamps on the same ordered rows in both transports.
         for (row, at) in review.items.iter_mut().zip(times) {
             row.row.at = DateTime::from_timestamp(at, 0).map(stamp);
@@ -681,7 +798,10 @@ fn reviews_with<Tz: TimeZone, R>(
         .map(|(a, l)| {
             let sf = set.accounts.iter().find(|s| s.id == l.id);
             let rows = match sf {
-                Some(sf) => render(b, a, &l, sf, (since(&l, today), fetched), tz),
+                Some(sf) => match incomplete(set, sf, midnight(since(&l, today), tz)) {
+                    Some(problem) => Err(problem),
+                    None => render(b, a, &l, sf, (since(&l, today), fetched), tz),
+                },
                 None => Err(t!(
                     "SimpleFIN didn't send {account} this time. Its bank may need you to sign in again at SimpleFIN Bridge.",
                     account = a.name
@@ -691,15 +811,18 @@ fn reviews_with<Tz: TimeZone, R>(
                 Ok((rows, sets)) => (rows, sets, None),
                 Err(e) => (vec![], None, Some(e)),
             };
+            let safe = sf.filter(|_| error.is_none());
             AccountReview {
+                draft_key: None,
+                from: since(&l, today).to_string(),
                 account_id: a.id.clone(),
                 name: sf.map(|s| clean(&s.name)).unwrap_or_default(),
                 rows,
                 candidate_sets,
-                balance: sf.and_then(|s| cents(&s.balance)).map(|n| if l.flip_signs { -n } else { n }),
-                balance_date: sf.filter(|s| s.balance_date > 0).map(|s| day(s.balance_date, tz).to_string()),
+                balance: safe.and_then(|s| cents(&s.balance)).map(|n| if l.flip_signs { -n } else { n }),
+                balance_date: safe.filter(|s| s.balance_date > 0).map(|s| day(s.balance_date, tz).to_string()),
                 error,
-                holdings: if a.kind == AccountKind::Tracking { sf.map_or(0, |s| s.holdings.len()) } else { 0 },
+                holdings: if a.kind == AccountKind::Tracking { safe.map_or(0, |s| s.holdings.len()) } else { 0 },
             }
         })
         .collect()
@@ -712,6 +835,8 @@ struct Usage {
     requests: u32,
 }
 struct Downloaded {
+    scope: String,
+    start: i64,
     set: AccountSet,
     at: i64,
 }
@@ -833,7 +958,18 @@ pub async fn simplefin_connect(state: &SimpleFin, token: String) -> Result<Statu
     if let Ok(mut last) = state.last.lock() {
         *last = None;
     }
-    list(&state, &Access::parse(&access)?).await
+    if let Ok(mut listing) = state.listing.lock() { *listing = Default::default(); }
+    // The claim and secure save succeeded. Never invite the user to spend
+    // the same one-use token again because the independent listing failed.
+    let access = Access::parse(&access)?;
+    match list(state, &access).await {
+        Ok(status) => Ok(status),
+        Err(error) => {
+            let mut status = state.status();
+            status.messages.push(error);
+            Ok(status)
+        }
+    }
 }
 pub async fn simplefin_accounts(state: &SimpleFin) -> Result<Status, String> {
     list(&state, &access()?).await
@@ -870,29 +1006,62 @@ pub async fn simplefin_sync_compact(
     simplefin_sync_with(db, state, patch, refresh, |b, set, at| reviews_compact(b, set, at, &Local)).await
 }
 
-async fn simplefin_sync_with<R>(
+fn scope(id: &str, budget: &Budget) -> String {
+    let links: Vec<_> = budget.accounts.iter().filter(|a| !a.archived).filter_map(|a| {
+        let l = link(a)?;
+        Some((&a.id,l.id,l.from,l.flip_signs))
+    }).collect();
+    json!([id, budget.currency, links]).to_string()
+}
+
+async fn simplefin_sync_with<R: Serialize>(
     db: &Database,
     state: &SimpleFin,
     patch: Option<Patch>,
     refresh: bool,
     render: impl Fn(&Budget, &AccountSet, i64) -> Vec<AccountReview<R>>,
 ) -> Result<Synced<R>, String> {
-    let budget = db.snapshot(patch)?;
-    let have = state.last.lock().map(|l| l.is_some()).unwrap_or(false);
+    // A library switch must not pair the previous ledger with the next id.
+    let (budget, scope) = {
+        let mut store = db.store()?;
+        let budget = store.snapshot_draft(patch)?;
+        let context = scope(store.id(), &budget);
+        (budget, context)
+    };
+    let now = Utc::now().timestamp();
+    let windows = plan(&budget, now, &Local)?;
+    let start = windows.first().ok_or_else(|| t!("Bank sync stopped. Try again."))?.0;
+    let have = state.last.lock().is_ok_and(|l| l.as_ref().is_some_and(|d| d.scope == scope && d.start <= start && d.at <= now));
     if refresh || !have {
-        let now = Utc::now().timestamp();
-        let windows = plan(&budget, now, &Local)?;
         let access = access()?;
         state.spend(windows.len() as u32)?;
         let set = download(&http()?, &access, &windows).await?;
         state.remember(&set);
-        *state.last.lock().map_err(|_| t!("Bank sync stopped. Try again."))? = Some(Downloaded { set, at: now });
+        *state.last.lock().map_err(|_| t!("Bank sync stopped. Try again."))? = Some(Downloaded { set, start, at: now, scope: scope.clone() });
     }
     let last = state.last.lock().map_err(|_| t!("Bank sync stopped. Try again."))?;
-    let last = last.as_ref().ok_or_else(not_connected)?;
+    let last = last.as_ref().filter(|d| d.scope == scope && d.start <= start).ok_or_else(not_connected)?;
     let usage = state.used();
+    let mut reviews = render(&budget, &last.set, last.at);
+    // Bind sparse draft picks to the exact ordered rows, suggestions and
+    // candidate pool. A changed account or statement cannot reuse an index.
+    use sha2::{Digest, Sha256};
+    let mut prefix = Sha256::new();
+    prefix.update(b"simplefin-review-v1");
+    prefix.update(scope.as_bytes());
+    // Other accounts being marked checked, or a bank refreshing the timestamp
+    // of a balance, do not change this review. Hash decision inputs only.
+    let accounts: Vec<_> = budget.accounts.iter().map(|a| (&a.id, &a.name, &a.kind, a.archived)).collect();
+    serde_json::to_writer(&mut prefix, &(accounts, &budget.categories, budget.extra.get("subcategories"))).map_err(|e| e.to_string())?;
+    for review in &mut reviews {
+        if review.error.is_some() || review.rows.is_empty() { continue; }
+        let mut digest = prefix.clone();
+        let inputs = (&review.account_id, &review.name, &review.from, &review.rows, &review.candidate_sets);
+        serde_json::to_writer(&mut digest, &inputs).map_err(|e| e.to_string())?;
+        review.draft_key = Some(format!("{:x}", digest.finalize()));
+    }
     Ok(Synced {
-        reviews: render(&budget, &last.set, last.at),
+        reviews,
         messages: messages(&last.set),
         through: day(last.at, &Local).to_string(),
         requests_today: usage.requests,
@@ -903,8 +1072,10 @@ async fn simplefin_sync_with<R>(
 /// the holdings and value a brokerage sends with its balance (see `with_holdings`). Nothing
 /// changes when no download is at hand or none of them sends holdings.
 pub fn simplefin_holdings(db: &Database, state: &SimpleFin, patch: Option<Patch>) -> Result<Patch, String> {
+    let mut store = db.store()?;
+    let id = store.id().to_owned();
     let last = state.last.lock().map_err(|_| t!("Bank sync stopped. Try again."))?;
-    db.change(patch, |b| Ok(match last.as_ref() {
+    store.change_draft(patch, |b| Ok(match last.as_ref().filter(|d| d.scope == scope(&id, &b)) {
         Some(last) => with_holdings(b, &last.set, last.at, &Local),
         None => b,
     }))
@@ -920,6 +1091,7 @@ pub async fn dispatch(method: &str, p: Value, db: &Database, state: &SimpleFin) 
     let encode = |value| serde_json::to_value(value).map_err(|e| e.to_string());
     let patch = crate::window_patch(&p)?;
     match method {
+        "simplefin_preview" => preview(db, state, p).await,
         "simplefin_status" => encode(simplefin_status(state)),
         "simplefin_connect" => encode(simplefin_connect(state, p["token"].as_str().unwrap_or_default().into()).await?),
         "simplefin_accounts" => encode(simplefin_accounts(state).await?),

@@ -39,17 +39,39 @@ final class AppActions {
         var categories: [String] = []
         var page = ""
         var account = ""
+
+        /// Which part of the app it's in. A page this version doesn't know is Budget.
+        enum Part: Equatable { case budget, plan, transactions, accounts, reports, more(String) }
+
+        var part: Part {
+            if !transactions.isEmpty { return .transactions }
+            guard categories.isEmpty else { return .budget }
+            if let more = AppActions.morePage(page) { return .more(more) }
+            switch page {
+            case "plan": return .plan
+            case "transactions": return .transactions
+            case "accounts": return .accounts
+            case "reports": return .reports
+            default: return .budget
+            }
+        }
     }
+
+    /// Plan ahead, asked for by a card of the assistant: the tabs go to Budget, which opens it
+    /// and clears this.
+    var plan: UUID?
 
     /// The More page a page of the service's is here, by the key `MoreView` opens it with; nil
     /// for one that is a tab, or that this app doesn't have (Bank messages is Android's).
-    static func morePage(_ page: String) -> String? {
+    nonisolated static func morePage(_ page: String) -> String? {
         switch page {
         case "scheduled": return "schedules"
         case "payees": return "payees"
         case "loans": return "loans"
         case "investments": return "brokers"
         case "bankConnections": return "banks"
+        case "library": return "library"
+        case "sync": return "sync"
         case "settings": return "settings"
         case "learn": return "learn"
         default: return nil
@@ -188,7 +210,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             SyncBackground.register()
             WidgetBackground.register()
         }
-        // The weekly check-in's reminder opens the check-in, even when it starts the app.
+        // The weekly check-in's reminder opens the check-in and a bill's opens Scheduled, even when it starts the app.
         UNUserNotificationCenter.current().delegate = self
         return true
     }
@@ -212,6 +234,8 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         if response.notification.request.identifier == GuideReminder.id {
             Task { @MainActor in AppActions.shared.checkin = UUID() }
+        } else if response.notification.request.identifier.hasPrefix(BillReminders.prefix) {
+            Task { @MainActor in AppActions.shared.destination = AppActions.Destination(page: "scheduled") }
         }
         completionHandler()
     }

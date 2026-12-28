@@ -68,7 +68,6 @@ import app.urbudget.nativeapp.activitySpending
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.Words
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.NativeServices
 import app.urbudget.nativeapp.GuideTip
@@ -248,6 +247,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             "newGroup" -> addingGroup = true
             "moves", "forecastTreatment" -> planning = true
             "group" -> { filter = "all"; collapsed = collapsed - asked.id.orEmpty() }
+            // The assistant's Show (App.kt); one that's open already keeps its changes.
+            "plan" -> if (planner == null) planner = PlannerState()
             "overspent", "underfunded" -> filter = asked.kind
         }
     }
@@ -297,6 +298,14 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         val rows = model?.groups.orEmpty().filter { showHidden || !it.hidden }.flatMap { it.rows }
         BudgetViews.associate { (id, _) -> id to rows.count { it.inView(id) } }
     }
+    // What needs the person, the line for later months, and the tips that would only say one of them again (NeedsYou.kt).
+    // What certificates lock of the budget's money, and whether its cash lasts until they mature (Liquidity.kt).
+    val liquidity = if (budget.backsBudget()) rememberLiquidity(vm, budget) else null
+    var liquidityOpen by rememberSaveable { mutableStateOf(false) }
+    val shortCash = liquidity?.value?.warning
+    val needs = remember(model, showHidden, filter, shortCash) { model?.let { budgetNeeds(it, showHidden, filter, shortCash) }.orEmpty() }
+    val later = remember(model) { model?.let(::setAsideForLater) }
+    val said = remember(needs, later) { tipsSaidBy(needs, later != null) }
     // Columns as wide as the widest figure: with tabular digits only the longest strings matter.
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -322,10 +331,13 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val askTip = tipsShown(month, current, prefs.guideTips) && !practicing
     var tipsSeen by remember { mutableIntStateOf(0) }
     val minuteDone = GuideMemory.MINUTE_LESSON in prefs.guideLessons
-    LaunchedEffect(budget, month, askTip, tipLanguage, tipsSeen, minuteDone) {
+    LaunchedEffect(budget, month, askTip, tipLanguage, tipsSeen, minuteDone, model != null, said) {
         if (!askTip) { tip = null; return@LaunchedEffect }
+        // Which tips the page already says isn't known until its rows are.
+        if (model == null) return@LaunchedEffect
         // Having finished How budgeting works, anywhere, the welcome tip leads with the tour instead (tipSeen).
-        val seen = tipSeen(prefs.guideSeen, prefs.guideLessons)
+        // A tip the page says already makes way for the next, without counting as seen on this device.
+        val seen = (tipSeen(prefs.guideSeen, prefs.guideLessons) + said).distinct()
         vm.await("guideTip", JSONObject().put("month", month).put("today", LocalDate.now().toString()).put("seen", JSONArray(seen)))
             .onSuccess { reply -> tip = parseTip(reply)?.takeIf { it.id !in prefs.guideSeen } }
     }
@@ -466,9 +478,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val drawn = model?.let { m ->
         buildSet {
             if (shownMonth != current) add("today")
-            if (m.futureAssigned != 0L || m.shortfalls.isNotEmpty()) add("future")
-            if ((m.needsCategory?.total ?: 0) > 0) add("needs")
-            if ((counts["overspent"] ?: 0) > 0 && filter == "all") add("overspent")
+            if (later != null) add("later")
+            needs.forEach { add("need:${it.key}") }
             if (m.monthNote != null && filter == "all") add("note")
             if (m.uncategorized < 0 && (filter == "all" || filter == "overspent")) add("uncategorized")
             visibleGroups.forEach { (group, rows) -> add(group.key); rows.forEach { add(it.id) } }
@@ -553,22 +564,18 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         SideEffect { tableRows = tableKeys }
         // Today's month only, and not under a view of some of the categories.
         // One guide card at a time at the top of Budget (guideCard): closing or acting on a tip brings the first month back.
-        val tipDue = tip != null && shownMonth == current && month == current && filter == "all" && prefs.guideTips
+        val tipDue = tip != null && tip?.id !in said && shownMonth == current && month == current && filter == "all" && prefs.guideTips
         val setupCard = if (shownMonth == current && filter == "all") setupCardKind(setupStatus, setupMark) else null
         val setupRead = setup == null || setupStatus != null
         val card = guideCard(practicing, setupCard != null, tipDue && setupRead, journey != null && shownMonth == current && filter == "all" && setupRead)
         val shownSetup = setupCard?.takeIf { card == GuideCard.Setup }
         val shownTip = tip?.takeIf { card == GuideCard.Tip }
         val shownJourney = journey?.takeIf { card == GuideCard.FirstMonth }
-        // A notice, or the way back to this month, coming or going while the list is at its top shows
-        // there, rather than landing above the screen's edge as the list holds its first row in place.
-        // What's assigned to later months, as a note under Unassigned. While the "Assigned ahead" tip says the same
-        // above it, the note steps aside, unless a later month is short (a warning the tip doesn't give).
-        val futureNote = (shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty()) && (shownTip?.id != "ahead" || shown.shortfalls.isNotEmpty())
-        val budgetCD = budget.backsBudget()
-        val leading = listOf(viewOnly, shownMonth != current, !noAccounts || shown.rta != 0L, budgetCD, futureNote,
-            (shown.needsCategory?.total ?: 0) > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null,
-            shownJourney != null, practicing, shownSetup != null)
+        val banner = !noAccounts || shown.rta != 0L
+        // What needs the person, or the way back to this month, coming or going while the list is at its top
+        // shows there, rather than landing above the screen's edge as the list holds its first row in place.
+        val leading = listOf(practicing, viewOnly, shownMonth != current, banner, needs.isNotEmpty(), liquidity != null, shownSetup != null, shownTip != null, shownJourney != null,
+            shown.monthNote != null && filter == "all", uncategorizedShown)
         KeepAtTop(budgetList, leading)
         LazyColumn(Modifier.fillMaxSize().then(if (wide) Modifier.padding(horizontal = 10.dp) else Modifier).testTag("budget-list").tourTarget(TourStops.LIST), state = budgetList, contentPadding = PaddingValues(top = room, bottom = DockRoom)) {
             // The month's last good figures, with why they couldn't be updated.
@@ -585,20 +592,54 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                     startOver = ::startPracticeOver,
                     modifier = pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp))
             }
-            // What's left of setting up, ahead of the tips and the first month.
+            if (viewOnly) item(key = "view-only", contentType = "notice") { ViewOnlyChip(pageItem().padding(horizontal = cardInset).padding(bottom = 8.dp)) }
+            if (shownMonth != current) item(key = "today", contentType = "today") {
+                Row(pageItem().fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center) {
+                    FilterPill(stringResource(R.string.month_back_to, shortMonthLabel(current)), false, { onMonth(current) }, Icons.Outlined.Today)
+                }
+            }
+            // With no account and nothing assigned there's no money yet: "All of it is assigned" would
+            // be the wrong thing to say, and the prompts below ask for the account.
+            if (banner) item(key = "unassigned", contentType = "banner") {
+                Column(pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp).animateContentSize()) {
+                    // Its sheet is for the month asked for: not to be opened from the figure of the month being left.
+                    UnassignedBanner(shown.rta, shownMonth, currency, Modifier.heldBack(leaving, page.slow).tourTarget(TourStops.UNASSIGNED)) { assigning = true }
+                    // Why Unassigned isn't more, quietly: money for later months is information, not a problem.
+                    later?.let { amount ->
+                        val words = stringResource(R.string.unassigned_later_months, money(amount, currency))
+                        Text(words, Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp).spokenAmounts(words), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                    }
+                }
+            }
+            if (needs.isNotEmpty()) item(key = "needs", contentType = "needs") {
+                NeedsYouCard(needs, currency, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp).animateContentSize(),
+                    // The assistant opens with the request in its message field, for the user to send.
+                    fix = askAssistant?.let { ask -> { ask.request(coverPrompt, emptyList()) } }) { need ->
+                    when (need) {
+                        is Need.Overspent -> filter = "overspent"
+                        is Need.Categorize -> onTransactions(RegisterTarget.needsCategory(need.day))
+                        is Need.ShortMonth -> onMonth(need.month)
+                        is Need.ShortCash -> liquidityOpen = true
+                    }
+                }
+            }
+            if (liquidity != null) item(key = "liquidity", contentType = "notice") {
+                LockedRow(liquidity.value?.locked ?: "—", pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp)) { liquidityOpen = true }
+            }
+            // One guide card: what's left of setting up.
             shownSetup?.let { kind -> item(key = "setup", contentType = "notice") {
                 SetupCard(kind, noAccounts, proceed = { setup?.open(vm, it) }, addAccount = { guideAct(GuideAct("addAccount")) },
                     // Closed or used, the finished line is said once.
                     keepUp = { route -> setup?.update(setupKey) { it.copy(ready = false) }; guideAct(GuideAct(route.act)) },
                     hide = { setup?.update(setupKey) { if (it.ready) it.copy(ready = false) else it.copy(card = false) } },
-                    modifier = pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp))
+                    modifier = pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp))
             } }
-            // One tip at a time, under the sample's banner and over everything else.
+            // Else one tip at a time.
             shownTip?.let { shownOne -> item(key = "guide-tip", contentType = "notice") {
-                TipCard(shownOne, currency, month, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp),
+                TipCard(shownOne, currency, month, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp),
                     act = { tipDone(shownOne, it) }, hide = { tipDone(shownOne, null) })
             } }
-            // Your first month, under the tip.
+            // Else your first month.
             shownJourney?.let { shownOne -> item(key = "guide-journey", contentType = "notice") {
                 JourneyCard(shownOne, currency, act = { milestone, action ->
                     when (action.kind) {
@@ -608,47 +649,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                         else -> guideAct(GuideAct(action.kind, lesson = milestone.lesson, own = true))
                     }
                 }, checkin = { guide?.checkin = true }, hide = { firstMonth.hide() },
-                    modifier = pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp))
+                    modifier = pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp))
             } }
-            if (viewOnly) item(key = "view-only", contentType = "notice") { ViewOnlyChip(pageItem().padding(horizontal = cardInset).padding(bottom = 8.dp)) }
-            if (shownMonth != current) item(key = "today", contentType = "today") {
-                Row(pageItem().fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center) {
-                    FilterPill(stringResource(R.string.month_back_to, shortMonthLabel(current)), false, { onMonth(current) }, Icons.Outlined.Today)
-                }
-            }
-            // With no account and nothing assigned there's no money yet: "All of it is assigned" would
-            // be the wrong thing to say, and the prompts below ask for the account.
-            if (!noAccounts || shown.rta != 0L) item(key = "unassigned", contentType = "banner") {
-                // Its sheet is for the month asked for: not to be opened from the figure of the month being left.
-                UnassignedBanner(shown.rta, shownMonth, currency, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp).heldBack(leaving, page.slow)
-                    .tourTarget(TourStops.UNASSIGNED)) { assigning = true }
-            }
-            if (budgetCD) item(key = "liquidity", contentType = "notice") {
-                LiquidityEntry(budget, vm, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp))
-            }
-            if (futureNote) item(key = "future", contentType = "notice") {
-                val text = buildList {
-                    if (shown.futureAssigned != 0L) add(stringResource(R.string.future_assigned, money(shown.futureAssigned, currency)))
-                    if (shown.shortfalls.isNotEmpty()) {
-                        shown.shortfalls.forEach { add(stringResource(R.string.future_short_by, monthLabel(it.first), money(it.second, currency))) }
-                        add(stringResource(R.string.future_move_back))
-                    } else if (shown.futureAssigned > 0 && shown.futureReadyToAssign + shown.futureAssigned >= 0) add(stringResource(R.string.future_held_back))
-                }.joinToString(" ")
-                Notice(text, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp).animateContentSize(), tone = if (shown.shortfalls.isNotEmpty()) "negative" else "info",
-                    icon = if (shown.shortfalls.isNotEmpty()) Icons.Outlined.WarningAmber else Icons.Outlined.Info)
-            }
-            val needs = shown.needsCategory
-            if (needs != null && needs.total > 0) item(key = "needs", contentType = "notice") {
-                Notice(countText(R.plurals.needs_category_notice, needs.total, money(needs.amount, currency)),
-                    pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp).animateContentSize(), tone = "attention", action = stringResource(R.string.common_review),
-                    onAction = { onTransactions(RegisterTarget.needsCategory(needs.day)) })
-            }
-            val overspent = counts["overspent"] ?: 0
-            if (overspent > 0 && filter == "all") item(key = "overspent", contentType = "notice") {
-                OverspentCard(overspent, pageItem().padding(horizontal = cardInset).padding(bottom = 12.dp).animateContentSize(),
-                    // The assistant opens with the request in its message field, for the user to send.
-                    cover = askAssistant?.let { ask -> { ask.request(coverPrompt, emptyList()) } }) { filter = "overspent" }
-            }
             if (filter != "all") item(key = "view", contentType = "view") {
                 Row(pageItem().padding(horizontal = cardInset).padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.budget_view_showing) + " ", color = ur.text2, style = MaterialTheme.typography.bodyMedium)
@@ -757,6 +759,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     moving?.let { request -> key(request) { MoveMoneySheet(request, budget, summary, month, vm) { moving = null } } }
     if (practiceTasks) PracticeTasksSheet(practiceWords, tasksDone, task, pick = { picked -> prefs.practiceTask = picked; practiceTasks = false },
         startOver = { practiceTasks = false; startPracticeOver() }) { practiceTasks = false }
+    if (liquidityOpen && liquidity != null) LiquidityPage(liquidity) { liquidityOpen = false }
     if (assigning && summary != null) UnassignedSheet(budget, summary, month, vm, close = { assigning = false },
         assignTo = { assigning = false; moving = MoveRequest(Unassigned, if (summary.optLong("readyToAssign") < 0) "from" else "to") },
         editIncome = { assigning = false; planning = true },
@@ -904,29 +907,6 @@ private fun UnassignedBanner(amount: Long, month: String, currency: String, modi
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.category_unassigned), color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
-        }
-    }
-}
-
-/** How many categories are overspent, with Show for the view of them and, with [cover], the assistant to cover them with. */
-@Composable
-private fun OverspentCard(count: Int, modifier: Modifier = Modifier, cover: (() -> Unit)? = null, show: () -> Unit) {
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface).clickable(onClick = show).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // It grows with its number, at large text.
-            val size = maxOf(28.dp, with(LocalDensity.current) { 22.sp.toDp() })
-            Box(Modifier.defaultMinSize(size, size).clip(CircleShape).background(ur.negative).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                Text("$count", color = if (ur.dark) ur.bg else Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            }
-            Text(pluralStringResource(R.plurals.overspent_categories, count), Modifier.weight(1f).padding(start = 12.dp), color = ur.text,
-                style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            TextButton(show) { Text(stringResource(R.string.common_show), color = ur.accent, fontWeight = FontWeight.Bold) }
-        }
-        // Under the count, at the line's start: the words are too long to stand beside Show on a phone.
-        if (cover != null) TextButton(cover, Modifier.offset(x = (-8).dp).testTag("overspent-cover")) {
-            Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(18.dp), tint = ur.accent)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.assistant_cover), color = ur.accent, fontWeight = FontWeight.SemiBold)
         }
     }
 }

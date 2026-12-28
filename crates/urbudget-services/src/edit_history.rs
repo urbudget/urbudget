@@ -95,6 +95,8 @@ impl Histories {
         if let Some((status, patch)) = store.received_window_patch(from)? {
             let (undo, redo) = self.available(store.id(), &status.token);
             let mut reply = ack(&status, undo, redo);
+            let schema = store.saved_light()?.0.schema_version;
+            reply["authoringLimit"] = json!(store.authoring_limit(schema));
             reply["patch"] = value(patch)?;
             reply["editResult"] = json!({"version":1,"kind":"patch","baseToken":from});
             return Ok(reply);
@@ -108,7 +110,9 @@ impl Histories {
         }
         let snapshot = store.load()?;
         let (undo, redo) = self.available(store.id(), &snapshot.token);
-        Ok(opened(&snapshot, undo, redo))
+        let mut reply = opened(&snapshot, undo, redo);
+        reply["authoringLimit"] = json!(store.authoring_limit(snapshot.budget.schema_version));
+        Ok(reply)
     }
 
     /// Puts into `reply`, a budget as `opened` gives it, what the open budget can undo and redo at
@@ -226,7 +230,7 @@ impl Histories {
         let mut reply = if let RequestReceipt::Current { patch, status } = receipt {
             let (undo, redo) = self.available(store.id(), &status.token);
             let mut reply = ack(&status, undo, redo);
-            reply["patch"] = patch_reply(*patch, p)?;
+            reply["patch"] = patch_reply(*patch, 0, p)?;
             reply
         } else {
             let mut reply = self.snapshot_of(store, p["light"] == true)?;
@@ -249,6 +253,11 @@ impl Histories {
     /// review of that change, worked out under the same lock, with nothing saved: `{review}`. The
     /// app shows it and sends the edit again with its key as `approval`.
     pub(crate) fn commit_edit(&self, db: &Database, p: &Value, recovering: bool, proposal: Option<Proposal>) -> Result<Value, String> {
+        self.commit_reserved(db, p, recovering, proposal, None)
+    }
+
+    pub(crate) fn commit_reserved(&self, db: &Database, p: &Value, recovering: bool, proposal: Option<Proposal>,
+        reservation: Option<urbudget_core::sync_storage::RemoteIdentity>) -> Result<Value, String> {
         let expected = field::<String>(p, "expectedToken")?;
         // Without one, the reply's `summary` is null (its totals are this month's, unsent).
         let month = optional::<String>(p, "month")?;
@@ -264,13 +273,13 @@ impl Histories {
         let (request,replay)=self.request(&mut store,if recovering {"restore_recovery"} else {"edit_budget"},p)?;
         if let Some(reply)=replay { return Ok(reply) }
         self.protect(&store,&expected)?;
-        let committed = store.with_request(request,|s|s.approved(approval, |s| {
+        let committed = store.with_reservation(reservation, |s| s.with_request(request,|s|s.approved(approval, |s| {
             if recovering {
                 s.edit_recovery(&expected, &totals_month, as_of.as_deref(), day.as_deref())
             } else {
                 s.edit_steps(&expected, field(p, "steps")?, &totals_month, as_of.as_deref(), day.as_deref())
             }
-        }));
+        })));
         let (edit, summary) = match committed {
             Err(error) if needs_review(&error, asked) => {
                 let steps = if recovering { Self::recovery_steps(&mut store)? } else { p["steps"].clone() };
@@ -284,9 +293,10 @@ impl Histories {
         let undoable = optional::<bool>(p, "undoable")?.unwrap_or(true);
         // Not undoable: the history starts again after it, as after a save it didn't record.
         let previous = if undoable || !changed { expected.as_str() } else { "" };
+        let kept = kept_moves(&edit.patch, &edit.inverse);
         let (undo, redo) = self.record_with_card(&store, previous, (changed && undoable).then_some(edit.inverse), &edit.status, proposal);
         let mut reply = ack(&edit.status, undo, redo);
-        reply["patch"] = patch_reply(edit.patch, p)?;
+        reply["patch"] = patch_reply(edit.patch, kept, p)?;
         reply["summary"] = value(summary)?;
         Ok(edit_result(reply, p))
     }
@@ -305,7 +315,7 @@ impl Histories {
         let next = if redo { history.redo.last() } else { history.undo.last() }.cloned();
         let mut card = None;
         let asked = approval.is_some();
-        let (patch, status) = match next {
+        let (patch, kept, status) = match next {
             Some(next) => {
                 let edit = match store.approved(approval, |s| s.history_step(&status.token, next.inverse, next.revision, redo)) {
                     Err(error) if needs_review(&error, asked) => {
@@ -313,22 +323,23 @@ impl Histories {
                         let head = if redo { history.redo.last() } else { history.undo.last() }.expect("unmoved").inverse.clone();
                         let review = value(store.preview_patch(&status.token, head)?)?;
                         let (undo, redo) = (!history.undo.is_empty(), !history.redo.is_empty());
-                        return Ok(Moved { patch: Patch::default(), status, undo, redo, card: None, review: Some(review) });
+                        return Ok(Moved { patch: Patch::default(), kept: 0, status, undo, redo, card: None, review: Some(review) });
                     }
                     other => other?,
                 };
                 // Popped only after success.
                 use assistant::proposals::Status as CardStatus;
                 card = next.proposal.clone().map(|id| (id, if redo { CardStatus::Applied } else { CardStatus::Undone }));
+                let kept = kept_moves(&edit.patch, &edit.inverse);
                 let inverse = HistoryEntry { revision: edit.status.revision, inverse: edit.inverse, proposal: next.proposal };
                 if redo { history.redo.pop(); history.undo.push(inverse); }
                 else { history.undo.pop(); history.redo.push(inverse); }
                 history.token = edit.status.token.clone();
-                (edit.patch, edit.status)
+                (edit.patch, kept, edit.status)
             }
-            None => (Patch::default(), status),
+            None => (Patch::default(), 0, status),
         };
-        Ok(Moved { patch, status, undo: !history.undo.is_empty(), redo: !history.redo.is_empty(), card, review: None })
+        Ok(Moved { patch, kept, status, undo: !history.undo.is_empty(), redo: !history.redo.is_empty(), card, review: None })
     }
 
     /// `undo_redo` as an app asks for it: the reply says what changed, with `month`'s totals when
@@ -347,7 +358,7 @@ impl Histories {
         let summary = month.and_then(|month| store.read_draft(None, |b| totals(b, &month, as_of.as_deref(), day.as_deref())).ok());
         drop(store);
         let mut reply = ack(&moved.status, moved.undo, moved.redo);
-        reply["patch"] = patch_reply(moved.patch, p)?;
+        reply["patch"] = patch_reply(moved.patch, moved.kept, p)?;
         reply["summary"] = value(summary)?;
         Ok((edit_result(reply, p), moved.card))
     }
@@ -356,7 +367,8 @@ impl Histories {
 /// What an Undo or Redo did (`Histories::undo_redo`): the change and the revision it made, what
 /// can be undone and redone then, and the assistant card that moved with it. With `review`,
 /// nothing moved: it needs the person's approval, and this is its review.
-pub struct Moved { pub patch: Patch, pub status: Status, pub undo: bool, pub redo: bool, pub card: Option<Card>, pub review: Option<Value> }
+/// An undo or a redo: what it changed, and how much of the money moves list it kept (`kept_moves`).
+pub struct Moved { pub patch: Patch, kept: usize, pub status: Status, pub undo: bool, pub redo: bool, pub card: Option<Card>, pub review: Option<Value> }
 
 fn conflict() -> String {
     t!("CONFLICT: The budget changed after that edit. Review the current budget before undoing.")
@@ -413,7 +425,9 @@ pub(crate) fn window_reply(store: &mut Store, histories: Option<&Histories>) -> 
     let (budget, status) = store.saved_window()?;
     let (undo, redo) = histories.map(|h| h.available(&id, &status.token)).unwrap_or_default();
     let mut reply = ack(&status, undo, redo);
+    let schema = budget.as_ref().schema_version;
     reply["budget"] = value(budget.as_ref())?;
+    reply["authoringLimit"] = json!(store.authoring_limit(schema));
     Ok(reply)
 }
 
@@ -425,9 +439,26 @@ pub fn opened(snapshot: &Snapshot, undo: bool, redo: bool) -> Value {
 
 /// A change as this client wants it: `light` for one that keeps the light copy. Only the reply:
 /// history keeps the stored form.
-pub fn patch_reply(mut patch: Patch, p: &Value) -> Result<Value, String> {
+///
+/// The list of money moves only grows, by a row for each amount assigned, and a patch holds it
+/// whole. Its first `kept` rows (`kept_moves`) are the ones the app has: the reply carries the rest,
+/// as `extras.append: {moneyMoves: {from: kept, rows}}`.
+pub fn patch_reply(mut patch: Patch, kept: usize, p: &Value) -> Result<Value, String> {
     if p["light"].as_bool().unwrap_or(false) { crate::store::for_window_patch(&mut patch); }
-    value(patch)
+    let moves = if kept == 0 { None } else { patch.extras.as_mut().and_then(|e| e.set.remove(MOVES)) };
+    let mut reply = value(patch)?;
+    if let Some(Value::Array(mut rows)) = moves {
+        reply["extras"]["append"] = json!({MOVES: {"from": kept, "rows": rows.split_off(kept)}});
+    }
+    Ok(reply)
+}
+const MOVES: &str = "moneyMoves";
+/// How many of the budget's money moves an edit left as they were, from the first on: 0 when it
+/// changed none, or when there were none before.
+fn kept_moves(patch: &Patch, inverse: &Patch) -> usize {
+    fn rows(p: &Patch) -> Option<&Vec<Value>> { p.extras.as_ref()?.set.get(MOVES)?.as_array() }
+    let (Some(after), Some(before)) = (rows(patch), rows(inverse)) else { return 0 };
+    after.iter().zip(before).take_while(|(a, b)| a == b).count()
 }
 
 /// A reply's totals: seen on the request's `asOfDate` when it sends one, else by its month.
@@ -450,6 +481,62 @@ mod tests {
     use super::*;
     use std::time::Duration;
     use urbudget_core::test_support::{purchase, sample};
+
+    #[test]
+    fn an_edit_after_redoing_an_assignment_is_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("budget.db")).unwrap();
+        let token = store.status().unwrap().token;
+        let mut budget = sample();
+        budget.transactions.push(purchase());
+        store.save(&budget, &token).unwrap();
+        let token = json!(store.status().unwrap().token);
+        let (db, histories) = (Database::new(Some(store)), Histories::default());
+        let edit = |token: &Value, method: &str, params: Value| histories.edit(&db, &json!({"expectedToken": token, "month": "2026-10", "asOfMonth": "2026-10",
+            "steps": [{"method": method, "params": params}]})).unwrap()["token"].clone();
+        let assign = |month: &str| json!({"action": {"type": "assignAmount", "month": month, "categoryId": "food", "amount": 100}});
+        let token = edit(&token, "workflow", assign("2026-11"));
+        // Its place in the file is before the other one's; Redo puts it back at the end.
+        let token = edit(&token, "workflow", assign("2026-10"));
+        let ask = |token: &Value| json!({"expectedToken": token, "month": "2026-10", "asOfMonth": "2026-10"});
+        let token = histories.undo_redo_patch(&db, false, &ask(&token)).unwrap().0["token"].clone();
+        let token = histories.undo_redo_patch(&db, true, &ask(&token)).unwrap().0["token"].clone();
+        // An edit of something else, on the copy the Redo left.
+        let id = purchase().id;
+        edit(&token, "workflow", json!({"action": {"type": "bulk", "ids": [id], "operation": "flag", "value": "green", "accountId": "all"}}));
+        let saved = db.store().unwrap().saved().unwrap().0;
+        assert_eq!(saved.assignments.iter().map(|a| a.month.as_str()).collect::<Vec<_>>(), ["2026-10", "2026-11"]);
+        assert_eq!(saved.transactions[0].extra["flag"], "green");
+    }
+
+    #[test]
+    fn a_reply_carries_only_the_money_moves_an_edit_added_or_took_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("budget.db")).unwrap();
+        let token = store.status().unwrap().token;
+        store.save(&sample(), &token).unwrap();
+        let token = store.status().unwrap().token;
+        let (db, histories) = (Database::new(Some(store)), Histories::default());
+        let assign = |amount: i64, token: &Value| histories.edit(&db, &json!({"expectedToken": token, "month": "2026-10", "asOfMonth": "2026-10",
+            "steps": [{"method": "workflow", "params": {"action": {"type": "assignAmount", "month": "2026-10", "categoryId": "food", "amount": amount}}}]})).unwrap();
+        // The first one starts the list, so it's sent whole.
+        let first = assign(100, &json!(token));
+        assert_eq!(first["patch"]["extras"]["set"][MOVES].as_array().unwrap().len(), 1);
+        assert!(first["patch"]["extras"].get("append").is_none());
+        let second = assign(200, &first["token"]);
+        let append = &second["patch"]["extras"]["append"][MOVES];
+        assert!(second["patch"]["extras"]["set"].get(MOVES).is_none(), "{second}");
+        assert_eq!((&append["from"], append["rows"].as_array().unwrap().len()), (&json!(1), 1));
+        // Undo takes the row back, Redo puts the same one there again: both keep the first.
+        let ask = |token: &Value| json!({"expectedToken": token, "month": "2026-10", "asOfMonth": "2026-10"});
+        let (undone, _) = histories.undo_redo_patch(&db, false, &ask(&second["token"])).unwrap();
+        assert_eq!(undone["patch"]["extras"]["append"][MOVES], json!({"from": 1, "rows": []}));
+        let (redone, _) = histories.undo_redo_patch(&db, true, &ask(&undone["token"])).unwrap();
+        assert_eq!(&redone["patch"]["extras"]["append"][MOVES], append);
+        let (undone, _) = histories.undo_redo_patch(&db, false, &ask(&redone["token"])).unwrap();
+        let (undone, _) = histories.undo_redo_patch(&db, false, &ask(&undone["token"])).unwrap();
+        assert_eq!(undone["patch"]["extras"]["delete"], json!([MOVES]));
+    }
 
     /// An open budget with one saved purchase ("tx"), and its token.
     fn open_budget() -> (tempfile::TempDir, Database, String) {

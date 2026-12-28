@@ -340,7 +340,7 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
     retainEditorDraft(vm, "account", openedBudget, JSONObject().put("name", name).put("type", type).put("balance", balance).put("limit", limit)
         .put("note", note).put("archived", archived).put("netWorth", netWorth)
         .put("loanRate", loan.rate).put("loanPayment", loan.payment).put("loanFees", loan.fees).put("loanCategory", loan.category))
-    FormDialog(if (original == null) stringResource(R.string.account_add) else stringResource(R.string.account_edit), close,
+    FormDialog(if (original == null) stringResource(R.string.account_add) else stringResource(R.string.account_edit), rememberLeave(changed(name, type, balance, limit, note, archived, netWorth, protect, includeCD, mode, loan), close),
         confirm = if (original == null) stringResource(R.string.common_add) else stringResource(R.string.common_save), onConfirm = {
         runCatching {
             requireCurrentBudget(openedBudget, vm)
@@ -489,7 +489,7 @@ internal fun ReconcileDialog(account: JSONObject, budget: JSONObject, summary: J
         })
     }.onFailure { error = it.message }
     retainEditorDraft(vm, "reconcile", openedBudget, JSONObject().put("account", account).put("balance", balance).put("date", date).put("differs", differs))
-    FormDialog(stringResource(R.string.reconcile_title, account.text("name")), close,
+    FormDialog(stringResource(R.string.reconcile_title, account.text("name")), rememberLeave(changed(balance, date), close),
         confirm = if (preview == null) stringResource(R.string.common_review) else if (preview == 0L) stringResource(R.string.reconcile_action) else stringResource(R.string.reconcile_adjust_finish), onConfirm = {
         runCatching {
             requireCurrentBudget(openedBudget, vm)
@@ -530,7 +530,7 @@ internal fun editableAccountTypes(budget: JSONObject) =
 internal fun accountTypes(): List<Pair<String, String>> = listOf(
     "checking" to R.string.account_type_checking, "savings" to R.string.account_type_savings, "cash" to R.string.account_type_cash,
     "creditCard" to R.string.account_kind_credit, "lineOfCredit" to R.string.account_type_line_of_credit, "investment" to R.string.account_type_investment,
-    "termDeposit" to R.string.account_type_term_deposit,
+    "termDeposit" to R.string.account_type_term_deposit_one,
     "retirement" to R.string.account_type_retirement, "mortgage" to R.string.account_type_mortgage, "autoLoan" to R.string.account_type_auto_loan,
     "studentLoan" to R.string.account_type_student_loan, "personalLoan" to R.string.account_type_personal_loan, "medicalDebt" to R.string.account_type_medical_debt,
     "property" to R.string.account_type_property, "vehicle" to R.string.account_type_vehicle, "receivable" to R.string.account_type_receivable,

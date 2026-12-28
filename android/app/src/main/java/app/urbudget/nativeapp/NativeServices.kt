@@ -175,9 +175,9 @@ object NativeServices {
         // their people (cloud/v2.rs). Inviting, joining and every other answer is a command: sync_membership.
         "sync_devices", "sync_household",
         "native_budget_status", "database_status", "library_snapshot", "list_backups", "backup_retention",
-        "simplefin_status", "simplefin_accounts", "simplefin_sync", "ynab_tokens", "ynab_plans", "ibkr_status", "ibkr_review_compact")
+        "simplefin_status", "simplefin_accounts", "simplefin_preview", "simplefin_sync", "ynab_tokens", "ynab_plans", "ibkr_status", "ibkr_review_compact")
     /** Joined reads about the open budget as it is: a bank's review (`simplefin_sync`) and the store's own state. */
-    val BUDGET_READS = setOf("simplefin_sync", "native_budget_status", "database_status", "list_backups", "backup_retention", "ibkr_review_compact")
+    val BUDGET_READS = setOf("simplefin_preview", "simplefin_sync", "native_budget_status", "database_status", "list_backups", "backup_retention", "ibkr_review_compact")
     /** Reads of the store with a request of their own (runtime.rs): the plan with changes in it, and any read made as if its `steps` were saved. */
     val STORE_READS = setOf("budget_plan", "query_budget")
 

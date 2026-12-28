@@ -1,12 +1,15 @@
 import { supportsPlans, supportsDeposits } from "./budgetFeatures";
 import {
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type FormEvent,
   type InputHTMLAttributes,
   type ReactNode,
+  type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -23,6 +26,7 @@ import type { TreatmentChoice } from "./forecastTreatment";
 import { isLinked } from "./effectiveTarget";
 import { editorCategory, removeTargetChange, setTarget as setTargetAction, setTargetChange, targetChanges, versionIn } from "./targetChanges";
 import { FormHelpButton } from "./GuideTour";
+import { CancelButton, LeavingContext, Unsaved, type Leaving } from "./Unsaved";
 import { frequencies } from "./Planning";
 import { flagsOf, FROM_UNASSIGNED, INCOME } from "./TransactionRow";
 import { uncategorizedTest } from "./uncategorized";
@@ -31,6 +35,7 @@ import {
   collapsed,
   committed,
   contextOf,
+  handChoice,
   keepingCleared,
   lookupKey,
   opening,
@@ -114,6 +119,56 @@ export function CommitInput({
   );
 }
 
+/** The one way out of a form: `close`, or another way given, after "Discard your changes?" when the
+ * form inside says something was typed (Unsaved). Its `question` goes beside the form. */
+function useLeaving(close: () => void) {
+  const changed = useRef(false);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const [going, setGoing] = useState<{ go: () => void } | null>(null);
+  const [leaving] = useState<Leaving>(() => ({
+    changed,
+    leave: (go = () => closeRef.current()) => (changed.current ? setGoing({ go }) : go()),
+  }));
+  const question = going && createPortal(
+    <Modal title={t("Discard your changes?")} close={() => setGoing(null)} className="discard-changes">
+      <div className="modal-actions">
+        <button type="button" className="secondary" data-autofocus onClick={() => setGoing(null)}>
+          {t("Keep editing")}
+        </button>
+        <button
+          type="button"
+          className="danger"
+          onClick={() => {
+            setGoing(null);
+            going.go();
+          }}
+        >
+          {t("Discard")}
+        </button>
+      </div>
+    </Modal>,
+    document.body,
+  );
+  return { leaving, question };
+}
+
+/**
+ * The same for a form that isn't a dialog: its Cancel (CancelButton) asks as a dialog's does.
+ * `outside` lets what's around the form ask too, before it does something that would close it.
+ */
+export function LeaveGuard({ close, outside, children }: { close: () => void; outside?: RefObject<Leaving | null>; children: ReactNode }) {
+  const { leaving, question } = useLeaving(close);
+  useImperativeHandle(outside, () => leaving, [leaving]);
+  return (
+    <LeavingContext.Provider value={leaving}>
+      {children}
+      {question}
+    </LeavingContext.Provider>
+  );
+}
+
+/** A dialog. A form inside puts an Unsaved in it, so leaving with something typed asks first. */
 export function Modal({
   title,
   children,
@@ -133,8 +188,7 @@ export function Modal({
   const ref = useRef<HTMLDivElement>(null);
   // Capture before React's child autoFocus runs during commit.
   const previousFocus = useRef(document.activeElement as HTMLElement | null);
-  const closeRef = useRef(close);
-  closeRef.current = close;
+  const { leaving, question } = useLeaving(close);
   useEffect(() => {
     const previous = previousFocus.current;
     const focusable = () => [...(ref.current?.querySelectorAll<HTMLElement>(
@@ -156,7 +210,7 @@ export function Modal({
       // page kept out of sight (a report's, under an account opened from it) none.
       const open = [...document.querySelectorAll(".modal")].filter((m) => !m.closest("[hidden]"));
       if (open[open.length - 1] !== ref.current) return;
-      if (e.key === "Escape") closeRef.current();
+      if (e.key === "Escape") leaving.leave();
       if (e.key === "Tab") {
         const nodes = focusable();
         if (!nodes?.length) return;
@@ -179,10 +233,11 @@ export function Modal({
     };
   }, []);
   return (
+    <LeavingContext.Provider value={leaving}>
     <div
       className="modal-shade"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (e.target === e.currentTarget) leaving.leave();
       }}
     >
       <div
@@ -197,7 +252,7 @@ export function Modal({
           {help}
           <button
             className="icon-button"
-            onClick={close}
+            onClick={() => leaving.leave()}
             aria-label={t("Close dialog")}
           >
             <X size={19} />
@@ -206,6 +261,8 @@ export function Modal({
         {children}
       </div>
     </div>
+    {question}
+    </LeavingContext.Provider>
   );
 }
 
@@ -306,6 +363,7 @@ function AccountFields({
       close={close}
       help={<FormHelpButton form="account" guided={guided} />}
     >
+      <Unsaved draft={[name, type, balance, mode, netWorth, budgetCD, limit, accountNote, archived, protect, loan]} />
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -507,14 +565,12 @@ function AccountFields({
               checked={archived}
               onChange={(e) => setArchived(e.target.checked)}
             />
-            {t("Archive account (history and balance stay in the budget)")}
+            {t("Close account (history and balance stay in the budget)")}
           </label>
         )}
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
-            {t("Cancel")}
-          </button>
+          <CancelButton />
           <button className="primary">
             {initial ? t("Update account") : t("Add account")}
           </button>
@@ -612,6 +668,7 @@ export function CategoryForm({
       title={initial ? t("Edit category") : t("New category")}
       close={close}
     >
+      <Unsaved draft={[name, group, categoryNote, hidden, target, treatment, !loaded || untouched]} />
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -749,9 +806,13 @@ export function CategoryForm({
               {t("Remove this change")}
             </button>
           )}
-          <button type="button" className="secondary" onClick={confirmRemoval ? () => setConfirmRemoval(false) : close}>
-            {t("Cancel")}
-          </button>
+          {confirmRemoval ? (
+            <button type="button" className="secondary" onClick={() => setConfirmRemoval(false)}>
+              {t("Cancel")}
+            </button>
+          ) : (
+            <CancelButton />
+          )}
           <button className={confirmRemoval ? "danger" : "primary"} disabled={saving || (!linked && !loaded)}>
             {confirmRemoval ? t("Remove target") : initial ? t("Update category") : t("Add category")}
           </button>
@@ -781,6 +842,16 @@ const newFormLine = (): FormLine => ({ categoryId: "", subcategoryId: null, amou
 /** The transaction form's kinds, as its buttons name them. */
 const KIND_NAMES: Record<string, string> = { outflow: msg("Outflow"), inflow: msg("Inflow"), transfer: msg("Transfer") };
 
+/** Whether a register row's draft holds anything typed there: beside `saved`, the transaction it edits, or, for a new one, at all. */
+export function typedInRow(draft: Transaction, saved?: Transaction) {
+  const said = (x: Transaction) => JSON.stringify([
+    x.date, x.accountId, x.payee, x.memo ?? "", x.amount, x.status, x.flag ?? null, x.transferAccountId ?? null,
+    x.splits.map((s) => [s.categoryId ?? null, s.subcategoryId ?? null, s.amount, s.memo ?? ""]),
+  ]);
+  if (saved) return said(saved) !== said(draft);
+  return !!(draft.payee || draft.memo || draft.amount || draft.flag || draft.transferAccountId || draft.splits.some((s) => s.categoryId));
+}
+
 /**
  * The transaction form, once the engine has said where a new one starts (accounts.rs
  * `purchase_account`): an open register's account, else the first budget account, Cash then Credit.
@@ -805,6 +876,7 @@ function TransactionFields({
   initialRepeat = "never",
   schedule = false,
   guided = false,
+  handedOver = false,
   onCreateCategory,
 }: {
   /** Creates a category named in a category field; resolves to its id, or null if cancelled. */
@@ -825,6 +897,8 @@ function TransactionFields({
   schedule?: boolean;
   /** Opened from the guide (Add a transaction): its tour starts by itself the first time. */
   guided?: boolean;
+  /** `initial` comes from the register's row with something typed there (typedInRow): closing asks at once. */
+  handedOver?: boolean;
   prefill?: { accountId?: string; categoryId?: string; payee?: string; transfer?: boolean };
   defaultAccount?: string;
   /** Where a new one starts, the engine's (accountView); null when no account qualifies. */
@@ -1418,9 +1492,7 @@ function TransactionFields({
   );
   const actions = (
     <div className="modal-actions">
-      <button type="button" className="secondary" onClick={close}>
-        {t("Cancel")}
-      </button>
+      <CancelButton />
       <button className="primary" disabled={busy}>
         <BusyLabel busy={busy} idle={saveLabel ?? (ahead ? t("Schedule") : isNew ? t("Add transaction") : t("Update transaction"))} working={t("Saving…")} />
       </button>
@@ -1429,6 +1501,15 @@ function TransactionFields({
   const heading = title ?? (isNew ? t("New transaction") : t("Edit transaction"));
   return (
     <Modal title={heading} close={close} help={<FormHelpButton form="transaction" guided={guided} />}>
+      <Unsaved
+        typed={handedOver}
+        draft={[
+          kind, account, other, date, repeat, frequency?.value, payee, memo, flag, transferFlag, transferMemo, amount, status, transferStatus,
+          // A category its payee suggested isn't the person's: it comes in by itself.
+          choice.provenance === "suggested" ? [null, null] : [choice.categoryId, choice.subcategoryId ?? null],
+          splits.map((s) => [s.categoryId, s.subcategoryId, s.amount, s.memo, s.payee]),
+        ]}
+      />
       <form onSubmit={submit}>
         <div className="segmented">
           {kinds.map((k) => (
@@ -1460,6 +1541,9 @@ function TransactionFields({
   );
 }
 
+/** What a new schedule starts from: its transaction, when it's next due, the date it repeats from and how often. */
+export type ScheduleStart = { transaction: Transaction; nextDate: string; anchorDate: string; frequency: string };
+
 /**
  * Edits a scheduled transaction, or makes a new one (`schedule` left out): its transaction, its
  * next date and how often it repeats ("Once" for a one-time one). `save` stores it; one dated
@@ -1468,6 +1552,7 @@ function TransactionFields({
 export function ScheduleDialog({
   budget,
   schedule,
+  start,
   defaultAccount,
   save,
   close,
@@ -1475,17 +1560,25 @@ export function ScheduleDialog({
 }: {
   budget: Budget;
   schedule?: Schedule;
+  /** A new one's fields filled in, to check and save (Repeating.tsx). */
+  start?: ScheduleStart;
   /** A new one's account: the register it was made from. */
   defaultAccount?: string;
   save: (s: Schedule) => void | Promise<void>;
   close: () => void;
   onCreateCategory?: (name: string) => Promise<string | null>;
 }) {
-  const [frequency, setFrequency] = useState(schedule?.frequency ?? "monthly");
+  const [frequency, setFrequency] = useState(schedule?.frequency ?? start?.frequency ?? "monthly");
   // A new one starts tomorrow, the soonest it can wait for.
   const [draft] = useState<Transaction>(
-    () =>
-      schedule?.transaction ?? {
+    () => {
+      if (start) {
+        // Its category goes in as chosen, with its subcategory: the payee doesn't suggest another.
+        const [line] = start.transaction.splits;
+        if (line?.categoryId) handChoice(start.transaction.id, picked(line.categoryId, typeof line.subcategoryId === "string" ? line.subcategoryId : null));
+        return start.transaction;
+      }
+      return schedule?.transaction ?? {
         id: id(),
         date: "",
         // The transaction form starts it where a purchase in that register would.
@@ -1497,7 +1590,8 @@ export function ScheduleDialog({
         splits: [],
         transferAccountId: null,
         transferStatus: null,
-      },
+      };
+    },
   );
   const tomorrow = (() => {
     const d = new Date();
@@ -1507,7 +1601,7 @@ export function ScheduleDialog({
   return (
     <TransactionForm
       budget={budget}
-      initial={{ ...draft, date: schedule?.nextDate ?? tomorrow }}
+      initial={{ ...draft, date: schedule?.nextDate ?? start?.nextDate ?? tomorrow }}
       isNew={!schedule}
       defaultAccount={defaultAccount}
       close={close}
@@ -1524,7 +1618,7 @@ export function ScheduleDialog({
           transaction: tx,
           nextDate: tx.date,
           // A new next date starts the pattern again from there.
-          anchorDate: schedule && schedule.nextDate === tx.date ? schedule.anchorDate : tx.date,
+          anchorDate: (schedule ?? start)?.nextDate === tx.date ? (schedule ?? start)!.anchorDate : tx.date,
           frequency,
         });
         close();
@@ -1557,6 +1651,7 @@ export function ReconcileForm({
   }
   return (
     <Modal title={t("Reconcile {account}", { account: account.name })} close={close}>
+      <Unsaved draft={balance} />
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -1596,9 +1691,7 @@ export function ReconcileForm({
         )}
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
-            {t("Cancel")}
-          </button>
+          <CancelButton />
           <button className="primary" disabled={busy}>
             <BusyLabel busy={busy} idle={difference ? t("Add adjustment & reconcile") : t("Finish reconciliation")} working={t("Reconciling…")} />
           </button>

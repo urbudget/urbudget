@@ -64,10 +64,12 @@ private struct ScheduleListModel {
     }
 }
 
-/// What the schedule editor opens with: a schedule to edit, or nil for a new one.
+/// What the schedule editor opens with: a schedule to edit, a repeating payment to put on one, or
+/// neither for a new one.
 private struct ScheduleEditorRequest: Identifiable {
     let id = UUID()
     var schedule: JSON?
+    var found: RepeatingPayment?
 }
 
 /// Scheduled: what's due in the next 30 days, then every schedule soonest first with paused ones
@@ -79,6 +81,8 @@ struct SchedulesView: View {
     @State private var deleting: ScheduleItem?
     /// The engine's figures for the next 30 days (`schedulesSummary`).
     @State private var figures = Loaded<JSON>()
+    /// The payments the register repeats with no schedule yet (`repeatingPayments`).
+    @State private var repeating = Loaded<JSON>()
     /// The schedule search opened this page on (Request 57): scrolled to and marked.
     @Environment(\.searchAnchor) private var searchAnchor
 
@@ -106,6 +110,9 @@ struct SchedulesView: View {
         .loadPage("schedules.summary", version: DayVersion(store.version), into: $figures) {
             try await store.query("schedulesSummary", ["today": .string(Dates.today)])
         }
+        .loadPage("schedules.repeating", version: DayVersion(store.version), into: $repeating) {
+            try await store.query("repeatingPayments", ["today": .string(Dates.today), "dismissed": JSON(RepeatingDismissals.load(store.budgetKey).sorted())])
+        }
     }
 
     private func list(_ model: ScheduleListModel, marked: String?) -> some View {
@@ -119,6 +126,7 @@ struct SchedulesView: View {
             } else {
                 Section {
                     summary(figures.value, currency)
+                    BillRemindersRow()
                 } footer: {
                     Text("A transaction dated ahead waits here and is entered on its date, uncleared and waiting for approval; a repeating one carries on from there.")
                 }
@@ -143,6 +151,9 @@ struct SchedulesView: View {
             if !model.coming.isEmpty {
                 Section("Coming Up") { ForEach(model.coming) { row($0, currency, marked: marked) } }
             }
+            RepeatingPaymentsSection(read: repeating.value) { editing = ScheduleEditorRequest(found: $0) }
+            // Loan payments have reminders too, and one that's on can always be turned off.
+            if model.isEmpty { Section { BillRemindersRow() } }
             if !model.paused.isEmpty {
                 Section("Paused") { ForEach(model.paused) { row($0, currency, marked: marked) } }
             }
@@ -172,7 +183,7 @@ struct SchedulesView: View {
                     .accessibilityLabel("Add schedule")
             }
         }
-        .sheet(item: $editing) { ScheduleEditor(schedule: $0.schedule) }
+        .sheet(item: $editing) { ScheduleEditor(schedule: $0.schedule, found: $0.found) }
         .confirmationDialog("Delete this schedule?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { item in
             Button("Delete", role: .destructive) {
@@ -232,7 +243,7 @@ struct SchedulesView: View {
         .accessibilityHint("Opens the schedule")
         .id("schedule:\(item.id)")
         // The one search opened the page on stands out until the page is left.
-        .listRowBackground(marked == "schedule:\(item.id)" ? Color.urAccent.opacity(0.12) : nil)
+        .listRowBackground(marked == "schedule:\(item.id)" ? Color.urAccent.opacity(0.12) : Color.cardBackground)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !item.next.isEmpty {
                 Button { enter(item) } label: { Label("Enter", systemImage: "arrow.down.to.line") }.tint(.urAccent)

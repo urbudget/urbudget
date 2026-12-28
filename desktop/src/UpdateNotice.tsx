@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Download, LoaderCircle, RefreshCw, RotateCw } from "lucide-react";
 import { usePref } from "./prefs";
 import type { Updates } from "./updates";
+import { fileSize } from "./format";
 import { t } from "./i18n";
 import { textWidth } from "./ui/columns";
 
@@ -17,13 +18,6 @@ function useStoreWaiting(updates: Updates) {
     return () => clearTimeout(timer);
   }, [transfer]);
   return updates.channel === "microsoftStore" && (quiet || (updates.progress == null && !transfer?.bytes));
-}
-
-function transferSize(bytes: number) {
-  const mb = bytes >= 1_000_000;
-  return new Intl.NumberFormat(document.documentElement.lang || undefined, {
-    style: "unit", unit: mb ? "megabyte" : "kilobyte", maximumFractionDigits: 1,
-  }).format(bytes / (mb ? 1_000_000 : 1_000));
 }
 
 /** At 100%, Windows still needs to confirm that the package is ready. */
@@ -124,8 +118,8 @@ export function UpdateSetting({
                     <>
                       {" · "}
                       <bdi>
-                        {transferSize(storeTransfer.bytes)}
-                        {storeTransfer.total ? ` / ${transferSize(storeTransfer.total)}` : ""}
+                        {fileSize(storeTransfer.bytes)}
+                        {storeTransfer.total ? ` / ${fileSize(storeTransfer.total)}` : ""}
                       </bdi>
                     </>
                   )}

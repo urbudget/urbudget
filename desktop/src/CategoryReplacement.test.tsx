@@ -86,6 +86,15 @@ it("keeps a deleted category as a subcategory of its replacement, with the previ
   expect(sent.confirmedPreviewKey).toBe(`key-${reads}`);
 });
 
+it("says a savings goal goes along, as it does a term deposit", async () => {
+  vi.mocked(api.categoryReplacementPreview).mockImplementation(async (_b, request) => {
+    const p = shown(request, "key");
+    return { ...p, counts: { ...usage, termDeposits: 1, savingsGoals: 2 } };
+  });
+  open(demoBudget());
+  expect(await screen.findByText(/1 term deposit, 2 savings goals, its assigned money/)).toBeTruthy();
+});
+
 it("asks again when the budget moved past what it showed, without retrying", async () => {
   let reads = 0;
   vi.mocked(api.categoryReplacementPreview).mockImplementation(async (_b, request) => shown(request, `key-${++reads}`));

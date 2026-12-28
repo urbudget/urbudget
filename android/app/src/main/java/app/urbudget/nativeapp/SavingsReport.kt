@@ -95,7 +95,7 @@ internal fun savingsView(report: JSONObject, ctx: ReportBudget): SavingsView? {
         } + listOfNotNull(if (accounts.size < 2) null else
             FigureRow("total", Words[R.string.report_total], ctx.money(totals.optLong("balance")), if (balancesOnly) null else "$interest ${ctx.money(totals.optLong("earned"))}", style = RowStyle.Total)),
         active.map { c ->
-            Deposits.line(c, ctx.currency, Money.joined(listOfNotNull(Money.own(c.text("bank")).ifEmpty { null }, c.optLong("rate").takeIf { it > 0 }?.let(Deposits::certificateRate),
+            Deposits.line(c, ctx.currency, Money.joined(listOfNotNull(Money.own(c.text("bank")).ifEmpty { null }, Deposits.certificateRate(c),
                 if (c.isNull("estimatedProfit")) null else Words[R.string.deposit_expected_profit_amount, ctx.money(c.optLong("estimatedProfit"))])).ifEmpty { null }, Deposits.ends(c))
         },
         if (active.size > 1) ctx.money(deposits.optJSONObject("totals")?.optLong("principal") ?: 0L) else null,

@@ -635,7 +635,28 @@ struct CompactForm<Content: View>: View {
 private extension View {
     /// Every row of a list on the app's card, with lines between them to match.
     func appRows() -> some View {
-        listRowBackground(Color.cardBackground).listRowSeparatorTint(Color.rowSeparator)
+        listRowBackground(Color.cardBackground).listRowSeparatorTint(Color.rowSeparator).labelStyle(RowLabelStyle())
+    }
+}
+
+/// Labels in the app's lists. A list keeps a column for every label's icon, so its rows' words
+/// line up; in a button or a card's title that column is only a wide gap after a small icon, so
+/// there the icon sits close to its words, as outside a list.
+private struct RowLabelStyle: LabelStyle {
+    @Environment(\.font) private var font
+    @Environment(\.multilineTextAlignment) private var alignment
+
+    func makeBody(configuration: Configuration) -> some View {
+        // A row's own label is plain text at its start. A bordered button centers its label, and a
+        // title or a small button says its font.
+        if font == nil, alignment == .leading {
+            Label(configuration)
+        } else {
+            HStack(spacing: 6) {
+                configuration.icon.accessibilityHidden(true)
+                configuration.title
+            }
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 package app.urbudget.nativeapp.widgets
 
 import android.content.Context
+import app.urbudget.nativeapp.BillReminders
 import app.urbudget.nativeapp.GuideMemory
 import android.util.Log
 import app.urbudget.nativeapp.NativeServices
@@ -35,6 +36,8 @@ internal object WidgetRefresher {
     /** When this process last wrote the file (0 before the first): open widget sessions read it again when it changes. */
     val written = kotlinx.coroutines.flow.MutableStateFlow(0L)
     private var pending: Job? = null
+    /** The budget last shown, by its key. */
+    @Volatile private var shownKey: String? = null
 
     fun file(context: Context): File = File(context.applicationContext.filesDir, "widgets/widget.json")
 
@@ -51,6 +54,10 @@ internal object WidgetRefresher {
             val run = WidgetPrefs(app).shopping
             if (run != null && (budget == null || identity == null ||
                     run.optString("budgetKey") != GuideMemory.budgetKey(identity))) ShoppingRun.end(app)
+            // Opened over another: a reminder still showing was of that one's bills.
+            val key = identity?.let(GuideMemory::budgetKey)
+            if (key != null && shownKey != null && shownKey != key) BillReminders.budgetChanged(app)
+            if (key != null) shownKey = key
             if (budget != null) WidgetPrefs(app).format = WidgetFormat.ofBudget(budget, ::currencySymbol)
             request(app)
         }

@@ -255,6 +255,61 @@ describe("mixed-version private publication", () => {
 });
 
 describe("sync v2 publication", () => {
+  it("reserves only an active private parent and retains permission through an ordinary competing save", async () => {
+    await setup();
+    const initial = await content("2");
+    await perform("2", initial.m, initial.bytes);
+    env.DB.sqlite.exec("UPDATE sync_installations_v2 SET updated=1");
+    const scopeHeaders = await scope();
+    const capable = {...headers(), ...scopeHeaders, "X-Sync-Resources":"1"};
+    const reserve = (incarnation = "incarnation_2", extra = {}) => call("/upgrade/reserve", {
+      method:"POST", headers:json(null, {...capable, ...extra}),
+      body: JSON.stringify({budgetId:"budget_a", incarnation}),
+    });
+    const grants = async () => (await (await call("/bootstrap", {headers:capable})).json()).upgradeReservations;
+    expect((await reserve()).status).toBe(409);
+    env.SYNC_EFFECTS_ENABLED = "budget";
+    expect((await reserve("wrong_incarnation")).status).toBe(409);
+    expect((await reserve(undefined, {"X-Sync-Installation":"other_installation"})).status).toBe(409);
+    expect(await grants()).toEqual([]);
+    const grant = await (await reserve()).json();
+    expect(grant).toMatchObject({budgetId:"budget_a",incarnation:"incarnation_2", accountId});
+    expect(await (await reserve()).json()).toEqual(grant);
+    env.SYNC_EFFECTS_ENABLED = "0";
+    const edit = await content("3", {kind:"update",incarnation:"incarnation_2",newIncarnation:undefined,expectedVersion:"1"});
+    expect((await perform("3",edit.m,edit.bytes)).receipt.code).toBe("accepted");
+    expect(await grants()).toEqual([{budgetId:"budget_a",incarnation:"incarnation_2"}]);
+    env.SYNC_V2_PUBLICATION_PAUSED = "1";
+    expect((await reserve()).status).toBe(503);
+    env.SYNC_V2_PUBLICATION_PAUSED = "0";
+    const next = await content("4", {kind:"update",incarnation:"incarnation_2",newIncarnation:undefined,expectedVersion:"2"});
+    next.m.payload!.context.writer = "effects-base-1";
+    next.m.editIds = ["reviewed"];
+    next.m.editProofs = ["Y".repeat(43)];
+    expect((await perform("4",next.m,next.bytes)).receipt.code).toBe("accepted");
+    expect(await grants()).toEqual([]);
+    const other = await content("5", {budgetId:"budget_b"});
+    other.m.payload!.context.writer = "effects-base-1";
+    expect((await perform("5",other.m,other.bytes)).receipt.code).toBe("activation_disabled");
+  });
+  it("retires an unused reservation when the budget goes to trash", async () => {
+    await setup();
+    const initial = await content("2");
+    await perform("2",initial.m,initial.bytes);
+    env.DB.sqlite.exec("UPDATE sync_installations_v2 SET updated=1");
+    env.SYNC_EFFECTS_ENABLED = "budget";
+    const reserve = await call("/upgrade/reserve", {
+      method:"POST", headers:json(null,{...headers(), ...await scope(), "X-Sync-Resources":"1"}),
+      body:JSON.stringify({budgetId:"budget_a",incarnation:"incarnation_2"}),
+    });
+    expect(reserve.status).toBe(200);
+    const trash: Manifest = {...initial.m,operationId:"trash",kind:"trash",incarnation:"incarnation_2",expectedVersion:"1"};
+    delete trash.payload;
+    delete trash.newIncarnation;
+    expect((await perform("3",trash)).receipt.budget.state).toBe("trashed");
+    const row = env.DB.sqlite.prepare("SELECT upgrade_scope FROM sync_heads_v2 WHERE budget_id='budget_a'").get();
+    expect(row?.upgrade_scope).toBeNull();
+  });
   it("retains effect parents, checks receipts and fences earlier writers through rotation", async () => {
     await setup();
     const initial = await content("2");
@@ -1424,6 +1479,57 @@ it("gives heads moved before 0016 their origin while they keep the incarnation t
 });
 
 describe("the account's devices", () => {
+  it("refreshes an existing installation immediately, and only records confirmed syncs for the current version", async () => {
+    await setup();
+    expect((await boot()).deviceReports).toBe(1);
+    const list = async () => (await (await call("/installations")).json()).installations;
+    const receipt = async () => (await call(`/installations/${installationId}/receipt`)).json();
+    const prior = await receipt();
+    const [old] = await list();
+    expect(old).toMatchObject({ platform: null, appVersion: null, lastSyncedAt: null, updated: 0 });
+    const profile = { ...headers(), ...await scope(), "X-Sync-Resources": "1", "X-Sync-Unlocked": "1",
+      "X-Sync-Platform": "windows", "X-Sync-Version": "1.2.0" };
+    const seen = (extra = {}) => call("/catalog/changes?after=0", { headers: { ...profile, ...extra } });
+    const success = (extra = {}) => call("/installations/synced", { method: "POST", headers: { ...profile, ...extra } });
+    expect((await seen({ "X-Sync-Unlocked": "0" })).status).toBe(200);
+    expect(await list()).toEqual([old]);
+    expect((await seen()).status).toBe(200);
+    expect(await list()).toMatchObject([{ installationId, createdAt: old.createdAt, platform: "windows",
+      appVersion: "1.2.0", updated: 1, lastSyncedAt: null }]);
+    expect((await success({ "X-Sync-Epoch": "stale" })).status).toBe(409);
+    expect((await success({ "X-Sync-Version": "not a version" })).status).toBe(400);
+    expect((await list())[0].lastSyncedAt).toBeNull();
+    expect((await success()).status).toBe(204);
+    expect(Date.parse((await list())[0].lastSyncedAt)).toBeGreaterThan(0);
+    const marker = "2026-01-01T00:00:00.000Z";
+    await env.DB.prepare("UPDATE sync_installations_v2 SET last_synced_at=?1").bind(marker).run();
+    expect((await seen({ "X-Sync-Version": "1.2.1" })).status).toBe(200);
+    await success();
+    expect(await list()).toMatchObject([{ installationId, appVersion: "1.2.1", lastSyncedAt: marker }]);
+    expect(await receipt()).toEqual(prior);
+    // A downgrade within the touch interval also has to re-establish the old capability.
+    await call("/catalog/snapshot", { headers: { ...headers(), ...await scope() } });
+    expect(await list()).toMatchObject([{ installationId, platform: null, appVersion: null, updated: 0, lastSyncedAt: marker }]);
+  });
+  it("a delayed report cannot finish a pending upload or undo removal", async () => {
+    await setup();
+    const profile = { ...headers(), ...await scope(), "X-Sync-Resources": "1", "X-Sync-Unlocked": "1",
+      "X-Sync-Platform": "android", "X-Sync-Version": "1.2.0" };
+    await call("/catalog/snapshot", { headers: profile });
+    const {m} = await content("2");
+    expect((await post("/mutations/2/prepare", m)).status).toBe(200);
+    const success = () => call("/installations/synced", {method:"POST", headers:profile});
+    expect((await success()).status).toBe(204);
+    const list = async () => (await (await call("/installations")).json()).installations;
+    expect(await list()).toMatchObject([{installationId, lastSyncedAt:null, pending:1}]);
+    const remove = () => call(`/installations/${installationId}`, {method:"DELETE", headers:headers("other_device")});
+    expect((await remove()).status).toBe(409);
+    const {pending} = await (await call(`/installations/${installationId}/receipt`)).json();
+    await post("/mutations/2/cancel", {digest:pending.digest});
+    expect((await remove()).status).toBe(200);
+    await success();
+    expect(await list()).toEqual([]);
+  });
   it("lists each device that syncs with the name it gave and when it was last seen", async () => {
     await post("/installations", { installationId: "device_a", device: "  Ahmed's Mac  " }, "device_a");
     await post("/installations", { installationId: "device_b", device: "x".repeat(200) }, "device_b");
@@ -1454,8 +1560,10 @@ describe("the account's devices", () => {
     const listed = async () => (await (await call("/installations")).json()).installations.map((i: { installationId: string }) => i.installationId);
     expect(await listed()).toEqual(["device_a", "device_b", "device_c"]);
     const b = await boot();
+    await env.DB.prepare("UPDATE sync_installations_v2 SET last_synced_at='2026-01-01T00:00:00.000Z'").run();
     const reset: Manifest = { accountId, installationId: "device_b", operationId: "reset", kind: "keyReset", keyGeneration: b.keyGeneration, catalogEpoch: b.catalogEpoch, expectedProtocol: 2, key: { salt: "qrstuvwxyzabcdef", check: "new-synthetic-check" } };
     expect((await perform("1", reset)).receipt).toMatchObject({ outcome: "accepted", keyGeneration: "1" });
+    expect(await env.DB.prepare("SELECT 1 FROM sync_installations_v2 WHERE last_synced_at IS NOT NULL").first()).toBeNull();
     expect(await listed()).toEqual(["device_b"]);
     // With the old key a device is turned away, and stays out of the list.
     const old = await call("/catalog/changes?after=0", { headers: { "X-Sync-Generation": b.keyGeneration, "X-Sync-Epoch": b.catalogEpoch, "X-Sync-Installation": "device_a" } });

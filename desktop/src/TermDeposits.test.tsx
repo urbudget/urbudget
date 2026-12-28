@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { applySteps, engineRead, engineReadNow } from "./testEngine";
-import type { Budget } from "./types";
+import { today, type Budget } from "./types";
 import { step } from "./steps";
 import type { Transform } from "./useBudget";
 import { certificateStanding, type Certificate } from "./deposits";
@@ -162,7 +162,7 @@ it("reviews CD membership, links principal and shows the same liquidity on Budge
   expect(review.getByText("Unassigned")).toBeTruthy();
   await commit("Include in budget");
   expect(budget.accounts.find(a => a.id === "CD")?.onBudget).toBe(true);
-  const form = await begin("Use existing balance", "More actions");
+  const form = await begin("Add one already in this balance", "More actions");
   const change = (name: string, value: string) => fireEvent.change(form.getByLabelText(name), { target: { value } });
   change("Date", "2024-09-10");
   change("Amount deposited", "2000");
@@ -181,7 +181,7 @@ it("reviews CD membership, links principal and shows the same liquidity on Budge
   expect(open).toHaveBeenCalledOnce();
   view.rerender(<Liquidity budget={budget} />);
   expect(await screen.findByText("Categories with Locked Money")).toBeTruthy();
-  for (const label of ["Accessible Cash", "Lowest Balance", "Next Maturity"]) expect(screen.getByText(label)).toBeTruthy();
+  for (const label of ["Cash You Can Spend Now", "Lowest Balance", "Next Maturity"]) expect(screen.getByText(label)).toBeTruthy();
   const data = engineReadNow<{ locked: number; linked: number; liquid: number }>(budget, "liquidityReport", { today: "2026-01-01" });
   expect(data).toMatchObject({ locked: 200000, linked: 120000, liquid: 500000 });
 });
@@ -216,6 +216,21 @@ it("keeps the profit in or pays it out from one renewal dialog, with what was ty
   view.rerender(show());
   expect(await screen.findByText("Past Certificates")).toBeTruthy();
   expect(budget.transactions.filter(t => t.accountId === "Principal").map(t => t.amount)).toEqual([8000]);
+});
+
+it("shows a rate of more than two decimals as the bank quotes it, and says what ending early costs above the form", async () => {
+  const opened: Budget = { ...sample, accounts: sample.accounts.map(a => a.id === "CD" ? { ...a, openingBalance: 200000 } : a) };
+  const form = engineReadNow<{ params: Record<string, unknown> }>(opened, "termDepositForm", { mode: "existing", accountId: "CD", today: today() });
+  const ends = `${Number(today().slice(0, 4)) + 2}-01-15`;
+  const budget = await applySteps(opened, [step("termDeposit", {
+    ...form.params, date: today(), principal: "2000", reference: "9", maturity: ends, destination: "Principal", plan: "redeem", rate: "4.125",
+  })]);
+  render(<DepositAccount savings={false} budget={budget} accountId="CD" transform={vi.fn()} />);
+  expect(await screen.findByText("4.125%")).toBeTruthy();
+  await choose("Actions for Certificate 9", "Cash out");
+  const dialog = await screen.findByRole("dialog", { name: "Cash out 9" });
+  const warning = within(dialog).getByText(/hasn't matured yet/);
+  expect(dialog.querySelector("form")!.firstElementChild).toBe(warning);
 });
 
 it("shows the balance history of an older savings account without claiming zero interest", async () => {

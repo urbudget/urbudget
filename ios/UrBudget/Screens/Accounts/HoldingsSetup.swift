@@ -303,6 +303,7 @@ struct PositionsFileSheet: View {
     @State private var rate = ""
     @State private var saving = false
     @State private var asking: AssistantRequest?
+    @State private var edits = FormEdits()
     /// The file has taken a moment to read: only then is there a spinner.
     @State private var slow = false
 
@@ -343,7 +344,7 @@ struct PositionsFileSheet: View {
             .navigationTitle("Positions file")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     SlowSpinner(busy: saving) {
                         Button("Save holdings") { save() }
@@ -356,7 +357,8 @@ struct PositionsFileSheet: View {
             .whenSlow(read == nil && problem == nil, $slow)
             .sheet(item: $asking) { AssistantView(request: $0) }
         }
-        .interactiveDismissDisabled(saving)
+        .notingEdits(edits, ["date": .string(date), "currency": .string(currency), "rate": .string(rate)], ready: read != nil)
+        .asksBeforeDiscarding(edits, saving: saving)
     }
 
     /// An amount of the file's, in the currency its figures are in.
@@ -506,6 +508,7 @@ struct TypedValueSheet: View {
     @State private var date = Dates.today
     @State private var problem: String?
     @State private var saving = false
+    @State private var edits = FormEdits()
 
     var body: some View {
         let name = account.text("name")
@@ -535,7 +538,7 @@ struct TypedValueSheet: View {
             .navigationTitle("Value of \(name)")
             .inlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .cancellationAction) { CancelButton(edits: edits, saving: saving) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     SlowSpinner(busy: saving) {
                         Button("Save value") { save() }
@@ -545,7 +548,8 @@ struct TypedValueSheet: View {
                 }
             }
         }
-        .interactiveDismissDisabled(saving)
+        .notingEdits(edits, ["value": .string(value), "date": .string(date)])
+        .asksBeforeDiscarding(edits, saving: saving)
     }
 
     private func save() {

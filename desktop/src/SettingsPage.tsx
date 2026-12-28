@@ -2,7 +2,9 @@ import { useBudgetAccess } from "./budgetAccess";
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { ArrowDownLeft, Check, Database, Download, FileUp, FolderOpen, RefreshCw, RotateCcw } from "lucide-react";
-import { api, desktop } from "./bridge";
+import { api, desktop, type Backup } from "./bridge";
+import { BackupList } from "./Backups";
+import { NeedsCategoryRow } from "./BankCategories";
 import { BankSyncSettings } from "./BankSync";
 import { InvestmentsSettings } from "./Investments";
 import { YnabImport } from "./YnabImport";
@@ -312,12 +314,14 @@ export function SettingsPage({
   onReload,
   onExport,
   onImportFile,
+  onRestoreBackup,
   importYnab,
   acceptYnab,
   resolveYnab,
   onAsk,
   openBudget,
   onBankSync,
+  onNeedsCategory,
   onBankImport,
   theme,
   setTheme,
@@ -356,6 +360,8 @@ export function SettingsPage({
   onReload: () => void;
   onExport: () => void;
   onImportFile: (file: File) => void;
+  /** Asks, then puts one of the budget's own backups in its place. */
+  onRestoreBackup?: (backup: Backup) => void;
   importYnab: (request: YnabImportRequest) => Promise<ImportResult>;
   acceptYnab: (reviewId: string) => Promise<ImportResult>;
   resolveYnab: (reviewId: string, choices: Record<string, string>) => Promise<ImportResult>;
@@ -365,6 +371,8 @@ export function SettingsPage({
   openBudget: (id: string) => Promise<void>;
   /** Syncs every account linked to a bank. */
   onBankSync: () => void;
+  /** Opens the purchases that need a category, to file them together. */
+  onNeedsCategory?: () => void;
   /** Opens the page that imports a bank file. */
   onBankImport: () => void;
   /** Opens the budget library. */
@@ -378,6 +386,8 @@ export function SettingsPage({
   const importRef = useRef<HTMLInputElement>(null);
   const version = usePageData<string>("appVersion", "", desktop ? () => getVersion() : null, []).data ?? "";
   const [backingUp, setBackingUp] = useState(false);
+  // Counts the backups made here, so the list of them reads again.
+  const [backups, setBackups] = useState(0);
   const reveal = (path: string) => () =>
     void api.reveal(path).catch((e) => toast({ message: errorText(e), tone: "error" }));
   // A null path is a cancelled save panel.
@@ -407,57 +417,10 @@ export function SettingsPage({
 
       {tab === "general" && (
         <>
-          <div className="search-anchor" data-search-anchor="settings.hideAmounts"><PrivacySettings /></div>
-          <section className="panel" data-search-anchor="settings.budgetFormat">
-            <h2>{t("Budget")}</h2>
-            <label className="field-wide">
-              {t("Budget name")}
-              <CommitInput
-                value={budget.name}
-                maxLength={200}
-                validate={(v) => !!v.trim()}
-                onCommit={(name) =>
-                  edit(
-                    (d) => {
-                      d.name = name.trim();
-                    },
-                    [workflow({ type: "setBudgetSettings", name })],
-                  )
-                }
-              />
-            </label>
-            <BudgetFormatFields
-              value={{
-                currency: budget.currency,
-                numberFormat: numberFormatFor(budget.currency, budget.numberFormat),
-                dateFormat: budget.dateFormat ?? "iso",
-              }}
-              onChange={(v) =>
-                edit(
-                  (d) => {
-                    d.currency = v.currency;
-                    d.numberFormat = v.numberFormat;
-                    d.dateFormat = v.dateFormat;
-                  },
-                  // The engine keeps any number-format setting this window doesn't know.
-                  [workflow({ type: "setBudgetSettings", currency: v.currency, numberFormat: v.numberFormat, dateFormat: v.dateFormat })],
-                )
-              }
-            />
-            <p className="help">{t("The currency only changes how amounts are labeled. Amounts are never converted.")}</p>
-          </section>
           <section className="panel">
             <h2>{t("App")}</h2>
             <p className="help">{t("These apply on this computer, to every budget.")}</p>
             <div className="setting-list">
-              {desktop && <div className="search-anchor" data-search-anchor="settings.updates"><UpdateSetting updates={updates} version={version} onInstall={onInstallUpdate} /></div>}
-              {desktop && !updates.asksPassword && (
-                <Toggle
-                  pref="autoUpdate"
-                  title={t("Auto update")}
-                  help={t("Once one has downloaded, UrBudget installs it when it has sat unused for a while (a Microsoft Store copy, also when you close it), saving your budget first. Off, updates wait for you to install them.")}
-                />
-              )}
               <div className="search-anchor" data-search-anchor="settings.language"><LanguageChoice /></div>
               <div className="setting-row" data-search-anchor="settings.theme">
                 <span>
@@ -510,10 +473,57 @@ export function SettingsPage({
                   <RotateCcw size={14} /> {t("Reset layout")}
                 </button>
               </div>
+              {desktop && <div className="search-anchor" data-search-anchor="settings.updates"><UpdateSetting updates={updates} version={version} onInstall={onInstallUpdate} /></div>}
+              {desktop && !updates.asksPassword && (
+                <Toggle
+                  pref="autoUpdate"
+                  title={t("Auto update")}
+                  help={t("Once one has downloaded, UrBudget installs it when it has sat unused for a while (a Microsoft Store copy, also when you close it), saving your budget first. Off, updates wait for you to install them.")}
+                />
+              )}
               <GuideRows />
               <div className="search-anchor" data-search-anchor="settings.feedback"><SendFeedbackRow /></div>
             </div>
           </section>
+          <section className="panel" data-search-anchor="settings.budgetFormat">
+            <h2>{t("Budget")}</h2>
+            <label className="field-wide">
+              {t("Budget name")}
+              <CommitInput
+                value={budget.name}
+                maxLength={200}
+                validate={(v) => !!v.trim()}
+                onCommit={(name) =>
+                  edit(
+                    (d) => {
+                      d.name = name.trim();
+                    },
+                    [workflow({ type: "setBudgetSettings", name })],
+                  )
+                }
+              />
+            </label>
+            <BudgetFormatFields
+              value={{
+                currency: budget.currency,
+                numberFormat: numberFormatFor(budget.currency, budget.numberFormat),
+                dateFormat: budget.dateFormat ?? "iso",
+              }}
+              onChange={(v) =>
+                edit(
+                  (d) => {
+                    d.currency = v.currency;
+                    d.numberFormat = v.numberFormat;
+                    d.dateFormat = v.dateFormat;
+                  },
+                  // The engine keeps any number-format setting this window doesn't know.
+                  [workflow({ type: "setBudgetSettings", currency: v.currency, numberFormat: v.numberFormat, dateFormat: v.dateFormat })],
+                )
+              }
+            />
+            <p className="help">{t("The currency only changes how amounts are labeled. Amounts are never converted.")}</p>
+          </section>
+          <div className="search-anchor" data-search-anchor="settings.hideAmounts"><PrivacySettings /></div>
         </>
       )}
 
@@ -551,6 +561,11 @@ export function SettingsPage({
                 pref="showUpcoming"
                 title={t("Open scheduled transactions")}
                 help={t("Schedules are listed at the top of each register, under a heading that folds them away. This sets whether they start open; the heading or Filters switch it there.")}
+              />
+              <Toggle
+                pref="enterDue"
+                title={t("Enter due schedules on opening")}
+                help={t("Scheduled transactions that are due are added when the app opens.")}
               />
               <Toggle
                 pref="runningBalance"
@@ -595,6 +610,7 @@ export function SettingsPage({
       {tab === "import" && (
         <>
           {transform && <BankSyncSettings budget={budget} edit={edit} transform={transform} onSync={onBankSync} />}
+          {transform && onNeedsCategory && <NeedsCategoryRow budget={budget} onOpen={onNeedsCategory} />}
           {transform && savedCalls && <div className="search-anchor" data-search-anchor="settings.ibkr"><InvestmentsSettings budget={budget} transform={transform} saved={savedCalls} /></div>}
           <div className="search-anchor" data-search-anchor="settings.ynab"><YnabFileImport budget={budget} openBudget={openBudget} /></div>
           <YnabImport
@@ -636,6 +652,7 @@ export function SettingsPage({
                 try {
                   if (!(await flush())) throw new Error(t("Save or resolve your changes first."));
                   const path = await api.backup();
+                  setBackups((n) => n + 1);
                   saved(t("Backup created."), path);
                 } catch (e) {
                   fail(e);
@@ -647,6 +664,7 @@ export function SettingsPage({
               <Database size={15} /> {t("Back up now")}
             </button>
           </section>
+          {onRestoreBackup && <BackupList budgetId={budgetId} made={`${metadata?.token ?? ""} ${backups}`} onRestore={onRestoreBackup} />}
           <section className="panel">
             <h2>{t("Automatic backups")}</h2>
             <div className="setting-list">
@@ -765,7 +783,7 @@ export function SettingsPage({
               {t("Cash accounts fund your plan. Tracking accounts count toward net worth but stay outside the plan. Card purchases from funded categories move money into the card's payment category; payments use that money.")}
             </p>
             <p>
-              {t("Positive category balances roll over. Cash overspending reduces next month's Unassigned; credit overspending becomes card debt. Your budget is stored only on this computer and is not encrypted; your operating system protects access to the file.")}
+              {t("Positive category balances roll over. Cash overspending reduces next month's Unassigned; credit overspending becomes card debt. Your budget is stored on this computer and is not encrypted; your operating system protects access to the file. With Sync on, an encrypted copy is also in the cloud.")}
             </p>
           </section>
         </>
