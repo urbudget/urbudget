@@ -12,6 +12,49 @@ workflow puts `main` live ([deploy.yml](.github/workflows/deploy.yml), see the
 | Android | `android/app/build.gradle.kts` | `android-v1.2.3` | [android-release.yml](.github/workflows/android-release.yml) builds the signed App Bundle and sends it to Play | Play's internal track (or the `PLAY_TRACK` variable's), then promote it in Play Console. The very first bundle is uploaded by hand from the run's artifacts |
 | iOS | `ios/project.yml` and the Xcode project | `ios-v1.2.3` | [ios-release.yml](.github/workflows/ios-release.yml) uploads the build to App Store Connect | TestFlight, then submit it for review in App Store Connect |
 
+## Apple builds on the release Mac
+
+**Build iOS and macOS locally first for speed.** Check signing access before starting a hosted job. Use the GitHub signing workflow when a required tool or signing identity is unavailable locally. Keep the same source revision, financial integrity checks, simulator coverage and release verification in either case. Record the commit and version with the signed artifact.
+
+### iOS
+
+Use the Xcode and Swift versions in [ios-release.yml](.github/workflows/ios-release.yml). In Xcode → Settings → Apple Accounts, check that the UrBudget team is present and can sign for App Store distribution. App Store Connect in a browser has a separate session. Pick an unused build number after checking processed and in-flight builds. A GitHub run number can collide with a previous local upload.
+
+Run the following from the release checkout after setting `BUILD_NUMBER`. It builds the app and widget locally and exports a distribution IPA without uploading it. The intermediate signatures preserve both App Group entitlements for automatic distribution signing.
+
+```sh
+set -eu
+: "${BUILD_NUMBER:?Set a fresh iOS build number}"
+out=$(mktemp -d)
+archive="$out/UrBudget.xcarchive"
+xcodebuild -project ios/UrBudget.xcodeproj -scheme UrBudget -configuration Release \
+  -destination 'generic/platform=iOS' -derivedDataPath "$out/build" -archivePath "$archive" \
+  CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" archive
+app="$archive/Products/Applications/UrBudget.app"
+sed 's/$(APP_GROUP)/group.app.urbudget/' ios/UrBudget/UrBudget.entitlements > "$out/groups.plist"
+codesign --force --sign - --entitlements "$out/groups.plist" "$app/PlugIns/UrBudgetWidgets.appex"
+codesign --force --sign - --entitlements "$out/groups.plist" "$app"
+cp ios/ExportOptions.plist "$out/ExportOnly.plist"
+plutil -replace destination -string export "$out/ExportOnly.plist"
+xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$out/ExportOnly.plist" \
+  -exportPath "$out/export" -allowProvisioningUpdates
+```
+
+Verify the exported app and widget have Apple Distribution signatures, the correct team, bundle IDs, build number and `group.app.urbudget`. Keep a single uploader. Pushing an `ios-v*` tag starts an upload workflow. If a remote upload was already scheduled, check its result before sending the same release locally.
+
+For an authorized local upload, use the same archive and the checked-in upload options.
+
+```sh
+xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist ios/ExportOptions.plist \
+  -exportPath "$out/upload" -allowProvisioningUpdates
+```
+
+Wait for processing in App Store Connect. Select the exact build, verify the release mode and localized notes, save, add it for review and submit the review request. Verify **Waiting for Review**, **In Review** or a later status before reporting submission.
+
+### macOS
+
+Check the Developer ID Application identity, notarization access, both Darwin Rust targets and the existing [updater key](desktop/README.md#the-updater-signing-key). The iOS distribution profile does not cover these. From `desktop/`, run `npm ci` and `npm run tauri -- build --target universal-apple-darwin` with the existing signing configuration. Verify both architectures, the code signature, notarization ticket and updater signature before publishing. Coordinate with the desktop workflow, which also builds macOS when a desktop tag is pushed. Verify the exact files in the combined draft before publishing it.
+
 ## Making a release
 
 ```sh
@@ -60,7 +103,7 @@ confirmation format, exercise the same data on each client and in the engine, as
 - **Android:** the version code comes from the version, in the scheme the Tauri Android app used
   (1.2.3 is 1002003). To upload the same version again, run **Android release** from the Actions
   tab with a higher version code. Upload `mapping.txt` with the bundle so crash reports are readable.
-- **iOS:** the build number is the workflow's run number, so each upload has a new one.
+- **iOS** uses the chosen local build number or the workflow run number. Check App Store Connect before switching upload methods.
 
 The native apps in `android/` and `ios/` replaced the Tauri phone builds `desktop/` used to have,
 with the same app IDs (`app.urbudget`). Neither Tauri phone app was published, and their
