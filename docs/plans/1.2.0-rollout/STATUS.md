@@ -1,10 +1,10 @@
 # 1.2.0 release handoff
 
-**HOLD · Mobile reviews and a desktop draft authorized · No public release or production access**
+**HOLD · Both mobile reviews submitted · Desktop prepared · No public release or production access**
 
 Last verified 2026-12-28 UTC by Codex. The isolated rehearsal passed. The owner explicitly approved publishing the qualified client commit to GitHub main and creating Android and desktop build tags. Only the frozen client revision was pushed. All later Worker and rollout commits remain local. The server rollout, production monitoring and any change to live eligibility, review fixtures or public availability require separate authorization. There is no live observation window. A separately authorized earlier aggregate read is recorded below.
 
-**Current operator** — Codex is preparing held mobile submissions and the unpublished desktop build. Verify channel state before any retry. Never infer a submission from a tag, successful build or upload. Keep public sharing, conversion, new enrollment and review overrides closed. Do not deploy the Worker included in the client tag.
+**Next handoff** — Codex verified both submissions at 20:23 UTC and left desktop unpublished. The review states are observations, not approvals. Do not submit a duplicate, start a production migration, enable features or publish any channel. The next operator should check current reviews, outstanding validation, the exact server baseline and authorization before any release decision. Do not deploy the older Worker from the client tag.
 
 [Rollout sequence, percentages and decisions](README.md) · [Migration and recovery instructions](operations.md) · [General release procedure](../../../RELEASING.md)
 
@@ -45,15 +45,15 @@ Earlier local supporting evidence, if retained, is in `reports/qualify-120-andro
 | Isolated rehearsal | Passed locally | Synthetic 0036 → 0039, separate 0021 bridge checks, interrupted DDL, continuous writes and encrypted restore. Live schema and provider behavior unverified. |
 | Production inventory and protection | No authorization | Timestamped live state, protected recovery point, capacity and verified bridge or retention coverage |
 | Compatible deployment | On hold | Applied migrations, effective settings, mixed-version result and completed daily cleanup cycle |
-| Store review and distribution | Preparing held reviews | No publication approved. Verify each store independently. |
+| Store review and distribution | Mobile submitted, desktop draft | No publication approved. Keep both holds and verify each store independently. |
 | Adoption and feature rollout | On hold | Baseline counts, pilot evidence and a separate decision for each expansion |
 
 | Distribution channel | Artifact and version | Submitted or draft | Hold and approval | Public version and tested upgrade |
 |---|---|---|---|---|
 | App Store | 1.2.0 (24) | Waiting for Review | Manual release verified | 1.1.2 ready for distribution |
-| Google Play | 1.2.0 (1002000) | Signing run 52371722187 | Managed publishing on after reload | Recheck before release |
-| Microsoft Store | Unknown | Unknown | Unknown | Unknown |
-| Desktop direct, macOS / Windows / Linux | desktop-v1.2.0 | Draft build 52371722511 | Keep unpublished | Verify signed assets and installed smoke |
+| Google Play | 1.2.0 (1002000) | Changes in review | Managed publishing on after reload | 1.1.2 (1001002) prior production release |
+| Microsoft Store | 1.2.0.0 x64 MSIX | Packaged only | No Partner Center submission | Verify Store delivery before advertising |
+| Desktop direct, macOS / Windows / Linux | desktop-v1.2.0 | [Unpublished draft](https://github.com/urbudget/urbudget/releases/tag/desktop-v1.2.0) | Hold until separate decision | Signatures and installed Windows checks passed |
 
 | Feature | Last verified live setting | Eligible / selected / offered / used | Next step |
 |---|---|---|---|
@@ -99,6 +99,18 @@ The approved GitHub fast-forward ended at d361dd79. Tags android-v1.2.0 and desk
 ### 2026-12-28 19:56 UTC · Apple submission
 
 App Store Connect reported **Waiting for Review** for iOS 1.2.0 (24) after a single-item submission with manual release. The prior build was 1.1.2 (23). Verified the app and widget signatures, 16 localized notes, preserved sign-in details and the manual release selection. Review notes disclose that shared invitations remain unavailable and synced savings features depend on server and device readiness. Apple review of this submission alone cannot verify server functionality that reviewers could not exercise.
+
+### 2026-12-28 20:14 UTC · Desktop draft
+
+[Release build 52371722511](https://github.com/urbudget/urbudget/actions/runs/52371722511) passed. Draft 501403197 has the tag desktop-v1.2.0 at d361dd79, release notes and ten files. Verified all ten SHA-256 digests and four updater signatures. The universal app contains arm64 and x86_64. The DMG checksum passed. The enclosed app carries the notarization ticket, and Gatekeeper accepted it. Windows verified the matching installer digest, first-run layout, empty library, local edit and restart. Checked MSIX version and archive integrity, Debian metadata and Linux AppImage architecture. No distribution workflow or Partner Center submission was started.
+
+The separate macOS sync and iOS simulator jobs were cancelled before either got a GitHub runner. GitHub reported capacity constraints for both. Keep that gap distinct from the signed builds, the existing local Mac and iOS qualification, and the local mixed-version runs. No additional remote test workflows were requested.
+
+### 2026-12-28 20:23 UTC · Google review and final mobile readback
+
+[Android release 52371722187](https://github.com/urbudget/urbudget/actions/runs/52371722187) passed. The bundle’s upload certificate matched 1.1.2. Verified the signed bundle, mapping file, native libraries, all 17 release note languages and review instructions. Play reported no loss of phone or tablet support. Saved guidance on private sync and gated features without changing the review account credentials. There were no unrelated pending changes.
+
+After refresh, Google Play showed **Managed publishing on** and **Changes in review** for 1002000 (1.2.0), with automated checks running. The requested change is a full rollout on the existing track when manually published. Apple still showed **Waiting for Review** for 1.2.0 (24). Neither approval nor publication was observed. Leave both releases held. Keep the Microsoft package in the desktop draft. The separate [app](https://github.com/urbudget/urbudget/actions/runs/52371722415) and [sync](https://github.com/urbudget/urbudget/actions/runs/52371722357) checks were still running at this observation. Check them and the two unallocated Mac jobs at the next decision. The local operator did not access production or change any live sync flags, data, reviewer access or deployment.
 
 ### Entry template
 
