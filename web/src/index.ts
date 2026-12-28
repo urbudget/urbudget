@@ -19,7 +19,6 @@ import { cleanupSyncObjects, syncActive, syncUsage } from "./sync";
 export { SyncLive } from "./sync-v2/live";
 import { closure, depart, invited, shareable, sponsoring } from "./sync-v2/resources";
 import { dispatch as dispatchSync,notify } from "./sync-v2/live";
-import { syncV1 } from "./sync-v1";
 import { syncV2 } from "./sync-v2";
 import { maintainSyncV2, reclaimObjects } from "./sync-v2/objects";
 import { ApiError, countEvent, jsonBody, now, randomId, writeQuotaExceeded } from "./util";
@@ -141,7 +140,12 @@ api.route("/billing/google/notifications", googleNotifications);
 api.route("/billing/google", googleBilling);
 api.route("/billing/apple/notifications", appleNotifications);
 api.route("/billing/apple", appleBilling);
-api.route("/sync", syncV1);
+// Retire only sync v1. Older apps still need the other /api/v1 services.
+// Send the same upgrade signal before reading a body, session or sync state.
+api.all("/sync/*", c => c.json({
+  error: "sync_upgrade_required",
+  message: "Update UrBudget on this device to continue syncing. Keep the app installed to preserve your local changes.",
+}, 426));
 api.route("/releases", releases);
 api.route("/visits", visits);
 api.route("/usage", usage);

@@ -52,7 +52,7 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
   await command(["d1", "execute", "urbudget-sync-v2-local", ...base, "--file", seed]);
   // Restart only this process tree on the same local D1/R2 state. No test endpoint or
   // runtime flag editor is attached to the Worker.
-  const entry = legacyFixtures ? ["test/legacy-worker.ts"] : [];
+  let entry = legacyFixtures ? ["test/legacy-worker.ts"] : [];
   const url = `http://127.0.0.1:${port}`;
   let child, output = "";
   async function launch(overrides = {}) {
@@ -85,6 +85,14 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
   return {
     url, accountId, email, token, persist,
     get child() { return child; },
+    // Replace the synthetic v1 writer with the actual release entry point.
+    // Preserve storage and run all subsequent restarts on the release Worker.
+    retireLegacy: async vars => {
+      if (!entry.length) throw new Error("No legacy fixture is running");
+      await stopOwnedWorker(child, port);
+      entry = [];
+      await launch(vars);
+    },
     restart: async vars => {
       await stopOwnedWorker(child, port);
       await launch(vars);

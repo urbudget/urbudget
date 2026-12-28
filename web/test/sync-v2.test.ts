@@ -55,6 +55,52 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); env.DB.sqlite.close(); });
 
+describe("retired sync v1 on the release Worker", () => {
+  it("rejects every old method before authentication, storage, or billing", async () => {
+    const queries = vi.spyOn(env.DB, "prepare");
+    const reads = vi.spyOn(env.SYNC, "get");
+    const writes = vi.spyOn(env.SYNC, "put");
+    const deletes = vi.spyOn(env.SYNC, "delete");
+    for (const [method, path, body] of [
+      ["GET", ""], ["GET", "/"], ["GET", "/key"], ["PUT", "/key", "malformed"],
+      ["PUT", "/key", '{"reset":true}'], ["GET", "/budgets"], ["GET", "/budgets/old"],
+      ["PUT", "/budgets/old", "old bytes"], ["DELETE", "/budgets/old"], ["POST", "/future"],
+    ]) {
+      for (const credentials of [{}, auth]) {
+        const result = await app.request("/api/v1/sync" + path, {method,headers:credentials,body},env);
+        expect(result.status, method+" "+path).toBe(426);
+        expect(result.headers.get("Cache-Control")).toContain("no-store");
+        expect(await result.json()).toMatchObject({error:"sync_upgrade_required", message:expect.stringContaining("Update UrBudget")});
+      }
+    }
+    for (const operation of [queries, reads, writes, deletes, fetch]) expect(operation).not.toHaveBeenCalled();
+  });
+
+  it("keeps v1 account services and v2 setup, pending uploads and receipt replay available", async () => {
+    const me = await app.request("/api/v1/me",{headers:auth},env);
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({sync:{active:true}});
+    const retired = async () => {
+      const res = await app.request("/api/v1/sync/key", {method:"PUT",headers:json(null),
+        body:JSON.stringify({salt:"abcdefghijklmnop",check:"old-check",reset:true})},env);
+      expect(res.status).toBe(426);
+    };
+    await retired();
+    expect((await setup()).receipt.code).toBe("accepted");
+    const {m,bytes} = await content("2");
+    const {digest} = await (await post("/mutations/2/prepare",m)).json();
+    const blob = await call("/mutations/2/blob",{method:"PUT",headers:{...headers(),"X-Sync-Digest":digest},body:bytes});
+    expect(blob.status).toBe(200);
+    await retired();
+    const commit = async () => (await (await post("/mutations/2/commit",{digest})).json()).receipt;
+    const saved = await commit();
+    expect(saved).toMatchObject({code:"accepted",acceptedVersion:"1"});
+    await retired();
+    expect(await commit()).toEqual(saved);
+    expect(await boot()).toMatchObject({protocol:2,check:"synthetic-check"});
+  });
+});
+
 describe("catalog reads while D1 refuses writes", () => {
   const quota = "D1_ERROR: Your account has exceeded D1''s free tier daily row write limit. Upgrade to a paid plan or wait until tomorrow (midnight UTC) to continue.";
   const fail = (name: string, target: string, message = quota) =>

@@ -1922,11 +1922,11 @@ async function runAll() {
 
 try {
   if (!legacyFixtures) {
-    // Released apps on an account that never left protocol 1 still sync there (src/sync-v1.ts).
+    // Even an account with no prior sync state must never start a v1 ledger.
     const first = await fetch(local.url + "/api/v1/sync/budgets", {
       headers: { Authorization: "Bearer " + local.token },
     });
-    assert.deepEqual([first.status, (await first.json()).error], [404, "no_key"], "the release Worker still serves protocol 1");
+    assert.deepEqual([first.status, (await first.json()).error], [426, "sync_upgrade_required"], "the release Worker must reject protocol 1");
   }
   if (structural) {
     const response = await fetch(local.url + "/api/v2/sync/bootstrap", {
