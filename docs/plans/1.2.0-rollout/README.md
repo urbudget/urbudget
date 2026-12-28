@@ -17,13 +17,13 @@ With 200 eligible owners, expect roughly 2, 10, 50 and 200 owners in total. The 
 | Private features | Account with every active, non-cut-off installation confirmed as a newer private reader, including dormant devices. | 1.2.0 adds a goal or CD. A 1.1.2 peer reads it and sends an ordinary edit back. An older PC blocks conversion while a purchase still syncs. |
 | Sharing | Sponsoring owner account. Independently validate the owner and joining account's installations at each admission step. Guests can be outside the sponsor percentage. | Owner invites, editor writes, viewer cannot write, removal preserves unsent work, and each personal budget still syncs. |
 
-The [local replacement Worker](operations.md#required-server-work) now enforces distinct groups for all four features and for protocol 1 import. The original Worker at the client tag is unsuitable for these pilots. A percentage never overrides compatibility, permissions or consent. Keep background conversion closed.
+The [local replacement Worker](operations.md#required-server-work) enforces distinct groups for all four features. The compatible server [retires the protocol 1 API](operations.md#retire-protocol-1-with-the-compatible-server) for everyone. The separately gated v2 recovery import stays closed. The original Worker at the client tag is unsuitable for these pilots. A percentage never overrides compatibility, permissions or consent. Keep background conversion closed.
 
 ## Order of work
 
 1. Use the separate Worker revision recorded in the handoff. The eligibility regressions and Admin reporting checks passed locally. Retain the frozen client tag.
 2. Rehearse with disposable data and continuous writes through migration 0039. Verify migration interruption, lost receipts, an offline PC, denied changes, restoration and rollback. Rehearse again if the authorized live inventory reveals a different starting point.
-3. After approval, inspect the service, protect encrypted files and deploy the compatible server with new enrollments closed. Observe a full usage and cleanup cycle. Keep normal sync running.
+3. After approval, inspect the service, protect encrypted files, verify the legacy account count and deploy the compatible server with new enrollments closed. Repeat that count after previous requests drain. Observe a full usage and cleanup cycle. Keep normal sync running.
 4. Qualify the signed packages. Give reviewers isolated pairs. Hold store publication manually until all supported channels can update. Record submission, approval and actual availability separately. Verify the Microsoft Store offers the package before advertising it.
 5. Review adoption and stability. Run each feature's pilot and percentage steps independently. Leave a feature open to existing users when safely possible even if new enrollment closes. Finish only after a final observation window and a recorded decision for every feature.
 

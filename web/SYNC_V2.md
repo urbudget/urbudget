@@ -157,10 +157,16 @@ an update after conversion of an individual private budget. The second can read 
 effects but needs an update for a promoted budget. Keep both devices' local files and
 pending journals during upgrades. Resume with the same account and sync key.
 
-New accounts and updated apps use v2 only. [Protocol 1's routes](src/sync-v1.ts) stay for
-released apps on accounts that never left it, and answer HTTP 426 once an account has. An
-updated app can move such an account during sync when selected by `SYNC_IMPORT_PERCENT`.
-This restriction also applies to a protocol 1 reset. With `SYNC_V2_ENABLED="1"`, a new account uses
+The [release Worker](src/index.ts) retires the protocol 1 HTTP API. All methods
+under `/api/v1/sync` return 426 `sync_upgrade_required` before any session,
+billing or storage work. The older [test writer](test/legacy-worker.ts) only
+seeds historical fixtures. See the [cutover checks](../docs/plans/1.2.0-rollout/operations.md#retire-protocol-1-with-the-compatible-server).
+This retirement preserves the existing v2 initial setup state, data recovery,
+receipt replay and legacy ciphertext support.
+
+`SYNC_IMPORT_PERCENT` controls only the v2 migration or reset of a legacy key.
+It defaults to zero for rollout. It cannot reactivate protocol 1.
+With `SYNC_V2_ENABLED="1"`, a new account uses
 `keySetup`. An unmigrated account can import its existing key and ledger via
 `migrateProtocol` using a verified saved key or its passphrase. An explicit
 forgotten-passphrase reset goes through one v2 `keyReset` control bound to

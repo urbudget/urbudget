@@ -12,7 +12,7 @@ This runbook describes the 1.2.0 candidate. Execute only the approved step in th
 | 1.2.0 plus 1.1.1 or 1.1.2 that has reported reader support | Once admitted, 1.2.0 can add goals and on/off-budget CDs. The compatibility app can read the newer private data and sync ordinary edits. It has fewer editing controls. | Wait. Compatibility builds lack the complete sharing flow. |
 | All registered installations confirmed on a qualified sharing build | Private upgrades may start within the approved group. Compatible budgets can stay in their original format. | Owner may share a converted budget. Require eligible participants, owner consent and existing plan and key checks. |
 | A previously unknown old installation returns after a conversion | It needs an in-place update for that budget. Preserve its journal and local copy. Other compatible budgets keep syncing. | Check the particular account and role before granting access. |
-| A protocol 1-only installation | Separate account migration decision. Moving the account to protocol 2 makes protocol 1 requests return HTTP 426. | Hold until migration and device update are resolved. |
+| A protocol 1-only installation | The retired endpoint returns HTTP 426. Update in place and keep pending changes. Check for legacy data before rollout. | Hold until migration and device update are resolved. |
 
 **Limit of the promise.** No server switch can make an old executable understand a format it never implemented. An unregistered, restored or downgraded device could appear after approval. For a strict guarantee covering even these devices, keep the original budget unconverted. Never maintain two writable copies of the same ledger. Never auto-retire an offline device, force everyone to sign in again, reset keys or clear pending changes to improve adoption statistics.
 
@@ -46,9 +46,26 @@ For a named pilot, use the protected `SYNC_ROLLOUT_PILOTS` secret with a JSON ob
 - **First sharing** — No registration inherits proof from its old sync timestamp. Every participating installation needs private support, a valid platform, the exact tested build (currently `1.2.0`) and a matching sync completion for its current generation and catalog epoch. A profile, capability, access or key change invalidates the evidence. A device that reports only 1.1.2 cannot authorize first sharing. Requalify and update the version rule before a later release. A report is compatibility evidence, never authentication. Unknown or unobserved devices cannot be ruled out.
 - **Membership** — Check the owner at promotion, initial checkpoint and invitation. Invitations confer no access and reveal no recipient device status. Check both accounts at acceptance and again before the first key is committed. A newly incompatible guest waits. Recheck after updating and completing sync. An unpaid guest with no active budget or membership can instead confirm the same scope via an unlocked empty catalog or initial sharing key setup without a staged upload on that installation. This exception cannot sponsor. Do not block removal or rotation for existing members.
 - **First share of an ordinary snapshot** — The frozen app needs a private checkpoint before sharing. A selected `budget` pilot can share an already converted budget. If the pilot needs an ordinary budget, separately approve `updated` only for a consenting household, explain its account-wide effect on future saves and verify the first checkpoint before sharing. A direct conversion of just the budget chosen in Share still requires a client change. Never ask users to create a dummy deposit.
-- **Protocol 1** — Count both keys and snapshots before setting an import policy. With imports closed an older protocol 1 client remains on its protocol, while newer v2-only apps may be unable to sync that legacy account. Check this population before distributing apps. Test both paths and provide an upgrade decision for those users. Do not infer their absence from v2 device reports.
-
 The original probes at the frozen tag allowed approval with an old PC in `budget` mode and first sharing with unconfirmed or 1.1.2 secondary devices. The new regression tests require refusal in each case. Repeat the tests after changes to any of the three decisions, including a downgrade between preparation and publication.
+
+### Retire protocol 1 with the compatible server
+
+The release Worker answers every method on `/api/v1/sync` and its descendants with HTTP 426 `sync_upgrade_required`. This includes setup and reset on an account that has never synced. Leave the rest of `/api/v1` in service. Older snapshot clients already using `/api/v2/sync` continue to work. Their inability to read a newer budget format is a separate issue. A protocol 1-only installation must update in place. Preserve its local store, pending edits and credentials.
+
+1. **Before the authorized switch**, repeat the aggregate check below on the database that will serve the rollout. It works before the device reporting migration. The December 28 read-only observation found zero unmigrated keys or budgets. A fresh account can still start on the old Worker until it drains. If either count is nonzero, hold the switch and qualify migration for those accounts before continuing. Never count an empty pre-setup record as an active protocol 1 user.
+2. **Deploy the pinned release entry point** `web/src/index.ts` as part of the compatible server step, after the migration and recovery checks. Keep `SYNC_IMPORT_PERCENT=0`. Nothing in this change drops tables or rewrites encrypted files. Retain the old storage references, import fences and cleanup jobs. Never deploy `web/test/legacy-worker.ts`.
+3. **After draining prior requests**, repeat the check to catch an old setup or upload that completed during the switch. Verify a synthetic GET on `/api/v1/sync/key` gives 426, account access still works and a v2 purchase syncs in both directions. Check reset and delete denials only on isolated fixtures. If late data appears, pause expansion, preserve its objects and investigate a scoped v2 recovery import. Never reopen the old writer to repair a budget.
+4. **Rollback** must preserve the 426 response. Both the original client tag and the previous guarded Worker still serve protocol 1. Rehearse a fallback with the retirement included before switching. No rollout flag reactivates these endpoints.
+
+```sql
+SELECT
+  (SELECT count(*) FROM sync_keys k WHERE NOT EXISTS
+    (SELECT 1 FROM sync_accounts_v2 a WHERE a.user_id=k.user_id AND a.protocol=2)) AS unmigrated_keys,
+  (SELECT count(DISTINCT b.user_id) FROM sync_budgets b WHERE NOT EXISTS
+    (SELECT 1 FROM sync_accounts_v2 a WHERE a.user_id=b.user_id AND a.protocol=2)) AS unmigrated_accounts_with_budgets
+```
+
+Recovery import is a v2 operation. A new v2 installation can still report `protocol=1` before its first key setup. A previously imported budget can still have a `legacy-v1` payload. Neither condition means the old network API is active. Keep automatic file conversion off.
 
 ## Rehearsal and authorized execution
 
@@ -77,13 +94,13 @@ Pass only with every acknowledged edit present exactly once, every unsent edit s
 
 ### 3. Deploy compatible endpoints with new enrollment closed
 
-Switch all request and maintenance paths to the validated Worker. Preserve working bindings, secrets and existing permissions. The following is the initial policy for a service with no existing shared writers. If live state differs, stop and reconcile it first.
+Complete the [protocol 1 cutover checks](#retire-protocol-1-with-the-compatible-server) around the switch of all request and maintenance paths to the validated Worker. Preserve working bindings, secrets and existing permissions. The following is the initial policy for a service with no existing shared writers. If live state differs, stop and reconcile it first.
 
 | Setting | Baseline |
 |---|---|
-| `SYNC_V2_ENABLED` | Preserve existing activation policy, subject to the protocol 1 decision above. The checked-in value is 1. |
+| `SYNC_V2_ENABLED` | Keep fresh v2 setup enabled. The checked-in value is 1. |
 | `SYNC_V2_PUBLICATION_PAUSED` | Off. Keep ordinary uploads available. |
-| `SYNC_IMPORT_PERCENT` | `0` for no new protocol 1 imports. Resolve legacy service continuity before changing an existing import policy. |
+| `SYNC_IMPORT_PERCENT` | `0` for normal operation. Reserve the v2 recovery import for an independently authorized exception. |
 | `SYNC_EFFECTS_ENABLED`, `SYNC_EFFECTS_PERCENT`, `SYNC_LEGACY_CONVERSION_ENABLED` | All `0` |
 | `SYNC_ROLLOUT_MONITOR`, `SYNC_ROLLOUT_REVISION` | Start at `0` and a unique revision label. Verify Admin inventory, assess privacy and load, then enable observations separately before a pilot. |
 | `SYNC_SHARING_ENABLED`, `SYNC_SHARING_PERCENT`, `SYNC_ADMISSIONS_ENABLED`, `SYNC_REVIEW_ENABLED` | All `0` |
@@ -135,6 +152,7 @@ unset URBUDGET_SITE URBUDGET_QA_URL URBUDGET_SYNC_QA_OLD SYNC_QA_ONLY SYNC_QA_PR
 ./node_modules/.bin/tsc --noEmit
 ./node_modules/.bin/vitest run --maxWorkers=3
 node --test ../docs/plans/1.2.0-rollout/snapshot.test.mjs
+node scripts/sync-v2-protocol.mjs
 
 export SYNC_QA_LOCAL_BINARY="$COMPAT" SYNC_QA_FROM_VERSION=1.1.2
 node scripts/sync-v2-checks.mjs --feature-client "$FEATURE" --old "$SNAPSHOT" \
@@ -149,6 +167,8 @@ export SYNC_QA_RECOVERY=1 SYNC_QA_CONTINUITY=1 SYNC_QA_PARALLEL=2 SYNC_QA_TIMEOU
 node scripts/sync-v2-instances.mjs --sharing --discard-fixture --live
 node scripts/sync-v2-instances.mjs --sharing --discard-fixture --live-off
 ```
+
+The protocol script creates three encrypted historical fixtures, replaces the test writer with the release Worker and restarts it with an authorized import. Verify the original endpoints stay closed throughout recovery. For a mixed-version run entirely on the release entry point, remove `MIXED-IMPORT` from the list and run it separately. The import fixture needs the historical writer to create its initial data.
 
 Inspect case names, fixture versions, failures and skipped cases. The first-use description has a historical 1.1.1 label even when the compatibility executable is 1.1.2. The sharing downgrade tests simulate earlier successful device confirmation in the isolated database before bringing the older binary back. These cover journal preservation and later recovery. They do not substitute for installing signed packages. Test the Admin page with empty, incomplete and populated data, then switch the UTC day and policy and check the labels, holds and missing values.
 

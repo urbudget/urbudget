@@ -119,17 +119,9 @@ detail `license`) from before UrBudget became free; nothing counts them now.
 Current apps use [Sync v2](SYNC_V2.md) under `/api/v2/sync`. That document covers
 device registration, key recovery, encrypted edits, checkpoints and sharing.
 
-### Protocol 1
+### Retired sync protocol
 
-These routes under `/api/v1` serve older clients and accounts awaiting migration.
-Devices encrypt snapshots before upload. The service stores ciphertext and revision
-metadata. Subscription checks can return 402 `subscription_required`.
-
-| Method & path | Body | Response |
-| --- | --- | --- |
-| `GET /sync/key` | | `{ salt, check, createdAt }` or 404 `no_key`. `check` is a value encrypted with the key, so a device can test a passphrase |
-| `PUT /sync/key` | `{ salt, check, reset? }` | `{ ok: true }`. 409 `key_exists` unless `reset: true`, which also deletes every synced budget |
-| `GET /sync/budgets` | | `{ budgets: [{ id, revision, size, meta, device, updatedAt }] }`. `meta` is encrypted (the budget's name) |
-| `GET /sync/budgets/:id` | | the encrypted bytes (`application/octet-stream`), headers `X-Revision`, `X-Sync-Meta` |
-| `PUT /sync/budgets/:id` | encrypted bytes; headers `If-Match: <revision it replaces, 0 for new>`, `X-Sync-Meta`, `X-Device` | `{ revision }`, or 409 `{ error: "conflict", revision }` when another device got there first. 413 above 50 MB |
-| `DELETE /sync/budgets/:id` | | `{ ok: true }` |
+The 1.2.0 server returns HTTP 426 with `error: "sync_upgrade_required"` for
+every request to `/api/v1/sync` and its subpaths, including key setup, reset,
+uploads and deletion. Update the app in place and preserve local changes.
+The other `/api/v1` endpoints and `/api/v2/sync` remain available.
