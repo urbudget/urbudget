@@ -1,10 +1,10 @@
 # 1.2.0 release handoff
 
-**HOLD · Read-only preflight passed for the compatible server · No deployment or public release authorized**
+**PRODUCTION · Compatible server live · 24-hour observation in progress · All releases and new features held**
 
-Last verified 2026-12-28 UTC by Codex. The isolated rehearsal passed. The owner explicitly approved publishing the qualified client commit to GitHub main and creating Android and desktop build tags. Only the frozen client revision was pushed. All later Worker and rollout commits remain local. The server rollout, production monitoring and any change to live eligibility, review fixtures or public availability require separate authorization. There is no live observation window. The owner authorized the production read-only preflight recorded below. No authority for production changes is implied.
+Codex deployed the compatible server at **2026-12-28 21:50:40 UTC** with the owner's authorization. Production is on schema **0039**, Worker `a7baeec2` at 100% from `e7a12383`, policy `closed-120-20261228`. Observe through **2026-12-29 21:50:40 UTC** and allow for analytics delay. The next decision requires a separate authorization even if every check passes. Leave the apps, all new features and reviewer-only feature access on hold.
 
-**Next handoff** — The 28 December read-only preflight found no blocker to scheduling the compatible server update with enrollment closed. The next decision is separate authorization for migrations and server deployment, including the proposed closure of the reviewer-only override. Preserve review sign-in secrets and existing compatible data. Repeat preflight immediately before the change. Never deploy the Worker from the client tag. Keep the mobile holds and desktop draft in place.
+**Deployment warning** — The client tag and the last observed GitHub main at `d361dd79` still contain a protocol 1 writer. Do not run Deploy site from either. Verify source, ledger, deployed version, settings and the restricted evidence in `reports/isolated-rollout-120/production/` before any follow-up. Never replay the migrations or synthetic purchases on resume.
 
 [Rollout sequence, percentages and decisions](README.md) · [Migration and recovery instructions](operations.md) · [General release procedure](../../../RELEASING.md)
 
@@ -23,7 +23,7 @@ Last verified 2026-12-28 UTC by Codex. The isolated rehearsal passed. The owner 
 | Frozen source tree | `c649caadf9047283576ed4d29cbbdcf875c93ae5` · 15 changed files matched qualification |
 | Upgrade references | 1.1.2 at `93c08dd8`, earlier snapshot baseline at `6353eee2` |
 | Guarded Worker and Admin | Local commit `e7a1238382fa517d70d5f693e392bc041de9272f` through [0039](../../../web/migrations/0039_sync_rollout.sql). Use this revision for the server. Keep the separate client tag. |
-| Recovery build | Rehearsed locally on 93c08dd8 plus a closure patch, limited to rollback before one-way writes. Pin a deployable build against the verified baseline before any live change. Do not assume the original Worker is a safe fallback. |
+| Recovery build | Rehearsed and pinned locally on 93c08dd8 with v1 retirement included. See restricted `preflight/packages/bundles.sha256`. Revalidate compatibility and all outstanding writes before any use. Do not deploy the old unpatched Worker or reverse schema changes. |
 | Client qualification | Mac, Android emulator and iPhone simulator. 108 local sync scenarios. Physical phone and Windows and Linux package verification remain separate. |
 | Server qualification | 624 web tests in 24 files, TypeScript and Admin syntax checks passed. Tested the real Admin panel code in a local DOM with synthetic records, disabled monitoring, pending age, safe text rendering, policy changes and unavailable metrics. |
 | Integration before protocol 1 retirement | 99 passing scenarios on Mac against isolated Workers. 10 mixed and upgrade cases, 8 first-use cases each with 1.1.1 and 1.1.2, 39 sharing cases with live delivery and 34 HTTP-only. These runs use service binaries, including older snapshot and pre-reservation fixtures. |
@@ -40,11 +40,11 @@ Earlier local supporting evidence, if retained, is in `reports/qualify-120-andro
 | Step | State | Evidence needed to close |
 |---|---|---|
 | Freeze clients | Done locally | Record above. Any client change requires a new candidate and qualification. |
-| Server safeguards and counters | Done locally | Guarded Worker pinned above. Verify actual D1 cost, scoped reports and end-to-end delivery during rehearsal. |
-| Protocol 1 shutdown | Done locally, pending planned server rollout | [Preflight, drain, post-checks and fallback](operations.md#retire-protocol-1-with-the-compatible-server) |
-| Isolated rehearsal | Passed locally | Synthetic 0036 → 0039, separate 0021 bridge checks, interrupted DDL, continuous writes and encrypted restore. Live schema and provider behavior unverified. |
-| Production inventory and protection | Preflight passed, cutover pending | 0036 confirmed. Retention active. Revalidate and record a fresh protected bookmark at cutover. |
-| Compatible deployment | On hold | Applied migrations, effective settings, mixed-version result and completed daily cleanup cycle |
+| Server safeguards and counters | Safeguards live, feature telemetry off | Scoped synchronization reports verified for both upgraded test profiles. |
+| Protocol 1 shutdown | Live | HTTP 426 verified. Zero unmigrated keys and budgets before and after the switch. [Recovery instructions](operations.md#retire-protocol-1-with-the-compatible-server) |
+| Isolated rehearsal | Passed locally | Synthetic 0036 → 0039, separate 0021 bridge checks, interrupted DDL, continuous writes and encrypted restore. |
+| Production inventory and protection | Verified at cutover | Protected recovery bookmarks and file inventory held locally. Never restore a bookmark over live writes during diagnosis. |
+| Compatible deployment | Live, under observation | Migrations, closed settings, mixed-version edits and lost-response recovery passed. Await the full day, cleanup evidence and final integrity check. |
 | Store review and distribution | Mobile submitted, desktop draft | No publication approved. Keep both holds and verify each store independently. |
 | Adoption and feature rollout | On hold | Baseline counts, pilot evidence and a separate decision for each expansion |
 
@@ -59,10 +59,10 @@ Earlier local supporting evidence, if retained, is in `reports/qualify-120-andro
 |---|---|---|---|
 | Live hints | Off | Unmeasured | Rehearse shadow and HTTP fallback |
 | Faster saves | Off | Unmeasured | Verify pacing inside live group |
-| Private format upgrades | Public off, reviewer override on | Unmeasured | Rehearse guarded on-demand enrollment and a late older reader |
-| Shared budgets | Public off, reviewer override on | Unmeasured | Rehearse both sides of admission, especially downgrade and first key delivery |
-| Protocol 1 HTTP retirement | Pending rollout | Zero legacy accounts at the last check | Repeat before and after the switch. Keep v2 recovery import closed. |
-| Background conversion | No public admission, keep explicitly off on replacement | Unmeasured | Keep closed pending separate decision |
+| Private format upgrades | Off including reviewer override | No new grants at cutover | Keep closed pending separate decision |
+| Shared budgets | Off including reviewer override, admissions closed, shared writes paused | No active memberships at cutover | Preserve reviewer sign-in and existing private data. Reassess review access separately. |
+| Protocol 1 HTTP retirement | Live | Zero unmigrated keys and budgets after drain | Preserve 426 on every deployment and keep recovery import closed. |
+| Background conversion | Off | Unmeasured | Keep closed pending separate decision |
 
 ## Decision record
 
@@ -122,6 +122,23 @@ Codex checked the production metadata, aggregate database state, file inventory 
 - Time Travel point lookups succeeded through 30 days. File retention has existed for a shorter period. Never assume an older bookmark contains recoverable file bytes. No independent completed-file expiration rule was found. Live checks covered metadata and declared lengths, with no downloads of budget contents. Verify protection and record a fresh recovery point immediately before any authorized migration.
 - Repeated the full continuous-write rehearsal locally from the matched production source. The separate synthetic reviewer case verified a converted private budget, fresh sign-in after closure, editing and recovery across a rollback. Local candidate and patched fallback dry runs passed. See `preflight/packages/bundles.sha256`. The fallback still lacks optional device confirmations. Verify receipts and refresh confirmations after returning to the candidate.
 - The separate GitHub app workflow passed. Windows and Ubuntu sync checks passed. The macOS sync and iOS simulator jobs remained cancelled for lack of a runner. Leave all public changes on hold. After a separately authorized compatible deployment verify a mixed-version transfer and a full daily usage and cleanup cycle before expanding.
+
+### 2026-12-28 21:45–21:58 UTC · Production server rollout · OBSERVE
+
+Codex applied the owner-authorized compatibility change. The local production evidence directory is restricted and excluded from Git. Keep credentials, file keys, recovery points and customer counts there.
+
+- Captured a protected recovery point on 0036. At 21:48–21:49 UTC applied 0037, 0038 and 0039 individually from the pinned source. Rechecked the full ledger and schema, identity and file references, receipt state, foreign keys, pending work, policy and a mixed-version edit after each migration. Existing registrations started without inferred confirmations.
+- Before and after the switch no legacy account needed migration. Retained imported ciphertext and old key references. The deployed module matched the rehearsed bundle byte for byte. Checked active traffic, policy, binding names, storage destinations, recovery lifecycle and scheduled handler. The old sync root, key, budgets and reset paths returned 426. The other v1 account API and ordinary v2 sync remained available.
+- Closed new format enrollment, conversion, imports, sharing, sponsorship, admissions, review overrides, live delivery, faster saves and feature telemetry. Preserved v2 setup, ordinary writes and sign-in. The reviewer override is now **off**. Store reviewers cannot exercise invitation or conversion through that override. Existing private reviewer files remain in place. No store or publication actions taken.
+- The dedicated synthetic account used two isolated Rust clients on macOS. An older snapshot client and 1.2.0 exchanged edits before and after the switch. The older profile upgraded in place to 1.1.2 and exchanged edits both ways with 1.2.0. Both reported a completed sync for their exact build. Fresh sign-in and entitlement checks passed. Lost an accepted response on purpose, restarted and confirmed exactly one copy. An authenticated live request was denied, followed by a successful ordinary purchase on the other installation. Both profiles agreed on 30 exact transaction IDs, balance and imported-message history with no pending edits or format change.
+- Six post-switch synthetic transfers. Five normal save-through-peer-verification timings were 3.24–3.59 seconds including test overhead. Interrupted recovery took 5.27 seconds. The sample is too small for a population p95. Initial traffic had no server errors. A signed-out bootstrap 401 and a disabled live GET 404 were deliberate probes. Storage metadata reconciled across live, trash and retained files. Independently checked byte lengths and SHA-256 of the current synthetic ciphertext and its eleven retained predecessors. No customer file contents fetched. Disaster restore and fallback were exercised in isolation only.
+- **Next owner** — Codex on this Mac. Inspect `node reports/isolated-rollout-120/production/watch/follow.mjs status` from the repository root. Check at +15 minutes and +1 hour and review the full 24 hours, maintenance and final inventory after 2026-12-29 21:53:40 UTC. The local watch depends on connectivity and the Mac being awake. Record gaps explicitly. No automatic rollout, fallback, publication or change in permissions at the end of the watch.
+
+### 2026-12-28 22:05 UTC · Production +15 minutes · HOLD
+
+The first scheduled sample verified the same pinned deployment and closed controls, HTTP 426, intact references and receipts, and no staged or overdue work. The encrypted inventory had no missing files, size mismatches, unknown objects or conflicting deletions. Analytics through 22:04:12 UTC showed no 5xx responses or Worker errors. All six post-switch synthetic commits had HTTP 200 responses. The only v2 errors were the two deliberate probes above. No customer delivery rate can be inferred from those synthetic commits.
+
+Codex is monitoring locally every 15 minutes with hourly follow-up. The first hourly maintenance signal after cutover and the rest of the observation window remain outstanding. Next scheduled review at 22:55 UTC includes the 22:50:40 checkpoint. The release and feature holds remain in effect.
 
 ### Entry template
 
