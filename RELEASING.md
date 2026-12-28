@@ -1,5 +1,10 @@
 # Releasing
 
+**For 1.2.0, read the [handoff](docs/plans/1.2.0-rollout/STATUS.md) before any release action.**
+The [rollout plan](docs/plans/1.2.0-rollout/README.md) covers eligibility, measurements
+and decisions. Follow its [deployment order](docs/plans/1.2.0-rollout/operations.md)
+through migration 0038. The older compatibility release instructions below apply to that earlier release.
+
 One repository holds three apps, and each is released on its own: its own version, its own tag
 and its own release workflow. The website and server (`web/`) have no tag: the **Deploy site**
 workflow puts `main` live ([deploy.yml](.github/workflows/deploy.yml), see the

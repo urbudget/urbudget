@@ -1,5 +1,11 @@
 # Release status
 
+For 1.2.0, start with the **[operator handoff and decision log](plans/1.2.0-rollout/STATUS.md)**.
+It records the frozen revision, next action, release holds and verification gaps.
+Use the [rollout plan](plans/1.2.0-rollout/README.md) for measurements and decisions.
+The older platform observations below describe their dated checks. Verify current store and
+server state under the appropriate authorization before relying on them.
+
 Reviewed 12 December 2026. Update this page after a release or a verified account milestone:
 replace the platform's cell, don't add to it. Earlier entries are in this page's Git history
 (`git log -p docs/RELEASE-STATUS.md`), and each desktop release's runs are linked from its
