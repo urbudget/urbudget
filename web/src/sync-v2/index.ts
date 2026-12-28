@@ -1,4 +1,6 @@
-import { guestAccess, sponsoring, decline, claim, readable, visibleHead, unlocked, signedIn, validSession, membership, needsMaintenance, needsUpdate, shareable } from "./resources";
+import { observe, offer } from "./monitor";
+import { importing, sharingReady, sharingRelease } from "./rollout";
+import { canDeliver, guestAccess, sponsoring, decline, claim, readable, visibleHead, unlocked, signedIn, validSession, membership, needsMaintenance, needsUpdate, shareable } from "./resources";
 import { MAX_CELLS_BODY, readCells, writeCells } from "./personal";
 import { enabled, fastSaves, notify, subscribe } from "./live";
 import { Hono, type Context } from "hono";
@@ -8,7 +10,7 @@ import { refreshGooglePurchases } from "../billing/google";
 import { syncActive } from "../sync";
 import { ApiError, now, rateLimit, writeQuotaExceeded } from "../util";
 import { counter, hasBlob, manifestDigest, parseCancellationManifest, parseManifest, sealedKey, validId, validRecovery, type Head, type Manifest } from "./protocol";
-import { reserveUpgrade, upgradeReservations, account, bootstrapAccount, cancelUnprepared, effects, receiptFor, finish, headJson, installation, mutationState, prepare, register, requireProtocolAccess, requirePublication, staged, statement } from "./repository";
+import { reserveUpgrade, upgradeReservations, account, bootstrapAccount, cancelUnprepared, readiness, receiptFor, finish, headJson, installation, mutationState, prepare, register, requireProtocolAccess, requirePublication, staged, statement } from "./repository";
 import { uploadCiphertext } from "./upload";
 
 export const syncV2 = new Hono<AppEnv>();
@@ -61,8 +63,11 @@ syncV2.get("/live", async c => {
   const id = installationId(c), a = await scope(c);
   await rateLimit(c.env.DB, `sync-live:${user(c)}`, 360, 3600);
   if (!a.key_generation || (await installation(c.env.DB, user(c), id))?.status !== "active") return c.body(null, 403);
-  return subscribe(c.env, { recipient: user(c), installation: id, epoch: a.catalog_epoch,
+  const connection = await subscribe(c.env, { recipient: user(c), installation: id, epoch: a.catalog_epoch,
     generation: a.key_generation, session: c.get("session").id });
+  observe(c.env,user(c),[{feature:"live",attempted:true,completed:connection.status===101,
+    refused:connection.status!==101}],deferDelivery(c));
+  return connection;
 });
 
 // Explicit user consent precedes this call. No encrypted object, cursor,
@@ -82,14 +87,18 @@ syncV2.get("/bootstrap", async c => {
   // here too. The shared refresh is leased, cached and bounded to three seconds.
   await refreshGooglePurchases(c.env, user(c));
   const a = await bootstrapAccount(c.env.DB, user(c));
-  // Every pass starts here, so this is where a device whose app was updated is first known to be.
-  if (capable(c)) await statement(c.env.DB, `UPDATE sync_installations_v2 SET updated=1 WHERE user_id=$user AND installation_id=$id AND updated=0`,
-    { user: user(c), id: c.req.header("X-Sync-Installation") ?? "" }).run();
-  const moving = await effects(c.env, user(c));
+  // Recheck either direction. A downgraded installation can bootstrap and
+  // crash before it reports its profile. Do not keep its former capability.
+  const installation = c.req.header("X-Sync-Installation");
+  if (installation) await statement(c.env.DB, `UPDATE sync_installations_v2 SET updated=$capability
+    WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated<>$capability`,
+    { user: user(c), id: installation, capability: capable(c) }).run();
+  const moving = await readiness(c.env, user(c), c.req.header("X-Sync-Installation") ?? "");
   const legacy = !a || a.protocol === 1 ? await statement(c.env.DB, "SELECT CAST(generation AS TEXT) AS generation,salt,key_check FROM sync_keys WHERE user_id=$user", { user: user(c) }).first<{ generation: string; salt: string; key_check: string }>() : null;
   const keyGeneration = a?.protocol === 2 ? a.key_generation : legacy?.generation ?? null;
   const active = await syncActive(c.env.DB, user(c));
-  const sponsor = sponsoring(c.env, user(c));
+  const cohort = sponsoring(c.env, user(c));
+  const sponsor = cohort && moving.sharing && !!capable(c) && c.env.SYNC_ADMISSIONS_ENABLED === "1";
   // Check guest eligibility in the existing maintenance query. A paid invitee may need
   // to provision a key even if they are outside the cohort for sponsoring a household.
   const sharing = capable(c) ? await statement(c.env.DB,`SELECT
@@ -98,30 +107,46 @@ syncV2.get("/bootstrap", async c => {
       ${active && sponsor ? "0" : guestAccess} AS guest`,
       {user:user(c),promoting:sponsor?1:0,at:now()}).first<{maintenance:number;guest:number}>() : null;
   const guest = sharing ? sharing.guest === 1 : !active && await shareable(c.env.DB, user(c));
+  const live = enabled(c.env,user(c)), fast = fastSaves(c.env,user(c));
+  const canActivate = legacy ? importing(c.env,user(c)) : c.env.SYNC_V2_ENABLED === "1";
+  const paused = c.env.SYNC_V2_PUBLICATION_PAUSED === "1";
+  const held = !active ? "plan" : moving.olderReaders ? "older" : !moving.ready ? "unverified" : undefined;
+  const eligible = capable(c) && active && !paused;
+  const canUpgrade = !!eligible && (moving.onDemand || moving.enabled);
+  const canSponsor = !!eligible && sponsor;
+  const observations = [
+    offer("live",live,c.env.SYNC_LIVE_ENABLED==="1" && !!c.env.SYNC_LIVE),
+    offer("fast",fast,c.env.SYNC_FAST_SAVES==="1" && live && c.env.SYNC_LIVE_SHADOW!=="1"),
+    offer("private",canUpgrade,!paused && ["budget","updated"].includes(c.env.SYNC_EFFECTS_ENABLED ?? ""),held),
+    offer("sharing",canSponsor,!paused && c.env.SYNC_ADMISSIONS_ENABLED==="1" && c.env.SYNC_SHARING_ENABLED==="1",
+      held ?? (moving.sharing ? undefined : "unverified")),
+  ];
+  if (legacy) observations.push(offer("import",canActivate,c.env.SYNC_V2_ENABLED==="1"));
+  observe(c.env,user(c),observations,deferDelivery(c));
   return c.json({ prepareRetryAt: a?.blocked_window ? new Date(Date.parse(a.blocked_window)+3600000).toISOString() : null,
     sharingMaintenance: sharing?.maintenance === 1,
     sharingKey: capable(c) ? await statement(c.env.DB,`SELECT key_id AS keyId,public_key AS publicKey,bundle FROM sync_sharing_keys WHERE user_id=$user AND generation=$generation`,{user:user(c),generation:keyGeneration}).first() : null,
     // What this account wrote down about each budget it shares, sealed with its own key.
     trust: capable(c) ? (await statement(c.env.DB,`SELECT budget_uid AS uid,version,sealed FROM sync_personal
       WHERE user_id=$user AND cell='trust' ORDER BY budget_uid`,{user:user(c)}).all()).results : [],
-    admissions: c.env.SYNC_ADMISSIONS_ENABLED==="1", sharing: sponsor || guest, canSponsor: sponsor,
+    admissions: c.env.SYNC_ADMISSIONS_ENABLED==="1", sharing: cohort || guest, canSponsor,
     sharedWritesPaused: c.env.SYNC_SHARED_WRITES_PAUSED === "1", budgetIdentities: 1, editReceipts: 1, editProofs: 1,
     // This Worker records the same edit proofs on private v2 snapshots as on
     // effects. Older Workers without that guarantee must never receive them.
     // Old builds must continue sending compatible snapshots. Only a client
     // which understands budgetUpgrades can select a checkpoint on demand.
-    budgetUpgrades: capable(c) && c.env.SYNC_EFFECTS_ENABLED === "budget" && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1" ? 1 : 0,
+    budgetUpgrades: canUpgrade && moving.onDemand ? 1 : 0,
     upgradeReservations: capable(c) && a?.protocol === 2
       ? await upgradeReservations(c.env.DB, user(c), a.catalog_epoch) : [],
     olderReaders: moving.olderReaders,
-    deviceReports: 1, snapshotEdits: 1, effects: moving.enabled, waitsForUpdates: moving.waits, convertLegacy: moving.enabled && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
+    deviceReports: 1, snapshotEdits: 1, effects: moving.enabled, waitsForUpdates: moving.waits, convertLegacy: moving.enabled && !paused && c.env.SYNC_LEGACY_CONVERSION_ENABLED === "1", live, fastSaves: fast, accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
     salt: a?.protocol === 2 ? a.salt : legacy?.salt ?? null, check: a?.protocol === 2 ? a.key_check : legacy?.key_check ?? null,
     // What the key is made from, so a device knows what to ask for: a recovery code the app made
     // ("code") or a passphrase someone chose. `recovery` is a replacement recovery code's copy of the key.
     secret: keyGeneration === null ? null : a?.protocol === 2 && a.key_secret === "code" ? "code" : "passphrase",
     recovery: a?.protocol === 2 && a.recovery_salt && a.recovery_wrapped ? { salt: a.recovery_salt, wrapped: a.recovery_wrapped } : null,
     catalogEpoch: a?.catalog_epoch ?? null, highwater: a?.catalog_sequence ?? "0", minCursor: a?.min_cursor ?? "0",
-    entitlement: { active, available: active || guest }, activationEnabled: c.env.SYNC_V2_ENABLED === "1", publicationPaused: c.env.SYNC_V2_PUBLICATION_PAUSED === "1" });
+    entitlement: { active, available: active || guest }, activationEnabled: canActivate, publicationPaused: c.env.SYNC_V2_PUBLICATION_PAUSED === "1" });
 });
 
 // A replacement recovery code. A device that holds the key makes a new code and leaves here a
@@ -208,8 +233,8 @@ syncV2.delete("/pairings/:id", async c => {
   return c.json({ ok: true });
 });
 
-// Descriptive only. Capability, identity and key possession have their own
-// protocol checks. In particular, never parse a version to admit a writer.
+// Compatibility evidence for first sharing only. Profile metadata never
+// authenticates a session or authorizes a read or write.
 function deviceProfile(c: Context<AppEnv>) {
   const platform = c.req.header("X-Sync-Platform") ?? "";
   const version = c.req.header("X-Sync-Version") ?? "";
@@ -243,7 +268,8 @@ syncV2.post("/installations/synced", async c => {
   const profile = deviceProfile(c);
   if (!capable(c) || !profile.platform || !a.key_generation)
     throw new ApiError(400, "invalid_device_report", "Missing sync device information.");
-  await statement(c.env.DB, `UPDATE sync_installations_v2 SET last_synced_at=$at
+  await statement(c.env.DB, `UPDATE sync_installations_v2 SET last_synced_at=$at,
+      confirmed_scope=json_array($platform,$version,$generation,$epoch)
     WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated=1
       AND platform=$platform AND app_version=$version
       AND (last_synced_at IS NULL OR last_synced_at<$at)
@@ -284,19 +310,31 @@ syncV2.get("/installations/:id/receipt", async c => {
 async function seen(c: Context<AppEnv>) {
   const id = c.req.header("X-Sync-Installation"), held = c.req.header("X-Sync-Unlocked");
   if (!validId(id) || held === "0") return;
-  const identity = { user: user(c), id, capable: capable(c), ...deviceProfile(c) };
+  const identity = { user: user(c), id, capable: capable(c), ...deviceProfile(c),
+    generation: c.req.query("keyGeneration") ?? c.req.header("X-Sync-Generation") ?? "",
+    epoch: c.req.query("catalogEpoch") ?? c.req.header("X-Sync-Epoch") ?? "" };
   try {
     await statement(c.env.DB, `UPDATE sync_installations_v2 SET last_seen_at=$at,cut_off=0,updated=$capable,
-      platform=$platform,app_version=$version WHERE user_id=$user AND installation_id=$id AND status='active'
+      platform=$platform,app_version=$version,
+      confirmed_scope=CASE WHEN $held=1 AND $capable=1 AND $version='${sharingRelease}'
+        AND confirmed_scope IS NULL AND EXISTS(SELECT 1 FROM sync_accounts_v2
+          WHERE user_id=$user AND protocol=2 AND key_generation=$generation AND catalog_epoch=$epoch)
+        AND NOT EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND state='active')
+        AND NOT EXISTS(SELECT 1 FROM sync_staging_v2 WHERE user_id=$user AND installation_id=$id)
+        THEN json_array($platform,$version,$generation,$epoch,'empty') ELSE confirmed_scope END
+      WHERE user_id=$user AND installation_id=$id AND status='active'
       AND CASE WHEN cut_off=1 THEN $held=1 ELSE last_seen_at IS NULL OR last_seen_at<$before OR updated<>$capable
-        OR platform IS NOT $platform OR app_version IS NOT $version END`,
+        OR platform IS NOT $platform OR app_version IS NOT $version
+        OR (confirmed_scope IS NULL AND $held=1 AND $version='${sharingRelease}' AND $capable=1
+          AND NOT EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND state='active')) END`,
       { ...identity, at: now(), held: held === "1" ? 1 : 0, before: new Date(Date.now() - 120_000).toISOString() }).run();
   } catch (error) {
     // Presence is optional. A change in capability or return after a key
     // reset is not. Read the durable registration before skipping a touch.
     if (!writeQuotaExceeded(error)) throw error;
     const unchanged = await statement(c.env.DB, `SELECT 1 FROM sync_installations_v2
-      WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated=$capable`, {user:identity.user, id, capable:identity.capable}).first();
+      WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated=$capable
+      AND (confirmed_scope IS NULL OR (platform IS $platform AND app_version IS $version))`, identity).first();
     if (!unchanged) throw error;
   }
 }
@@ -493,7 +531,7 @@ syncV2.post("/mutations/:sequence/prepare", async c => {
   requirePublication(c.env, m.kind);
   await rateLimit(c.env.DB, `sync-v2:prepare:${user(c)}`, 1200, 3600);
   await refreshGooglePurchases(c.env, user(c));
-  return c.json(await prepare(c.env, user(c), id, seq, hash, m, c.get("session").id));
+  return c.json(await prepare(c.env, user(c), id, seq, hash, m, c.get("session").id, deferDelivery(c)));
 });
 syncV2.put("/mutations/:sequence/blob", async c => {
   const id = installationId(c), seq = counter(c.req.param("sequence"), "sequence"), hash = digest(c.req.header("X-Sync-Digest"));
@@ -566,6 +604,16 @@ syncV2.post("/sharing/keys",async c=>{
       SELECT $user,$generation,$keyId,$publicKey,$bundle WHERE ${unlocked} AND $enabled=1
       ON CONFLICT(user_id) DO NOTHING`,{...p,keyId,publicKey,bundle,enabled:(sponsoring(c.env,p.user) || await shareable(c.env.DB,p.user))?1:0}).run();
   }
+  // First-time guests can accept immediately after key setup without a
+  // catalog pass. Bind their current registration to the provisioned key.
+  // This never grants owner readiness or substitutes for a sync of real data.
+  if (keyId !== undefined) await statement(c.env.DB,`UPDATE sync_installations_v2
+    SET confirmed_scope=json_array(platform,app_version,$generation,$epoch,'empty')
+    WHERE user_id=$user AND installation_id=$id AND updated=1 AND app_version='${sharingRelease}'
+      AND confirmed_scope IS NULL AND ${unlocked}
+      AND EXISTS(SELECT 1 FROM sync_sharing_keys WHERE user_id=$user AND generation=$generation)
+      AND NOT EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND state='active')
+      AND NOT EXISTS(SELECT 1 FROM sync_staging_v2 WHERE user_id=$user AND installation_id=$id)`,p).run();
   const key=await statement(c.env.DB,`SELECT key_id AS keyId,public_key AS publicKey,bundle FROM sync_sharing_keys
     WHERE user_id=$user AND generation=$generation AND ${unlocked}`,p).first();
   return c.json({key});
@@ -576,7 +624,7 @@ syncV2.post("/sharing/membership",async c=>{
   return c.json(await membership(c.env,await caller(c),await jsonBody(c.req.raw),deferDelivery(c)));
 });
 syncV2.get("/sharing/resources",async c=>{
-  const p={...await caller(c),promoting:sponsoring(c.env,user(c))?1:0};
+  const p={...await caller(c),promoting:sponsoring(c.env,user(c)) && c.env.SYNC_ADMISSIONS_ENABLED==="1" ? 1 : 0};
   // Only the management screen needs addresses. Keep them out of sync, feeds and guest responses.
   const people = c.req.query("manage") === "1" ? `,
     CASE WHEN r.role='owner' AND i.key_epoch>0 THEN (
@@ -606,7 +654,7 @@ syncV2.get("/sharing/resources",async c=>{
     (SELECT state FROM sync_heads_v2 WHERE user_id=i.user_id AND budget_id=i.budget_id) AS state` : "";
   const rows=await statement(c.env.DB,`SELECT r.budget_uid AS uid,r.alias AS budgetId,r.grant_id AS grantId,
       r.role,r.status,r.roster,r.write_revision AS writeRevision,r.key_epoch AS epoch,
-      ${needsMaintenance} AS maintenance,
+      (i.key_epoch>0 OR ${sharingReady("$user",false,"$id")}) AND ${needsMaintenance} AS maintenance,
       i.successor=r.grant_id AS offered${people}
     FROM sync_access r JOIN sync_budget_identities i USING(budget_uid)
     WHERE r.user_id=$user AND ${unlocked}`,p).all();
@@ -622,7 +670,7 @@ syncV2.get("/sharing/resources",async c=>{
 syncV2.get("/sharing/:uid/roster",async c=>{
   const p={...await caller(c),uid:c.req.param("uid"),admissions:c.env.SYNC_ADMISSIONS_ENABLED==="1"?1:0};
   const rows=await statement(c.env.DB,`SELECT r.user_id AS accountId,r.grant_id AS grantId,r.role,
-      CASE WHEN r.status='accepted' AND $admissions=0 THEN 'waiting' ELSE r.status END AS status,
+      CASE WHEN r.status='accepted' AND NOT ${canDeliver("$user","r.user_id")} THEN 'waiting' ELSE r.status END AS status,
       r.rotating,r.sealed IS NOT NULL AS keyed,r.key_id AS keyId,r.public_key AS publicKey,r.roster,(SELECT proof FROM sync_members m WHERE m.grant_id=r.grant_id) AS proof,
       (SELECT answered_at FROM sync_members m WHERE m.grant_id=r.grant_id) AS answeredAt,
       (SELECT dated_proof FROM sync_members m WHERE m.grant_id=r.grant_id) AS datedProof,

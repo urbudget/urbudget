@@ -155,6 +155,17 @@ async function fleet(scope, specs, { legacy = false } = {}) {
   }
   return out;
 }
+// A previously unseen, released app returns between approval and upload.
+// It must learn the actual server policy and keep its own registration.
+async function lateReader(scope, peer, binary) {
+  const d = await device(scope, "returning", binary);
+  d.accountId=peer.accountId; d.email=peer.email;
+  const start=await d.call("account_start",{email:d.email});
+  await d.call("account_verify",{email:d.email,code:start.devCode});
+  await d.call("sync_setup",{passphrase});
+  await wake(d);
+  return d;
+}
 const wake = async (d) => {
   const report = await d.call("sync_now");
   for (const row of report.budgets) {
@@ -715,6 +726,13 @@ async function runAll() {
     try {
       await phone.restart(featureClient); await phone.call("sync_unlock",{secret:passphrase});
       await wake(phone); await open(phone,remote);
+      const beforeGoal=(await load(phone)).token;
+      await assert.rejects(confirmSavings(phone,/older apps/),/new sync isn't available/);
+      assert.equal((await load(phone)).token,beforeGoal);
+      await steps(phone,[saveRow(tx("unblocked"))]); await settle(ds);
+      assert.ok(find((await load(old)).budget,"unblocked"));
+      await old.restart(current); await old.call("sync_unlock",{secret:passphrase});
+      await settle(ds);
       await confirmSavings(phone,/older apps will need an update/);
       await settle([phone,reader]);
       await open(reader,remote);
@@ -729,7 +747,7 @@ async function runAll() {
       assert.equal(saved.savingsPlans[0].goals[0].id,"food");
       assert.equal(saved.transactions.filter(t=>t.id==="after-upgrade").length,1);
       await wake(old);
-      assert.equal((await load(old)).budget.schemaVersion,2);
+      assert.equal((await load(old)).budget.schemaVersion,5);
     } finally { await local.restart({}); }
   });
   if (featureClient || only.has("BRIDGE-UPGRADE")) await check("BRIDGE-UPGRADE", {
@@ -856,18 +874,23 @@ async function runAll() {
     assert.equal(line(find(final,"labelled")).subcategoryId,"sc-coffee");
     assert.equal(a.fault.publications.at(-1).writer,"effects-base-1");
   });
-  await check("BUDGET-UPGRADE", {versions:"current + released",proves:"A savings goal upgrades one budget only. Current devices sync despite an old writer, which keeps its offline edits and syncs its other budget."}, async row => {
+  await check("BUDGET-UPGRADE", {versions:"current + released",proves:"An old writer holds first use until updated. A returning reader after reservation retains its edits and syncs its other budget."}, async row => {
     if (!requireOld(row)) return;
     await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
     try {
       const ds = await fleet("one-budget",[["desk",older("desktop")],["phone",featureClient],["tablet"]]);
-      const [desk,phone,tablet] = ds;
+      let [desk,phone,tablet] = ds;
       const other = await share(desk,ds,budget("Plain"));
       const initial = budget("Household");
       initial.accounts.push({id:"bank",name:"Savings",kind:"cash",accountType:"savings",openingBalance:0,archived:false});
       const changed = await share(desk,ds,initial);
-      await save(desk,b=>b.transactions.push(tx("offline")));
+      await assert.rejects(confirmSavings(phone,/older apps/),/new sync isn't available/);
+      await desk.restart(current);await desk.call("sync_unlock",{secret:passphrase});await settle(ds);
       await confirmSavings(phone, /older apps will need an update/, true);
+      desk=await lateReader("one-budget",phone,older("desktop"));
+      ds.push(desk);
+      await open(desk,changed);
+      await save(desk,b=>b.transactions.push(tx("offline")));
       await steps(phone,[saveRow(tx("everyday"))]);
       phone.fault.dropCommitted=true;
       await wake(phone).catch(()=>{});
@@ -903,15 +926,15 @@ async function runAll() {
       await local.restart({});
     }
   });
-  await check("MIXED-SAVINGS", {versions:"current + released",proves:"A previously held savings change and ordinary edit survive restart, then sync once to the current reader while an older one remains registered."}, async row => {
+  await check("MIXED-SAVINGS", {versions:"current + released",proves:"A prior savings queue survives restart and remains protected until the last old reader updates. It drains exactly once."}, async row => {
     if (!requireOld(row)) return;
     const prior = option("--pre-reservation-client")[0];
-    const ds = await fleet("mixed-savings", [["desktop",older("desktop")],["phone",prior ? resolve(prior) : featureClient],["current-reader"]]);
-    const [desk,phone,reader] = ds;
+    await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
+    const ds = await fleet("mixed-savings", [["desktop"],["phone",prior ? resolve(prior) : featureClient],["current-reader"]]);
+    let [desk,phone,reader] = ds;
     const initial = budget("Household");
     initial.accounts.push({id:"bank",name:"Savings",kind:"cash",accountType:"savings",openingBalance:0,archived:false});
     const remote = await share(desk, ds, initial);
-    const initialId = (await open(desk,remote)).id;
     // Simulate an already saved edit whose policy is withdrawn between
     // the local commit and the first upload. Never bypass a closed policy.
     const sent = phone.fault.publications.length;
@@ -923,6 +946,8 @@ async function runAll() {
       // writer was supplied. This deletes only this synthetic account's grant.
       if (!prior) await local.execute(`UPDATE sync_heads_v2 SET upgrade_scope=NULL WHERE user_id='${phone.accountId}'`);
       phone.fault.pauseEffects = true;
+      desk=await lateReader("mixed-savings",phone,older("desktop"));
+      await open(desk,remote);
     } finally { await local.restart({}); }
     await wake(phone);
     await steps(phone,[saveRow(tx("everyday"))]);
@@ -944,18 +969,19 @@ async function runAll() {
     await wake(phone);
     assert.match((await phone.call("cloud_status")).sync.last.message,/updated on your other devices/);
     assert.equal(phone.fault.publications.length,sent);
-    // Roll out the new policy with no change to the old installation. The
-    // queued edits must drain without another edit, sign-in or manual removal.
+    // A policy change alone cannot displace an old PC.
     await local.restart({SYNC_EFFECTS_ENABLED:"budget"});
     try {
-      await settle([phone,reader]);
-      const final = await converged([phone,reader],remote);
+      await wake(phone);
+      assert.equal(phone.fault.publications.length,sent);
+      await desk.restart(current);await desk.call("sync_unlock",{secret:passphrase});
+      await settle([desk,phone,reader]);
+      const final = await converged([desk,phone,reader],remote);
       assert.equal(final.transactions.filter(t=>t.id==="everyday").length,1);
       assert.equal(final.savingsPlans[0].goals[0].id,"food");
       assert.equal(phone.fault.publications.length,sent+1);
       assert.equal((await phone.call("cloud_status")).sync.last.state,"ok");
-      const preview = await wake(desk);
-      assert.match(preview.budgets.find(b=>b.id===initialId)?.message ?? "",/update urbudget/i);
+      assert.equal((await load(desk)).budget.schemaVersion,5);
     } finally { await local.restart({}); }
   });
   await check("PAUSE", {proves:"An incompatible save stays local until enrollment resumes, then receives one checkpoint."},async () => {

@@ -207,6 +207,9 @@ export default {
     await settleAppleSubscriptions(env);
     try { await maintainSyncV2(env); } catch (error) { console.error("[sync-v2-maintenance]", error); }
     await cleanupSyncObjects(env);
+    try {
+      await env.DB.prepare("DELETE FROM sync_rollout_daily WHERE day < date('now','-13 days')").run();
+    } catch { console.warn("sync_rollout_cleanup_failed"); }
     // Numbers from elsewhere never hold up the clean-up; a failure is noted for the admin page.
     await Promise.all([snapshotGitHub(env), fetchStore(env), fetchPlay(env), fetchPlayPageRating(env), fetchAppStore(env), fetchAppStoreRatings(env)].map((p) => p.catch((error) => console.error("[channels]", error))));
     const at = now();

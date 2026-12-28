@@ -1,3 +1,4 @@
+import { selected } from "./rollout";
 import type { Env } from "../env";
 
 // Routing is always by the authenticated recipient of a catalog, never a caller-selected budget.
@@ -11,20 +12,10 @@ export interface Lease {
 }
 type Change = { epoch: string; through: string };
 const ttl = 15 * 60_000;
-// Stable across devices, sessions and workers. This only selects a rollout cohort.
-// All session and installation checks are independent of cohort selection.
-export function included(recipient: string, percentage: string | undefined) {
-  if (percentage === undefined) return true;
-  if (!/^(?:100|[1-9]?\d)$/.test(percentage)) return false;
-  let bucket = 2166136261;
-  for (const c of recipient) bucket = Math.imul(bucket ^ c.charCodeAt(0), 16777619);
-  return (bucket >>> 0) % 100 < Number(percentage);
-}
 export const enabled = (env: Env, recipient: string) =>
-  env.SYNC_LIVE_ENABLED === "1" && !!env.SYNC_LIVE &&
-  included(recipient, env.SYNC_LIVE_PERCENT);
+  env.SYNC_LIVE_ENABLED === "1" && !!env.SYNC_LIVE && selected(env, "live", recipient);
 export const fastSaves = (env: Env, recipient: string) =>
-  env.SYNC_FAST_SAVES === "1" && included(recipient, env.SYNC_FAST_SAVES_PERCENT);
+  enabled(env, recipient) && env.SYNC_LIVE_SHADOW !== "1" && env.SYNC_FAST_SAVES === "1" && selected(env, "fast", recipient);
 function room(env: Env, recipient: string) {
   const ns = env.SYNC_LIVE!;
   return ns.get(ns.idFromName(recipient));

@@ -643,3 +643,62 @@ describe("admin accounts", () => {
     expect((await call("/api/v1/admin/accounts/usr_nobody")).status).toBe(404);
   });
 });
+
+describe("rollout reporting", () => {
+  const path = "/api/v1/admin/sync-rollout";
+  it("is restricted to admins even when monitoring is enabled", async () => {
+    env.DEV_LOGIN_CODES = undefined;
+    env.SYNC_ROLLOUT_MONITOR = "1";
+    expect((await call(path)).status).toBe(403);
+  });
+
+  it("deletes old rollout records even after monitoring stops",async()=>{
+    const db=env.DB.sqlite;
+    db.prepare("INSERT INTO users(id,email,created_at) VALUES ('sample','aggregate@example.test',?)").run(today());
+    const add=db.prepare("INSERT INTO sync_rollout_daily(day,policy,user_id,feature) VALUES (?,'sample','sample','private')");
+    for(const offset of [0,13,14]) add.run(daysAgo(offset));
+    env.SYNC_ROLLOUT_MONITOR="0";
+    await worker.scheduled({} as ScheduledController,env);
+    expect(db.prepare("SELECT day FROM sync_rollout_daily ORDER BY day").all()).toEqual([{day:daysAgo(13)},{day:today()}]);
+  });
+  it("reports dormant holds and cohort history without exposing identities or pilot lists",async () => {
+    const {observe,policyId}=await import("../src/sync-v2/monitor");
+    const db=env.DB.sqlite;
+    const at=new Date().toISOString();
+    const id="private-operator-id";
+    env.SYNC_ROLLOUT_MONITOR="1";
+    env.SYNC_ROLLOUT_REVISION="trial";
+    env.SYNC_ROLLOUT_PILOTS=JSON.stringify({private:[id,"hidden-pilot"]});
+    db.prepare("INSERT INTO users(id,email,created_at) VALUES(?,?,?)").run(id,"private@domain.test",at);
+    db.prepare("INSERT INTO sync_accounts_v2(user_id,protocol,key_generation,catalog_epoch,updated_at) VALUES(?,2,'0','epoch',?)").run(id,at);
+    const add=db.prepare("INSERT INTO sync_installations_v2(user_id,installation_id,created_at,updated,cut_off) VALUES(?,?,?,?,?)");
+    add.run(id,"hidden-desktop",at,1,0);
+    add.run(id,"away","2000",0,0);
+    add.run(id,"reset","2000",0,1);
+    const jobs: Promise<void>[]=[];
+    const defer=(job:Promise<void>)=>{jobs.push(job)};
+    const before=await policyId(env);
+    observe(env,id,[{feature:"private",decision:"older"}],defer);
+    await Promise.all(jobs);
+    env.SYNC_EFFECTS_PERCENT="10";
+    const after=await policyId(env);
+    expect(before).not.toBe(after);
+    observe(env,id,[{feature:"private",decision:"selected",offered:true}],defer);
+    observe(env,id,[{feature:"private",attempted:true,completed:true}],defer);
+    observe(env,id,[{feature:"private",attempted:true,completed:true}],defer);
+    await Promise.all(jobs);
+    const reply=await call(path);
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("cache-control")).toContain("no-store");
+    const data=await reply.json() as any;
+    expect(data.inventory).toMatchObject({installations:2,accounts:1,readers:0,owners:0,dormant:1,hidden:1,multi:1,multiReady:0});
+    expect(data.history).toHaveLength(2);
+    expect(data.history).toEqual(expect.arrayContaining([
+      expect.objectContaining({policy:before,older:1,eligible:0,offered:0}),
+      expect.objectContaining({policy:after,evaluated:1,selected:1,eligible:1,offered:1,attempted:1,completed:1}),
+    ]));
+    expect(JSON.stringify(data)).not.toMatch(/private-operator-id|hidden-pilot|private@domain|hidden-desktop/);
+    db.exec("DELETE FROM users");
+    expect(db.prepare("SELECT count(*) AS n FROM sync_rollout_daily").get()).toEqual({n:0});
+  });
+});

@@ -743,7 +743,9 @@ describe("sync v2 account controls and retention", () => {
     const old=await checkpoint("2");
     expect((await perform("2",old.m,old.bytes)).receipt.code).toBe("activation_disabled");
     const current = await call("/bootstrap",{headers:{...headers(),"X-Sync-Resources":"1"}});
-    expect(await current.json()).toMatchObject({effects:false,budgetUpgrades:1,olderReaders:true,waitsForUpdates:false,convertLegacy:false});
+    expect(await current.json()).toMatchObject({effects:false,budgetUpgrades:0,olderReaders:true,waitsForUpdates:true,convertLegacy:false});
+    const peer = await call("/bootstrap",{headers:{...headers("device_b"),"X-Sync-Resources":"1"}});
+    expect(await peer.json()).toMatchObject({budgetUpgrades:1,olderReaders:false,waitsForUpdates:false});
     const pending=await checkpoint("3");
     const prepared=await (await post("/mutations/3/prepare",pending.m)).json();
     expect((await call("/mutations/3/blob",{method:"PUT",headers:{...headers(),"X-Sync-Digest":prepared.digest},body:pending.bytes})).status).toBe(200);
@@ -778,6 +780,9 @@ describe("sync v2 account controls and retention", () => {
     expect((await perform("4", old.m, old.bytes)).receipt.outcome).toBe("accepted");
     // The other device updates too: nothing else has to happen, and no switch is turned.
     expect(await as("device_b", updated)).toMatchObject({ effects: true, waitsForUpdates: false, convertLegacy: true });
+    expect(await as("device_b")).toMatchObject({effects:false, waitsForUpdates:true});
+    expect(await flag("device_b")).toBe(0);
+    expect(await as("device_b",updated)).toMatchObject({effects:true});
     expect((await move("5", "2")).outcome).toBe("accepted");
     // Once moved, stays moved: a device still on a released app that turns up later is told to update.
     await registered("device_c");
@@ -853,6 +858,9 @@ describe("sync v2 account controls and retention", () => {
     await perform("1",{ accountId, installationId, operationId:"migrate", kind:"migrateProtocol", keyGeneration:"7", catalogEpoch:(await boot()).catalogEpoch, expectedProtocol:1 });
     const b = await boot();
     expect(b).toMatchObject({effects:true, convertLegacy:true});
+    delete env.SYNC_LEGACY_CONVERSION_ENABLED;
+    expect(await boot()).toMatchObject({effects:true, convertLegacy:false});
+    env.SYNC_LEGACY_CONVERSION_ENABLED = "1";
     env.SYNC_V2_PUBLICATION_PAUSED = "1";
     expect(await boot()).toMatchObject({effects:true, convertLegacy:false, publicationPaused:true});
     delete env.SYNC_V2_PUBLICATION_PAUSED;
@@ -872,6 +880,13 @@ describe("sync v2 account controls and retention", () => {
       m.payload!.context.writer="effects-base-1";
       const stale={...m,installationId:"other"};
       if (id==="4") expect((await (await post("/mutations/1/prepare",stale,"other")).json()).state).toBe("prepared");
+      if (id==="5") {
+        expect((await (await post("/mutations/2/prepare",stale,"other")).json()).state).toBe("prepared");
+        delete env.SYNC_LEGACY_CONVERSION_ENABLED;
+        const paused=await post("/mutations/2/commit",{digest:await manifestDigest(stale)},"other");
+        expect((await paused.json()).receipt.code).toBe("activation_disabled");
+        env.SYNC_LEGACY_CONVERSION_ENABLED = "1";
+      }
       const r=await perform(id,m,bytes);
       expect(r.receipt).toMatchObject({outcome:"accepted",budget:{state:h.state,legacy:h.legacy,incarnation:h.incarnation,
         deletedAt:h.deletedAt,retainedUntil:h.retainedUntil,device:h.device,version:String(Number(h.version)+1),payload:m.payload}});
@@ -1758,7 +1773,7 @@ describe("live recipient feeds", () => {
     const {enabled, fastSaves, notify} = await import("../src/sync-v2/live");
     env.SYNC_FAST_SAVES = "1";
     env.SYNC_LIVE_PERCENT = "0";
-    expect(await boot()).toMatchObject({live:false,fastSaves:true});
+    expect(await boot()).toMatchObject({live:false,fastSaves:false});
     expect((await call("/live", {headers:{...headers(),...await scope(),Upgrade:"websocket"}})).status).toBe(404);
     await notify(env, accountId, {epoch:"test",through:"1"});
     expect(deliver).not.toHaveBeenCalled();
@@ -1862,5 +1877,129 @@ describe("live recipient feeds", () => {
     await publish();
     expect(sockets[0].send).toHaveBeenCalledTimes(1);
     expect(sockets[0].close).toHaveBeenCalled();
+  });
+});
+
+describe("1.2 staged enrollment", () => {
+  const capable = { ...headers(), "X-Sync-Resources":"1" };
+  const flags = async () => (await call("/bootstrap",{headers:capable})).json();
+  it("widens stable, independently scoped pilot groups across Worker instances", async () => {
+    const {cohorts,selected}=await import("../src/sync-v2/rollout");
+    const accounts=Array.from({length:1000},(_,i)=>"synthetic-"+i);
+    for(const feature of cohorts) {
+      let previous:string[]=[];
+      for(const step of ["1","5","25","100"]) {
+        const policy={...env,SYNC_EFFECTS_PERCENT:step,SYNC_LIVE_PERCENT:step,SYNC_FAST_SAVES_PERCENT:step,
+          SYNC_SHARING_PERCENT:step,SYNC_IMPORT_PERCENT:step};
+        const current=accounts.filter(id=>selected(policy,feature,id));
+        expect(current.length).toBeGreaterThan(previous.length);
+        expect(previous.every(id=>selected({...policy},feature,id))).toBe(true);
+        const restricted={...policy,SYNC_ROLLOUT_PILOTS:JSON.stringify({[feature]:[current[0]]})};
+        expect(accounts.filter(id=>selected(restricted,feature,id))).toEqual([current[0]]);
+        expect(cohorts.filter(key=>selected(restricted,key,current[0]))).toEqual([feature]);
+        previous=current;
+      }
+      expect(previous).toEqual(accounts);
+    }
+  });
+  it("requires a registered writer and explicit cohort even for a fully capable household", async()=>{
+    env.SYNC_EFFECTS_ENABLED="budget";
+    expect((await flags()).budgetUpgrades).toBe(0);
+    await setup();
+    for(const percent of [undefined,"","-1","101","01","5.5","0"]) {
+      env.SYNC_EFFECTS_PERCENT=percent;
+      expect((await flags()).budgetUpgrades).toBe(0);
+    }
+    env.SYNC_EFFECTS_PERCENT="100";
+    for(const list of ["broken","{}",'{"private":["another"]}']) {
+      env.SYNC_ROLLOUT_PILOTS=list;
+      expect((await flags()).budgetUpgrades).toBe(0);
+    }
+    env.SYNC_ROLLOUT_PILOTS=JSON.stringify({private:[accountId]});
+    expect(await flags()).toMatchObject({budgetUpgrades:1,convertLegacy:false,effects:false});
+    env.SYNC_EFFECTS_ENABLED="1";
+    env.APP_URL="https://site.example.test";
+    expect(await flags()).toMatchObject({budgetUpgrades:0,convertLegacy:false,effects:false});
+  });
+
+  it("a dormant PC blocks consent, then a grant survives withdrawal, late registration and receipt replay", async()=>{
+    await setup();
+    const initial=await content("2");
+    await perform("2",initial.m,initial.bytes);
+    env.SYNC_EFFECTS_ENABLED="budget";
+    await registered("dormant");
+    await flags();
+    env.DB.sqlite.exec("UPDATE sync_installations_v2 SET last_seen_at='2001' WHERE installation_id='dormant'");
+    const h = {...capable,...await scope()};
+    const reserve = () => call("/upgrade/reserve",{method:"POST",headers:json(null,h),
+      body:JSON.stringify({budgetId:"budget_a",incarnation:"incarnation_2"})});
+    expect((await reserve()).status).toBe(409);
+    expect((await flags()).upgradeReservations).toEqual([]);
+    await call("/bootstrap",{headers:{...capable,...headers("dormant")}});
+    expect((await reserve()).status).toBe(200);
+    await registered("returning");
+    env.SYNC_EFFECTS_PERCENT="0";
+    expect(await flags()).toMatchObject({budgetUpgrades:0,upgradeReservations:[{budgetId:"budget_a"}]});
+    const next=await content("3",{kind:"update",incarnation:"incarnation_2",newIncarnation:undefined,
+      expectedVersion:"1",editIds:["once"],editProofs:["Z".repeat(43)]});
+    next.m.payload!.context.writer="effects-base-1";
+    const {receipt}=await perform("3",next.m,next.bytes);
+    expect(receipt).toMatchObject({outcome:"accepted",acceptedVersion:"2"});
+    expect((await perform("3",next.m,next.bytes)).receipt).toEqual(receipt);
+    const other=await content("4",{budgetId:"other"});
+    other.m.payload!.context.writer="effects-base-1";
+    expect((await perform("4",other.m,other.bytes)).receipt.code).toBe("activation_disabled");
+    const plain=await content("5",{budgetId:"other"});
+    expect((await perform("5",plain.m,plain.bytes)).receipt.code).toBe("accepted");
+  });
+
+  it("rechecks an old registration between first checkpoint preparation and commit",async()=>{
+    await setup();
+    env.SYNC_EFFECTS_ENABLED="budget";
+    await flags();
+    const next=await content("2");
+    next.m.payload!.context.writer="effects-base-1";
+    const {digest}=await (await post("/mutations/2/prepare",next.m)).json();
+    await call("/mutations/2/blob",{method:"PUT",headers:{...headers(),"X-Sync-Digest":digest},body:next.bytes});
+    await registered("returning");
+    const commit=async()=> (await (await post("/mutations/2/commit",{digest})).json()).receipt;
+    const receipt=await commit();
+    expect(receipt.code).toBe("activation_disabled");
+    expect(await commit()).toEqual(receipt);
+    expect(env.DB.sqlite.prepare("SELECT * FROM sync_heads_v2").get()).toBeUndefined();
+  });
+
+  it("keeps protocol 1 independent of fresh key setup and rechecks import permission at commit",async()=>{
+    env.SYNC_IMPORT_PERCENT="0";
+    expect((await boot()).activationEnabled).toBe(true);
+    env.DB.sqlite.exec("INSERT INTO sync_keys(user_id,salt,key_check,created_at,generation) VALUES ('usr_v2','abcdefghijklmnop','check','2026',7)");
+    await registered();
+    const b=await boot();
+    expect(b.activationEnabled).toBe(false);
+    const m:Manifest={accountId,installationId,operationId:"migrate",kind:"migrateProtocol",keyGeneration:"7",catalogEpoch:b.catalogEpoch,expectedProtocol:1};
+    expect((await perform("1",m)).receipt.code).toBe("activation_disabled");
+    env.SYNC_IMPORT_PERCENT="100";
+    const {digest}=await (await post("/mutations/2/prepare",{...m,operationId:"again"})).json();
+    env.SYNC_IMPORT_PERCENT="0";
+    expect((await (await post("/mutations/2/commit",{digest})).json()).receipt.code).toBe("activation_disabled");
+    expect(await boot()).toMatchObject({protocol:1,keyGeneration:"7"});
+  });
+
+  it("counts one first checkpoint across lost responses and tolerates missing telemetry storage",async()=>{
+    env.SYNC_ROLLOUT_MONITOR="1";
+    env.SYNC_EFFECTS_ENABLED="budget";
+    await setup();
+    await flags();await flags();
+    const next=await content("2");
+    next.m.payload!.context.writer="effects-base-1";
+    const result=await perform("2",next.m,next.bytes);
+    expect(result.receipt.code).toBe("accepted");
+    expect((await perform("2",next.m,next.bytes)).receipt).toEqual(result.receipt);
+    const stats=()=>env.DB.sqlite.prepare("SELECT offered,attempted,completed FROM sync_rollout_daily WHERE feature='private'").all();
+    await vi.waitFor(()=>expect(stats()).toEqual([{offered:1,attempted:1,completed:1}]));
+    env.DB.sqlite.exec("DROP TABLE sync_rollout_daily");
+    const plain=await content("3",{budgetId:"ordinary"});
+    expect((await perform("3",plain.m,plain.bytes)).receipt.code).toBe("accepted");
+    await vi.waitFor(()=>expect((env.DB.sqlite.prepare("SELECT count(*) AS n FROM sync_heads_v2").get() as any).n).toBe(2));
   });
 });

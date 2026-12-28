@@ -1518,7 +1518,91 @@ const allChannels = (byChannel) => add(...Object.values(byChannel));
 /** "October 2026" from YYYY-MM. */
 const monthName = (month) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 
+/* ---------- Sync rollout (read-only) ---------- */
+const rolloutNames = {
+  live: "Live updates", fast: "Faster saves", private: "Private upgrades", sharing: "New sharing",
+  import: "Protocol 1 import", guest: "Joining members", publication: "Sync publications",
+};
+
+function renderRollout(root, { at, inventory: i, settings, policy, history }) {
+  const cards = h("div", {class:"tiles"});
+  const ratio = (n,d) => d ? `${num(n)} / ${num(d)}` : "No data";
+  tiles(cards, [
+    {label:"Private readers ready", value:ratio(i.readers,i.accounts), sub:"Accounts on protocol 2"},
+    {label:"Sharing builds verified", value:ratio(i.owners,i.accounts), sub:"All owner devices, before plan checks"},
+    {label:"Older devices offline", value:num(i.dormant), sub:`${num(i.hidden)} accounts look ready in the 30-day sample`},
+    {label:"Protocol 1 accounts", value:num(i.legacy), sub:"Require a separate upgrade decision"},
+    {label:"Pending uploads", value:num(i.staged), sub:[`${num(i.expired)} past expiry`,i.oldestMinutes != null && `oldest ${num(i.oldestMinutes)} min`].filter(Boolean).join(" · ")},
+  ]);
+  const targets = settings.features.map(({feature,mode,percent}) => {
+    const enabled = mode === true || ["updated","budget"].includes(mode);
+    const valid = /^(100|[1-9]?\d)$/.test(percent);
+    const gate = enabled && valid && Number(percent) ? percent+"%" : "off";
+    const detail = feature === "private" && gate !== "off" ? " ("+mode+")" : "";
+    return rolloutNames[feature]+" "+gate+detail;
+  });
+  const flags = [
+    settings.conversion ? "Legacy conversion permitted by switch" : "Legacy conversion off",
+    settings.restricted && "Pilot list required", settings.paused && "Publication paused",
+    !settings.admissions && "Admissions closed", settings.sharedPaused && "Shared writes paused",
+    settings.shadow && "Live hints in shadow mode",
+  ].filter(Boolean);
+  const today = at.slice(0,10);
+  const current = today+" · "+policy;
+  const periods = [...new Set([current,...history.map(r=>r.day+" · "+r.policy)])];
+  const select = h("select", {class:"input input-sm",id:"rollout-period"},
+    periods.map(value=>h("option",{value},value+(value===current?" · current":""))));
+  const columns = ["Feature","Evaluated","Eligible","Selected","Offered","Tried","Completed","Refused"];
+  const table = h("table",{class:"data-table","aria-label":"Accounts by rollout stage"},
+    h("thead",{},h("tr",{},columns.map((text,j)=>h("th",{scope:"col",class:j?"num":""},text)))),h("tbody"));
+  const reasons = h("div",{class:"small","aria-live":"polite"});
+  const draw = () => {
+    const rows = history.filter(r=>r.day+" · "+r.policy===select.value);
+    const descriptions = [];
+    const lines = Object.entries(rolloutNames).flatMap(([key,label])=>{
+      const row=rows.find(r=>r.feature===key);
+      if(!row) return [];
+      if (row.evaluated) {
+        const holds = [["older","older reader"],["unverified","unconfirmed device"],["plan","no active plan"],["closed","closed policy"]]
+          .filter(([field])=>row[field]).map(([field,title])=>num(row[field])+" "+title);
+        if(holds.length) descriptions.push(h("li",{},h("b",{},label)," · ",holds.join(" · ")));
+      }
+      const values = [row.evaluated,row.eligible,row.selected,row.offered,row.attempted,row.completed,row.refused];
+      return [h("tr",{},h("td",{},label),values.map((n,j)=>{
+        const measured = j < 4 ? !!row.evaluated : key !== "fast";
+        return h("td",{class:"num"},measured?num(n):"—");
+      }))];
+    });
+    fillTable(table,lines,settings.enabled?"No observations for this day and policy.":"Monitoring is off. No new observations are being recorded.");
+    reasons.replaceChildren(...(descriptions.length?[h("ul",{},descriptions)]:[]));
+  };
+  select.addEventListener("change",draw);
+  draw();
+  const note = text=>h("p",{class:"small muted"},text);
+  root.replaceChildren(
+    note(`Snapshot ${at.slice(0,16).replace("T"," ")} UTC · ${settings.revision} · ${settings.enabled?"Monitoring on":"Monitoring off"}`),
+    cards,
+    note(`${num(i.currentVersion)} of ${num(i.installations)} devices report ${settings.sharingRelease}. ${num(i.unknownVersions)} have no version. ${num(i.missing)} accounts have no active registration. ${ratio(i.multiReady,i.multi)} multi-device accounts can read the private format across all registrations, including dormant devices.`),
+    note(`${num(i.reservations)} pending upgrades · ${num(i.shared)} shared budgets · ${num(i.waiting)} members awaiting keys · ${num(i.members)} active memberships · ${num(i.holds)} retained files`),
+    h("h3",{class:"h4"},"Current settings"),h("p",{class:"small"},targets.join(" · ")),
+    flags.length?h("p",{class:"small"},flags.join(" · ")):null,
+    h("div",{class:"toolbar"},h("label",{for:"rollout-period"},"Activity by UTC day and policy"),select),
+    h("div",{class:"table-wrap"},table),reasons,
+    note("Counts are distinct accounts per day. Eligibility and selection reflect the latest recorded check. A server offer can still require an app update or user approval. Activity includes any recorded attempt that day. One account can have both successes and refusals. Dashes indicate unavailable measurements."),
+    note("Completion means a connection opened, a first checkpoint committed, a member received access or a publication succeeded on the server. Verify delivery on the other device separately. These observations can miss interrupted requests.")
+  );
+}
+
 loaders.usage = async () => {
+  const panel = $("sync-rollout");
+  if (panel) {
+    panel.textContent = "Checking sync rollout…";
+    try {
+      renderRollout(panel, await api("/admin/sync-rollout"));
+    } catch {
+      panel.textContent = "Rollout data unavailable. Refresh before changing any settings.";
+    }
+  }
   const u = await api("/admin/usage");
   $("usage-note").textContent = u.since
     ? `Counted since ${dateOnly(u.since)}. Each copy says once a day only whether it's new today, this week or this month, with nothing that identifies it, so these are copies rather than people: someone with a computer and a phone is two. Copies from before the usage counts, and people who turned them off in Settings (Privacy & data on the desktop, Settings & data on the phones), aren't in these numbers; the update checks below include the older desktop copies. Android and iOS include their test builds: preview APKs and TestFlight.`

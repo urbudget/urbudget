@@ -154,5 +154,7 @@ export async function testEnv(): Promise<TestEnv> {
     POLAR_ACCESS_TOKEN: "polar_oat_test",
     POLAR_WEBHOOK_SECRET: `whsec_${btoa("test-webhook-secret-key")}`,
     DEV_LOGIN_CODES: "1",
+    SYNC_LEGACY_CONVERSION_ENABLED: "1", SYNC_EFFECTS_PERCENT: "100", SYNC_IMPORT_PERCENT: "100",
+    SYNC_LIVE_PERCENT: "100", SYNC_FAST_SAVES_PERCENT: "100",
   };
 }

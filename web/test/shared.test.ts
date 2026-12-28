@@ -15,6 +15,7 @@ const client =
     const headers: Record<string, string> = {
       Authorization: "Bearer " + user,
       ...(capable ? { "X-Sync-Resources": "1" } : {}),
+      "X-Sync-Platform": "macos", "X-Sync-Version": "1.2.0",
       "X-Sync-Epoch": user,
       "X-Sync-Installation": device,
       "X-Sync-Generation": "0",
@@ -622,6 +623,8 @@ async function seedUser(user: string) {
   );
   await run(`INSERT INTO sync_heads_v2(user_id,budget_id,incarnation,version,key_generation,state,payload,updated_sequence,updated_at,applied_by)
       VALUES(?1,'same_id','inc','1','0','active','{"context":{"writer":"effects-base-1"}}','0','2026','seed')`);
+  await run("UPDATE sync_installations_v2 SET updated=1,platform='macos',app_version='1.2.0' WHERE user_id=?1");
+  await client(user)("/installations/synced", {}, 204);
   const key = { keyId: user, publicKey: "a".repeat(43), bundle: "a".repeat(175) };
   expect((await client(user)("/sharing/keys", key)).key).toEqual(key);
   expect((await client(user)("/sharing/keys", { ...key, keyId: user + "2" })).key).toEqual(key);
@@ -759,8 +762,12 @@ it("reads a large record a few megabytes at a time", async () => {
 });
 it("an app from before shared budgets keeps syncing everything else", async () => {
   const old = client("owner", false), oldGuest = client("guest", false);
-  const start = (await old("/bootstrap")).highwater, guestStart = (await oldGuest("/bootstrap")).highwater;
+  // The same installation opens the old app only after initial key delivery.
+  // A downgrade before that point correctly prevents sharing the budget.
+  const start = (await owner("/bootstrap")).highwater, guestStart = (await guest("/bootstrap")).highwater;
   const { uid, grant } = await household();
+  expect((await old("/bootstrap")).olderReaders).toBe(true);
+  expect((await oldGuest("/bootstrap")).olderReaders).toBe(true);
   await owner("/sharing/membership", { uid, roster: 5, grant, action: "role", role: "viewer" });
   // What it owns stays an ordinary budget whose content needs a newer app.
   const { events } = await old("/catalog/changes?after=" + start);
@@ -930,4 +937,83 @@ it("pauses ordinary shared writes at prepare and commit, keeping rotation and re
   env.SYNC_SHARED_WRITES_PAUSED = "0";
   expect(await pending()).toEqual(refused);
   expect((await (await publish("owner",5,uid,4))()).code).toBe("accepted");
+});
+
+const secondary = (user:string, version:string | null) => env.DB.sqlite.prepare(
+  "INSERT INTO sync_installations_v2(user_id,installation_id,created_at,platform,app_version,updated,last_synced_at) VALUES(?,'secondary','2020','windows',?,?, '2026')"
+).run(user, version, version ? 1 : 0);
+it.each([null,"1.1.2","1.2.0"])("requires scoped sync confirmation even with an old timestamp on %s",async version=>{
+  const {uid,grantId}= (await owner("/sharing/resources")).resources[0];
+  secondary("owner",version);
+  expect((await owner("/bootstrap")).canSponsor).toBe(false);
+  await owner("/sharing/membership",{uid,grant:grantId,roster:1,action:"promote"},409);
+  expect((await (await publish("owner",1,uid,1,true))()).code).toBe("activation_disabled");
+  expect((await owner("/sharing/resources")).resources[0].epoch).toBe(0);
+});
+it("invalidates sharing evidence on downgrade, restart of an older profile and changes of key scope",async()=>{
+  expect((await owner("/bootstrap")).canSponsor).toBe(true);
+  env.DB.sqlite.exec("UPDATE sync_installations_v2 SET app_version='1.1.2' WHERE user_id='owner'; UPDATE sync_installations_v2 SET app_version='1.2.0' WHERE user_id='owner'");
+  expect((await owner("/bootstrap")).canSponsor).toBe(false);
+  await owner("/installations/synced",{},204);
+  expect((await owner("/bootstrap")).canSponsor).toBe(true);
+  env.DB.sqlite.exec("UPDATE sync_accounts_v2 SET catalog_epoch='new-epoch' WHERE user_id='owner'");
+  expect((await owner("/bootstrap")).canSponsor).toBe(false);
+  await owner("/installations/synced",{},409);
+});
+it("rechecks promotion at commit and leaves private access intact",async()=>{
+  const {uid}=(await owner("/sharing/resources")).resources[0];
+  const commit=await publish("owner",1,uid,1,true);
+  secondary("owner","1.1.2");
+  expect((await commit()).code).toBe("activation_disabled");
+  expect((await owner("/catalog/snapshot")).budgets).toHaveLength(1);
+  expect((await owner("/sharing/resources")).resources[0].epoch).toBe(0);
+});
+it("rechecks both sides at acceptance and first key delivery, then resumes without re-inviting",async()=>{
+  const {uid}=(await owner("/sharing/resources")).resources[0];
+  const retire=(id:string)=>env.DB.sqlite.prepare("UPDATE sync_installations_v2 SET status='retired' WHERE user_id=? AND installation_id='secondary'").run(id);
+  expect((await (await publish("owner",1,uid,1,true))()).code).toBe("accepted");
+  const grant="grant-guest";
+  const invite={uid,roster:2,grant,action:"invite",email:"guest@example.test",role:"editor"};
+  secondary("owner","1.1.2");
+  await owner("/sharing/membership",invite,409);
+  retire("owner");
+  await owner("/sharing/membership",invite);
+  await guest("/sharing/claim",{grant});
+  const accept={uid,roster:3,grant,action:"accept",proof};
+  secondary("guest","1.1.2");
+  await guest("/sharing/membership",accept,409);
+  retire("guest");
+  await guest("/sharing/membership",accept);
+  const commit=await publish("owner",2,uid,2,true);
+  env.DB.sqlite.exec("UPDATE sync_installations_v2 SET status='active' WHERE user_id='guest' AND installation_id='secondary'");
+  expect((await commit()).code).toBe("activation_disabled");
+  expect((await owner("/sharing/"+uid+"/roster")).readers.map((r:any)=>r.status)).toContain("waiting");
+  expect((await guest("/catalog/snapshot")).budgets).toHaveLength(1);
+  retire("guest");
+  expect((await (await publish("owner",3,uid,2,true))()).code).toBe("accepted");
+  expect((await guest("/catalog/snapshot")).budgets).toHaveLength(2);
+});
+it("keeps access and rotations for existing members when a late reader blocks admissions",async()=>{
+  const {uid,grant}=await household();
+  secondary("owner",null);
+  expect((await (await publish("guest",1,uid,3))()).code).toBe("accepted");
+  const current=(await owner("/sharing/resources")).resources[0];
+  await owner("/sharing/membership",{uid,grant,roster:current.roster,action:"remove"});
+  expect((await (await publish("owner",3,uid,4,true))()).code).toBe("accepted");
+});
+
+it("reports promotion and actual first key delivery separately, including repeat syncs",async()=>{
+  env.SYNC_ROLLOUT_MONITOR="1";
+  const {uid}=await household();
+  expect((await (await publish("owner",3,uid,3))()).code).toBe("accepted");
+  const {rolloutReport}=await import("../src/sync-v2/dashboard");
+  const {vi}=await import("vitest");
+  await vi.waitFor(async()=>{
+    const report=await rolloutReport(env);
+    expect(report.inventory).toMatchObject({owners:3,readers:3,shared:1,members:1,waiting:0});
+    expect(report.history).toEqual(expect.arrayContaining([
+      expect.objectContaining({feature:"sharing",attempted:1,completed:1}),
+      expect.objectContaining({feature:"guest",attempted:1,completed:1}),
+    ]));
+  });
 });

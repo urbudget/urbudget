@@ -169,12 +169,15 @@ export const requireUser: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set("user", found.user);
   c.set("session", found.session);
   c.set("viaCookie", found.viaCookie);
+  if (c.env.SYNC_ROLLOUT_MONITOR === "1" && reviewHash(c.env, found.user.email))
+    c.env = { ...c.env, SYNC_ROLLOUT_MONITOR: "0" };
   if (c.env.SYNC_REVIEW_ENABLED === "1") {
     const recipient = syncFixture(c.env, found.user.email)?.recipient;
     // Never mutate a Worker's shared bindings. Only these two fresh accounts
     // can create a modern test stream, and only with compatible devices.
     if (recipient) c.env = {
       ...c.env, reviewRecipient: recipient, SYNC_EFFECTS_ENABLED: "updated",
+      SYNC_EFFECTS_PERCENT: "100", SYNC_ROLLOUT_PILOTS: undefined, SYNC_ROLLOUT_MONITOR: "0",
       SYNC_SHARING_ENABLED: "1", SYNC_SHARING_PERCENT: "100",
       SYNC_ADMISSIONS_ENABLED: "1", SYNC_SHARED_WRITES_PAUSED: "0",
     };
