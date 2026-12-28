@@ -2,7 +2,7 @@
 
 [Current authority and checkpoint](STATUS.md) · [Progression and measurement](README.md)
 
-This runbook describes the 1.2.0 candidate. Execute only the approved step in the approved environment. Record any difference from expected behavior in the handoff. The deployment boundary is **0038**, even where earlier notes mention 0036. Both app modes now start ordinary budgets at schema 2.
+This runbook describes the 1.2.0 candidate. Execute only the approved step in the approved environment. Record any difference from expected behavior in the handoff. The replacement Worker requires **0039**. The original tag ends at 0038. Both app modes now start ordinary budgets at schema 2.
 
 ## What users should experience
 
@@ -18,34 +18,43 @@ This runbook describes the 1.2.0 candidate. Execute only the approved step in th
 
 The desktop redesign, navigation and compatible edits can ship independently of the server's format rollout. New private budgets start at schema 2. Content may raise the schema up to 5. The encrypted sync stream uses format 10 after conversion. Local storage has its own journal requirements. Treat import, copy, backup restore and connecting a device-only budget with newer content as first-class test cases. Do not strip content to get a file onto the server.
 
-## Why the existing switches need a guard
-
-| Current policy | Observed or implemented behavior | Decision |
-|---|---|---|
-| `SYNC_EFFECTS_ENABLED=0` | Ordinary snapshot sync continues. Existing streams and scoped approvals can finish. | Baseline for new enrollment. |
-| `updated` | Every active registration still allowed access must report `X-Sync-Resources: 1`. A capable feature writer can then convert on an ordinary save. Automatic legacy conversion is also advertised. | Safest existing device check. Too broad by itself for a limited pilot. |
-| `budget` | Only a save needing the newer format starts a stream. Even with an old PC, the user can approve the change. Compatible saves stay in the old format. | Use the on-demand behavior only behind the proposed stricter eligibility check. |
-| `1` | Ignores older installations for eligibility. | Synthetic tests only. |
-| `SYNC_SHARING_PERCENT` | Selects sponsoring owners. It does not limit private conversion, guarantee sharing-capable peers or close pending invitations. | Separate from format eligibility and admissions. |
-
-Five local probes against the frozen Worker establish the boundaries. An old PC blocked a reservation under `updated` and the same request succeeded under `budget`. The grant survived withdrawal. Zero sponsorship still allowed private and legacy conversion. A budget already in the new format could complete its first switch to shared with another registration either unconfirmed or reporting 1.1.2. A plain snapshot could not start sharing even with full sponsorship. These are observations of current behavior. Convert these into regression tests for both blocked and allowed households.
-
 ## Required server work
 
-These changes are planned. The frozen Worker has no public cohort control for private conversion. Only the special paired reviewer path currently scopes both switches together.
+The local Worker implements these controls. The original Worker at the client tag lacks them. Deploying that tag as the server would undo the protections. See the [handoff](STATUS.md) for the two revisions.
 
-1. **One decision per authenticated account, with separate answers for private conversion and sharing.** Default to closed for new enrollments. Select a stable allowlist or deterministic percentage by account. Enforce the same decision across requests, instances and retries. Use every active, non-cut-off installation, even one absent for years. Missing private capability blocks conversion. Empty registration sets must never count as verified. Include the current writer. Keep entitlement, receipts, permission and key checks independent.
-2. **Private first use.** For selected, fully compatible accounts, advertise the existing on-demand `budgetUpgrades` behavior while leaving ordinary writes and background legacy conversion alone. This requires adding the all-installation check to today's `budget` paths. Recheck at bootstrap, reservation, create, upload preparation and commit, including background conversion. Reject an unsupported first change before local mutation. Re-check new registration, offline return, stale policy and concurrent grant withdrawal. Preserve any existing durable grant for the exact owner, budget, generation, catalog epoch and incarnation, even across a lost reply. Trash, restore and reset invalidate its scope. Preserve existing stream traffic outside the cohort.
-3. **Sharing readiness.** Require positive evidence on every relevant installation of the owner and joining account, including for a budget already converted privately. The private reader bit is insufficient. Start with explicitly verified pilot accounts. For expansion, use the tested feature-build list and a fresh successful registration/sync bound to that build, installation and generation. Missing reports hold enrollment. A stored version and an old sync timestamp can be unrelated. Treat these signals only as compatibility information. If the frozen clients cannot provide reliable evidence, keep broad sharing closed and qualify a dedicated client capability in a new candidate. Recheck at promotion and its commit, invitation, acceptance and first key delivery. Preserve existing access, revocation, recovery and key maintenance. Avoid disclosing invitees' device details to owners.
-4. **First share of an ordinary budget.** The frozen app asks the owner to update, save a change and sync before sharing. One option for a small, fully verified pilot is to scope `updated` to a consenting household so its next save can produce the required private checkpoint. This requires a separate decision about automatic conversion. Explain that other saved budgets and eligible legacy files in that account may also convert. Confirm the checkpoint before offering Share. Keep this path separate from general private enrollment. If the requirement is conversion of only the chosen budget directly from Share, the frozen app needs a new explicit action. Keep that case closed until qualified. Never ask users to create a dummy deposit.
-5. **Protocol 1 exception.** Count remaining legacy keys as well as snapshots. Preserve the current activation policy until its consequences are known. If legacy users remain, separately gate import of those accounts and test the old and new clients before distribution. The current app can migrate during sync. The unmodified global `SYNC_V2_ENABLED=0` also stops new account setup. A per-budget check cannot protect a protocol 1-only installation after account migration.
-6. **Measurement.** Count actual decisions and outcomes as specified in the [measurement plan](README.md#measurement-and-decision-rules). Verify stable inclusion on repeated calls, across devices and Workers, deterministic growth at each step, no admission on missing or invalid settings, and harmless withdrawal. Test a new blocker appearing between preparation and commit. Count existing users separately from first admissions.
+| Control | Effect on new enrollment | What survives withdrawal |
+|---|---|---|
+| `SYNC_EFFECTS_ENABLED=0` or no eligible private cohort | No first checkpoint or new reservation | Ordinary snapshots, existing streams and previously approved saves within their exact scope |
+| `budget` with `SYNC_EFFECTS_PERCENT` | A capable registered writer and **every** active registration with access must support private checkpoints. Advertises on-demand first use. | Unchanged budgets can stay compatible. A late older device may need to update for an already approved budget. |
+| `updated` with `SYNC_EFFECTS_PERCENT` | Same reader check, but a normal save can convert **any** budget in that account. | Conversion is one way. Use only for explicitly consenting households after a separate decision. |
+| `SYNC_LEGACY_CONVERSION_ENABLED=1` | Also allows background `convertLegacy` under `updated`. Check again at prepare and commit. | Already converted data and recovery holds remain. Keep this switch off. |
+| `SYNC_V2_ENABLED=1` and `SYNC_IMPORT_PERCENT` | The global flag allows fresh key setup. Migration or reset of an existing protocol 1 key also requires account selection. | Existing protocol 2 continues. A migrated account cannot serve protocol 1 again. |
+| `SYNC_SHARING_ENABLED=1` and `SYNC_SHARING_PERCENT` | Select sponsoring owners for first sharing and new invitations. Require open admissions and confirmed devices. | Existing grants remain. Issued invitations still need admissions and readiness. |
+| `SYNC_ADMISSIONS_ENABLED=0` | Stops initial promotion, invitations, claims, acceptance and first key delivery. | Existing access, revocation and later key maintenance stay available. Check shared-write and publication pauses separately. |
+
+### Stable groups and pilots
+
+Use explicit whole percentages from `0` through `100` with no padding. Missing or invalid settings select nobody. The [selector](../../../web/src/sync-v2/rollout.ts) keeps the existing live and sponsorship assignments stable. Private and import have their own buckets. Fast saves use the live bucket and also require actual live delivery outside shadow mode. A percentage is a target across accounts. It never proves compatibility.
+
+For a named pilot, use the protected `SYNC_ROLLOUT_PILOTS` secret with a JSON object of feature keys and account ID arrays. The secret restricts each percentage by intersection. A private-only synthetic example is `{"private":["synthetic-owner"]}` with `SYNC_EFFECTS_ENABLED=budget` and `SYNC_EFFECTS_PERCENT=100`. All other features in this example have no selected accounts. Available keys are `private`, `sharing`, `import`, `live` and `fast`. Preserve any existing selected groups deliberately. Unknown, absent or malformed lists in a present restriction close that feature. Never commit real IDs.
+
+**Removing a pilot restriction while a percentage is 100 exposes the entire eligible group.** First set the affected percentages to zero, verify the effective settings, then remove the restriction and verify again before opening the approved fraction. Removing this secret affects all five groups. Use a new non-sensitive `SYNC_ROLLOUT_REVISION` label at each change, including reversals. Check policy and effective settings in Admin. Paired reviewer overrides are separate. The historical forced mode `SYNC_EFFECTS_ENABLED=1` is restricted to synthetic loopback development with login codes.
+
+### Decisions under retries and device changes
+
+- **Private** — Recheck at bootstrap, reservation and publication, including prepare and commit of a new checkpoint. An active, non-cut-off registration without `X-Sync-Resources: 1` blocks both modes, regardless of age. A bootstrap that identifies the installation and drops the capability clears its previous support. An empty list never qualifies. A current approval survives a lost response, removal from the group or an older device returning. It belongs only to the owner, budget, key generation, catalog epoch and incarnation. Never clear that approval to stop a rollout. A new incarnation cannot reuse it. Resolve a lost commit by its existing receipt and verify the pending edit once.
+- **First sharing** — No registration inherits proof from its old sync timestamp. Every participating installation needs private support, a valid platform, the exact tested build (currently `1.2.0`) and a matching sync completion for its current generation and catalog epoch. A profile, capability, access or key change invalidates the evidence. A device that reports only 1.1.2 cannot authorize first sharing. Requalify and update the version rule before a later release. A report is compatibility evidence, never authentication. Unknown or unobserved devices cannot be ruled out.
+- **Membership** — Check the owner at promotion, initial checkpoint and invitation. Invitations confer no access and reveal no recipient device status. Check both accounts at acceptance and again before the first key is committed. A newly incompatible guest waits. Recheck after updating and completing sync. An unpaid guest with no active budget or membership can instead confirm the same scope via an unlocked empty catalog or initial sharing key setup without a staged upload on that installation. This exception cannot sponsor. Do not block removal or rotation for existing members.
+- **First share of an ordinary snapshot** — The frozen app needs a private checkpoint before sharing. A selected `budget` pilot can share an already converted budget. If the pilot needs an ordinary budget, separately approve `updated` only for a consenting household, explain its account-wide effect on future saves and verify the first checkpoint before sharing. A direct conversion of just the budget chosen in Share still requires a client change. Never ask users to create a dummy deposit.
+- **Protocol 1** — Count both keys and snapshots before setting an import policy. With imports closed an older protocol 1 client remains on its protocol, while newer v2-only apps may be unable to sync that legacy account. Check this population before distributing apps. Test both paths and provide an upgrade decision for those users. Do not infer their absence from v2 device reports.
+
+The original probes at the frozen tag allowed approval with an old PC in `budget` mode and first sharing with unconfirmed or 1.1.2 secondary devices. The new regression tests require refusal in each case. Repeat the tests after changes to any of the three decisions, including a downgrade between preparation and publication.
 
 ## Rehearsal and authorized execution
 
 ### 1. Rehearse in isolation
 
-Use disposable D1 and R2 resources and synthetic identities, no production routes, billing, banking, push or email. Start from the exact deployed revision and schema once those are known. The previous continuous-write rehearsal ends at 0036. Repeat through **0038** with the proposed Worker, the pinned rollback Worker and the actual release packages. Drive continuous edits from both generations before, during and after each transition. Compare committed edit IDs and normalized balances from independent clients. Inject a crash before commit, immediately after commit and before receipt acknowledgement. Interrupt migration between files and resume using the migration ledger. Test a protected restore in a separate namespace including encrypted objects.
+Use disposable D1 and R2 resources and synthetic identities, no production routes, billing, banking, push or email. Start from the exact deployed revision and schema once those are known. The previous continuous-write rehearsal ends at 0036. Repeat through **0039** with the proposed Worker, the pinned rollback Worker and the actual release packages. Drive continuous edits from both generations before, during and after each transition. Compare committed edit IDs and normalized balances from independent clients. Inject a crash before commit, immediately after commit and before receipt acknowledgement. Interrupt migration between files and resume using the migration ledger. Test a protected restore in a separate namespace including encrypted objects.
 
 | Drill | Required evidence |
 |---|---|
@@ -56,14 +65,14 @@ Use disposable D1 and R2 resources and synthetic identities, no production route
 | Recovery and transport | Verify object hashes across replacement, garbage collection, trash, key reset, required erasure, restore and restart. Interrupt live hints and rely on HTTP. Check both fast and ordinary pacing. |
 | Platforms | Use packaged macOS, Windows Store, Windows direct, Linux, Android and iOS where supported. Include offline launch and return, crash recovery and in-place upgrade from 1.1.2. Keep simulator results separate from physical and Store testing. |
 
-Pass only with every acknowledged edit present exactly once, every unsent edit safely retained or recovered, no unauthorized access, correct balances and no disruption of compatible sibling budgets. Turn the five cases above into positive and negative assertions against the proposed guard. In particular, the same secondary-device cases that currently allow first sharing must be refused.
+Pass only with every acknowledged edit present exactly once, every unsent edit safely retained or recovered, no unauthorized access, correct balances and no disruption of compatible sibling budgets. Repeat the automated regression cases on the release packages. A pre-existing timestamp, a missing version or a 1.1.2 secondary installation must each hold first sharing.
 
 ### 2. Inspect and protect the live service, once approved
 
-1. Read the deployed Worker and maintenance revisions, actual settings and bindings, D1 migration ledger and schema, R2 rules and deletion jobs. Confirm available D1 capacity, recovery window and estimated R2 headroom from 31 days of replacement bytes. Inventory existing v1 users, adopted formats, pending uploads, shared writers, grants, failures and latency. Use schema-appropriate queries. The [aggregate query](readiness.sql) requires the snapshot UTC time and 0038 and can scan whole tables. Test its cost on a protected copy first. No production values are inferred here.
+1. Read the deployed Worker and maintenance revisions, actual settings and bindings, D1 migration ledger and schema, R2 rules and deletion jobs. Confirm available D1 capacity, recovery window and estimated R2 headroom from 31 days of replacement bytes. Inventory existing v1 users, adopted formats, pending uploads, shared writers, grants, failures and latency. Use schema-appropriate queries. The [aggregate query](readiness.sql) requires the snapshot UTC time and at least schema 0038 and can scan whole tables. Test its cost on a protected copy first. No production values are inferred here.
 2. Compare migration hashes against the frozen Git tree and the approved Worker revision. Stop for missing history, conflicting definitions or experimental 0027. Rehearse any difference before continuing. The combined site deployment workflow also runs migrations. Keep these operations separate so the checks between them can actually run.
 3. If deletion is unprotected before 0035, first put the [retention bridge](../../../web/scripts/sync-retention-bridge.ts) on the pinned released Worker for fetch and scheduled handlers. Drain old handlers. Confirm a replaced object survives deletion attempts, the retry queue remains intact and its bytes match. Then record the first protected database bookmark. If holds are already active, verify coverage and keep the retention-aware Worker. A bookmark cannot recover an object already deleted.
-4. Apply only outstanding migrations, in order, through **0038**. There are 17 only if the starting point is 0021. Check one stable identity per head including trash after 0026 and 0027 and preserve receipt positions. 0028 invalidates unaddressed preview invitations. Check active grants, cleanup and shared checkpoint references through 0034. Verify every deferred key at 0035 and the bounded snapshot read index at 0036. Confirm 0037 grants and 0038 reporting columns before switching code. Leave nullable fields unknown for older apps. Verify both old-client reads and fresh writes after each boundary.
+4. Apply only outstanding migrations, in order, through **0039**. There are 18 only if the starting point is 0021. Check one stable identity per head including trash after 0026 and 0027 and preserve receipt positions. 0028 invalidates unaddressed preview invitations. Check active grants, cleanup and shared checkpoint references through 0034. Verify every deferred key at 0035 and the bounded snapshot read index at 0036. Confirm 0037 grants and 0038 reporting columns. At 0039 verify the new nullable `confirmed_scope`, invalidation triggers `sync_rollout_device` and `sync_rollout_scope`, and the empty `sync_rollout_daily` table. Verify old rows remain unconfirmed and receipts, open slots and grants are unchanged. If interrupted, compare the migration ledger and actual schema before resuming. Never blindly replay the added column or backfill confirmations from timestamps. Leave nullable fields unknown for older apps. Verify both old-client reads and fresh writes after each boundary.
 5. Verify no missing identity, object or reference, no unexplained receipt changes, valid foreign keys, and protected replacement files under both scheduled and request cleanup. Verify R2 bytes directly using an isolated restore. SQL references alone cannot prove file availability.
 
 ### 3. Deploy compatible endpoints with new enrollment closed
@@ -74,10 +83,12 @@ Switch all request and maintenance paths to the validated Worker. Preserve worki
 |---|---|
 | `SYNC_V2_ENABLED` | Preserve existing activation policy, subject to the protocol 1 decision above. The checked-in value is 1. |
 | `SYNC_V2_PUBLICATION_PAUSED` | Off. Keep ordinary uploads available. |
-| `SYNC_EFFECTS_ENABLED` | `0` |
+| `SYNC_IMPORT_PERCENT` | `0` for no new protocol 1 imports. Resolve legacy service continuity before changing an existing import policy. |
+| `SYNC_EFFECTS_ENABLED`, `SYNC_EFFECTS_PERCENT`, `SYNC_LEGACY_CONVERSION_ENABLED` | All `0` |
+| `SYNC_ROLLOUT_MONITOR`, `SYNC_ROLLOUT_REVISION` | Start at `0` and a unique revision label. Verify Admin inventory, assess privacy and load, then enable observations separately before a pilot. |
 | `SYNC_SHARING_ENABLED`, `SYNC_SHARING_PERCENT`, `SYNC_ADMISSIONS_ENABLED`, `SYNC_REVIEW_ENABLED` | All `0` |
 | `SYNC_SHARED_WRITES_PAUSED` | `1` only if there are no existing shared writers needing service. |
-| `SYNC_LIVE_ENABLED`, `SYNC_FAST_SAVES` | Both `0` for a new rollout. |
+| `SYNC_LIVE_ENABLED`, `SYNC_FAST_SAVES` | Both `0` for a new rollout. Also set `SYNC_LIVE_PERCENT` and `SYNC_FAST_SAVES_PERCENT` to `0`. |
 
 Test both generations against synthetic accounts. Check a denied feature followed by an ordinary purchase on a different installation. Check backups, reads, receipts and subscription refresh. Hold this independent change for at least one complete daily usage and cleanup cycle before enabling another. This is a proposed observation period.
 
@@ -96,10 +107,10 @@ Follow the [group sizes, checks and stop rules](README.md) and record each obser
 | Stage | Change | Before widening |
 |---|---|---|
 | Live hints | Independently deploy the `SYNC_LIVE` binding, `SyncLive` class and `sync-live-v1` migration if absent. Keep the binding after that deployment. Set an explicit `SYNC_LIVE_PERCENT` with `SYNC_LIVE_ENABLED=1`, `SYNC_LIVE_SHADOW=1`. Then exercise active delivery with shadow off. | Shadow send counts cannot prove delivery. Confirm edits arrive once on peers, reconnect after sleep and catch up over HTTP when hints are lost. |
-| Faster saves | Set `SYNC_FAST_SAVES=1` with an explicit `SYNC_FAST_SAVES_PERCENT` inside the proven live cohort. Both live and fast percentages default to everyone when omitted. | Confirm no contention, growing queue, throttling or cost regression. Keep private format settings unchanged. |
-| New private features | Use the proposed strict on-demand policy. Enroll only accounts with compatible readers. Require a current reservation and backup at first incompatible edit of an existing synced budget. | Complete a real goal, each CD type and an ordinary edit with a 1.1.2 peer. Repeat a denial on an old PC and prove the next purchase reaches it. |
+| Faster saves | Set `SYNC_FAST_SAVES=1` with an explicit `SYNC_FAST_SAVES_PERCENT` inside the proven live cohort. An omitted percentage excludes everyone. Shadow mode suppresses faster saves. | Confirm no contention, growing queue, throttling or cost regression. Keep private format settings unchanged. |
+| New private features | Set `SYNC_EFFECTS_ENABLED=budget` and an explicit `SYNC_EFFECTS_PERCENT`. Enroll only accounts with compatible readers. Require a current reservation and backup at first incompatible edit of an existing synced budget. | Complete a real goal, each CD type and an ordinary edit with a 1.1.2 peer. Repeat a denial on an old PC and prove the next purchase reaches it. |
 | Sharing | After the extra sharing check passes, qualify the first private checkpoint. Open `SYNC_SHARED_WRITES_PAUSED=0`, `SYNC_SHARING_ENABLED=1`, an explicit `SYNC_SHARING_PERCENT` and `SYNC_ADMISSIONS_ENABLED=1` only with the pilot restrictions in force. | Verify actual member sync, roles, removals, recovery and private budget creation. Verify ineligible owners and guests stay protected, including after a device change. |
-| Background conversion | Leave broad `convertLegacy` disabled unless specifically approved and rehearsed for active and trashed files. | It is unnecessary for ordinary private sync. Review its extra write volume, recovery headroom and irreversibility independently. |
+| Background conversion | Leave `SYNC_LEGACY_CONVERSION_ENABLED=0` unless specifically approved and rehearsed for active and trashed files. | It is unnecessary for ordinary private sync. Review its extra write volume, recovery headroom and irreversibility independently. |
 
 ## Incident response
 
@@ -111,10 +122,39 @@ Follow the [group sizes, checks and stop rules](README.md) and record each obser
 | Publication integrity | Reserve `SYNC_V2_PUBLICATION_PAUSED=1` for an incident requiring broad containment. Resolve each outstanding receipt before retrying. Use a compatible corrective Worker. |
 | Disaster recovery | Freeze writes and deletion, drain jobs, capture the latest bookmark and preserve R2. Restore to an isolated target first. Reconcile later commits, receipts, erasures, revocations and key state. Verify all live, trash, history and staged references and hashes. Test mixed-version reads and writes before reopening service, then resume cleanup last. |
 
+Closing new enrollment preserves existing approvals, readers and cleanup. If an older Worker is under consideration, verify it cannot offer unguarded enrollment or trigger automatic import. The original tag ignores the new percentages, pilot lists and legacy switch. Disable enrollment, admissions and review overrides explicitly and verify actual behavior on disposable data. If the fallback cannot preserve the current service, stay on the guarded build and fix forward. A previous Worker may stop collecting observations. Verify the cleanup window and require fresh confirmations after profile changes on return.
+
 Never drop the migrated tables during rollback. Avoid deploying any build that ignores 31-day recovery holds. Before new writes, only a proven compatible and retention-aware fallback is acceptable. After one-way writes, fix forward. The short private snapshot read window of eight versions for up to 120 seconds is separate from file recovery. Preserve local writers, keys, backups and journals. Existing preview files with incompatible changes already queued require individual recovery. A closed policy cannot remove those earlier edits.
+
+### Reproduce the local guard checks
+
+Use a clean copy of the pinned Worker with local dependencies, Node 24 and synthetic data only. Keep secrets and local override files out of the copy. Run from `web/`. In the commands below, supply absolute paths to the Mac `sync_qa` executables via the indicated variables. `FEATURE` is the frozen 1.2.0 writer, `COMPAT` is the 1.1.2 compatibility build, `EARLY` is the original 1.1.1 compatibility fixture, `SNAPSHOT` is the older reader and `PRE_RESERVATION` is the preview writer with queued savings changes. Do not substitute identical builds. Verify all fixture hashes before running.
+
+```sh
+unset URBUDGET_SITE URBUDGET_QA_URL URBUDGET_SYNC_QA_OLD SYNC_QA_ONLY SYNC_QA_PROMOTED
+./node_modules/.bin/tsc --noEmit
+./node_modules/.bin/vitest run --maxWorkers=3
+node --test ../docs/plans/1.2.0-rollout/snapshot.test.mjs
+
+export SYNC_QA_LOCAL_BINARY="$COMPAT" SYNC_QA_FROM_VERSION=1.1.2
+node scripts/sync-v2-checks.mjs --feature-client "$FEATURE" --old "$SNAPSHOT" \
+  --pre-reservation-client "$PRE_RESERVATION" \
+  --only FILING-UPGRADE,DEVICE-REFRESH,DEVICE-REPORT,BRIDGE,BRIDGE-UPGRADE,MIXED,MIXED-LIFECYCLE,MIXED-IMPORT,BUDGET-UPGRADE,MIXED-SAVINGS
+node scripts/sync-v2-checks.mjs --feature-client "$FEATURE" --old "$SNAPSHOT" --first-use
+SYNC_QA_LOCAL_BINARY="$EARLY" SYNC_QA_FROM_VERSION=1.1.1 \
+  node scripts/sync-v2-checks.mjs --feature-client "$FEATURE" --old "$SNAPSHOT" --first-use
+
+export SYNC_QA_LOCAL_BINARY="$FEATURE" SYNC_QA_COMPAT_BINARY="$COMPAT" SYNC_QA_TAGGED="$SNAPSHOT"
+export SYNC_QA_RECOVERY=1 SYNC_QA_CONTINUITY=1 SYNC_QA_PARALLEL=2 SYNC_QA_TIMEOUT=100000
+node scripts/sync-v2-instances.mjs --sharing --discard-fixture --live
+node scripts/sync-v2-instances.mjs --sharing --discard-fixture --live-off
+```
+
+Inspect case names, fixture versions, failures and skipped cases. The first-use description has a historical 1.1.1 label even when the compatibility executable is 1.1.2. The sharing downgrade tests simulate earlier successful device confirmation in the isolated database before bringing the older binary back. These cover journal preservation and later recovery. They do not substitute for installing signed packages. Test the Admin page with empty, incomplete and populated data, then switch the UTC day and policy and check the labels, holds and missing values.
 
 ## Implementation references
 
+- [Migration 0039](../../../web/migrations/0039_sync_rollout.sql), [interrupted upgrade test](../../../web/test/rollout-migration.test.ts), [observations](../../../web/src/sync-v2/monitor.ts) and [Admin aggregation](../../../web/src/sync-v2/dashboard.ts)
 - [Deployment and mixed versions](../../../web/SYNC_V2.md#deployment-boundary), [migration workflow](../../../.github/workflows/deploy.yml) and [checked-in defaults](../../../web/wrangler.jsonc)
 - [Eligibility at publication](../../../web/src/sync-v2/repository.ts), [device reporting](../../../web/src/sync-v2/index.ts), [live groups](../../../web/src/sync-v2/live.ts), [membership](../../../web/src/sync-v2/resources.ts) and [review overrides](../../../web/src/auth.ts)
 - [Schema defaults](../../../crates/urbudget-core/src/format.rs), [first use](../../../crates/urbudget-core/src/budgets.rs), [upload selection](../../../crates/urbudget-services/src/cloud/v2/publish.rs) and [sharing controls](../../../crates/urbudget-services/src/cloud/v2/sharing/panel.rs)

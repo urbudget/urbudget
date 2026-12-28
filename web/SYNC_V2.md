@@ -18,8 +18,9 @@ Worker and drain old deletion jobs. Then apply migrations [0022](migrations/0022
 [0032](migrations/0032_shared_recovery.sql), [0033](migrations/0033_effect_writers.sql),
 [0034](migrations/0034_sync_update_turns.sql), [0035](migrations/0035_sync_recovery_files.sql),
 [0036](migrations/0036_sync_snapshot_reads.sql),
-[0037](migrations/0037_sync_upgrade_reservations.sql)
-and [0038](migrations/0038_sync_device_reports.sql)
+[0037](migrations/0037_sync_upgrade_reservations.sql),
+[0038](migrations/0038_sync_device_reports.sql)
+and [0039](migrations/0039_sync_rollout.sql)
 in order before deploying this Worker. Apply only migrations that are outstanding.
 Migration 0026 assigns one resource ID to every existing head, including retained
 trash. Its insert trigger covers older Workers and legacy imports during rollout.
@@ -53,7 +54,17 @@ Migration 0038 adds three nullable fields to the installation table. Apply it
 before deploying the Worker that advertises `deviceReports: 1`. Leave the columns
 in place on Worker rollback. Older clients can still register and sync. New clients
 skip completion reports when bootstrap lacks the flag.
-No legacy budget content needs to be decrypted for these schema changes.
+Migration 0039 adds build and key scoped confirmation, invalidation triggers and
+the optional rollout observation table. Old timestamps do not qualify a device for
+first sharing. Leave these additions in place across a Worker rollback. Protect
+receipts and outstanding reservations. See the [1.2.0 operator plan](../docs/plans/1.2.0-rollout/operations.md#required-server-work)
+for eligibility, pilot configuration and rollback, and [Admin monitoring](../docs/plans/1.2.0-rollout/README.md#read-the-rollout-in-admin)
+for measurement limits. No legacy budget content needs to be decrypted for these schema changes.
+
+Both production modes require an explicit `SYNC_EFFECTS_PERCENT`, a registered
+writer and private support on every active installation with access. Background
+conversion also requires `SYNC_LEGACY_CONVERSION_ENABLED=1` in `updated` mode.
+Existing scoped reservations can finish after withdrawal.
 `SYNC_EFFECTS_ENABLED` decides which budgets may move to format 10. This change is
 one-way per budget. Older clients can keep working on other budgets.
 
@@ -61,10 +72,10 @@ one-way per budget. Older clients can keep working on other budgets.
 | --- | --- |
 | `budget` | On a private create or update, allow the app to switch only a budget whose content or existing schema requires a newer reader. Other private saves stay compatible. |
 | `updated` | Allow the first format 10 save once every active installation with access has advertised support. |
-| `1` | Force eligibility, even with older readers. Reserve this for an isolated test of a returning old client. |
-| `0` | Block further conversions. Existing format 10 streams continue to sync. Ordinary compatible snapshots can still be saved. |
+| `1` | Force eligibility for loopback development fixtures with login codes only. |
+| `0` | Block new approvals and unreserved conversions. Existing format 10 streams continue to sync. Ordinary compatible snapshots can still be saved. |
 
-In `budget` mode the Worker advertises `budgetUpgrades: 1` to capable clients.
+In `budget` mode the Worker advertises `budgetUpgrades: 1` to eligible accounts on capable clients.
 It leaves `effects` and `convertLegacy` false. Clients that predate this signal
 continue sending compatible snapshots and keep incompatible changes queued.
 The sending app decides what the encrypted content requires. Prepare and commit
@@ -77,10 +88,8 @@ The first edit that would change a synced budget's availability shows a warning
 in the edit review. The preview key includes the impact, so a change from
 older-device restrictions to a complete pause requires a new decision. An
 ordinary edit or a change to a device-only budget requires no sync confirmation.
-The 1.1.1 compatibility build creates ordinary budgets at schema 2. The test
-feature writer currently starts at schema 3, so even an empty new budget can
-require newer readers. The [feature release plan](../docs/plans/2026-12-26-compatibility-and-features.md#before-enabling-new-features)
-requires that behavior to be addressed before distribution.
+The frozen 1.2.0 feature writer and compatibility builds both create
+ordinary budgets at schema 2. Newer content can raise the schema.
 
 Each installation identifies its capability with `X-Sync-Resources: 1`. Migration 0030
 starts existing registrations as unconfirmed. A device that has been offline for months
@@ -99,9 +108,14 @@ and cannot interrupt an upload already staged on the server. A disconnected
 device may still have local edits. When it returns and writes, the existing
 retired-installation recovery path resolves the old receipt and uses a fresh ID.
 
-With `updated`, a returning older installation holds up further conversions.
-With `budget`, it needs an update only for budgets that have switched. Switching
-off enrollment preserves existing streams. Live delivery and sharing are independent.
+In either mode a returning older installation holds up new approvals. It needs
+an update for budgets that already switched. Other budgets keep syncing.
+Switching off enrollment preserves existing streams. Live delivery and sharing
+are independent. The private support bit alone cannot unlock first sharing.
+Owner devices require the qualified build and confirmation from the same
+installation, profile and key scope. Joining members need matching evidence too,
+with a narrow [empty guest exception](../docs/plans/1.2.0-rollout/operations.md#decisions-under-retries-and-device-changes).
+Existing grants, removal and subsequent key maintenance remain available.
 
 Run `node scripts/sync-v2-checks.mjs --only MIXED,MIXED-LIFECYCLE,BUDGET-UPGRADE,MIXED-SAVINGS,PAUSE --old <released-sync-qa>`
 from `web` after building the current sync QA binary. The tests use a local Worker
@@ -129,7 +143,7 @@ Production configuration stays unchanged.
 | `SYNC_SHARING_ENABLED=1` and `SYNC_SHARING_PERCENT` | Select sponsoring accounts deterministically, independently of live delivery. Use whole percentages 0 through 100. Missing or invalid percentages keep enrollment closed. Check eligibility at first promotion and commit and on new invitations. Previously promoted heads retain their keys and grants. |
 | `SYNC_ADMISSIONS_ENABLED=1` | Allow new invitations, claims, acceptance and first delivery of a member key. An already issued invitation may still be used after the sponsoring cohort shrinks if admissions stay open. An addressed invitation by itself gives neither a subscription nor read access. |
 | `SYNC_SHARED_WRITES_PAUSED=1` | Hold ordinary shared updates including at the final commit. Resolve frozen requests by receipt, preserve unpublished edits, and continue private saves, authorized reads, withdrawals and maintenance. This narrow switch permits owner key checkpoints and lifecycle operations. |
-| `SYNC_FAST_SAVES`, `SYNC_LIVE_ENABLED` | Change sender pacing and live hints independently. Keep authoritative HTTP catch-up available. |
+| `SYNC_FAST_SAVES`, `SYNC_LIVE_ENABLED` | Change live hints first, then save pacing within that group. Keep authoritative HTTP catch-up available. |
 
 To stop new households, close admissions and set the sponsoring percentage to zero.
 An unfinished first promotion waits for re-enrollment. For a shared publication incident
@@ -145,7 +159,8 @@ pending journals during upgrades. Resume with the same account and sync key.
 
 New accounts and updated apps use v2 only. [Protocol 1's routes](src/sync-v1.ts) stay for
 released apps on accounts that never left it, and answer HTTP 426 once an account has. An
-updated app moves such an account during its next sync, with the key it already saved. With `SYNC_V2_ENABLED="1"`, a new account uses
+updated app can move such an account during sync when selected by `SYNC_IMPORT_PERCENT`.
+This restriction also applies to a protocol 1 reset. With `SYNC_V2_ENABLED="1"`, a new account uses
 `keySetup`. An unmigrated account can import its existing key and ledger via
 `migrateProtocol` using a verified saved key or its passphrase. An explicit
 forgotten-passphrase reset goes through one v2 `keyReset` control bound to
@@ -837,9 +852,9 @@ effect. The fixed log message `sync_live_shadow_sent` counts send attempts and
 cannot prove the client applied a change. Set `SYNC_LIVE_SHADOW=0` for active
 delivery. Test `SYNC_FAST_SAVES=1` separately.
 
-Optional `SYNC_LIVE_PERCENT` and `SYNC_FAST_SAVES_PERCENT` are whole percentages
-from 0 to 100. Omission selects everyone with the corresponding flag on. Invalid
-input selects nobody. Both use a stable bucket per recipient so each person's
+`SYNC_LIVE_PERCENT` and `SYNC_FAST_SAVES_PERCENT` are whole percentages
+from 0 to 100. Missing or invalid input selects nobody. Faster saves require
+live eligibility and stay off in shadow mode. Both use a stable bucket per recipient so each person's
 devices participate together. Start at 1%, compare to controls, then consider
 5%, 25% and 100%. Keep the faster group within the validated live cohort.
 
@@ -1152,7 +1167,7 @@ during the interruption arrive once after restart.
    migration. Drain earlier fetch and scheduled handlers, verify the queue and
    file bytes, then take the first protected bookmark. The bridge cannot recreate
    files deleted before it took effect.
-2. Apply outstanding migrations through 0036. Verify queue coverage, then replace
+2. Apply outstanding migrations through 0039. Verify queue coverage, then replace
    the bridge with the compatible Worker on all request and maintenance paths.
    Check held keys and hashes after cleanup. Never roll back to a deleter that
    ignores recovery holds.

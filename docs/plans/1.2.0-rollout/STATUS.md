@@ -2,9 +2,9 @@
 
 **HOLD · Local candidate frozen · No production access authorized**
 
-Last verified 2026-12-28 UTC by Codex. No active operator. No live observation window is running. No push, release tag, store action, remote inventory or deployment was performed in this work. Production settings, adoption and store status are **unknown**. A target of 0% is a plan, never an observation.
+Last verified 2026-12-28 UTC by Codex. Local safeguards and Admin monitoring are complete. No operator is active. No external actions authorized. No live observation window is running. No push, release tag, store action, remote inventory or deployment was performed in this work. Production settings, adoption and store status are **unknown**. A target of 0% is a plan, never an observation.
 
-**Next work when requested** — implement and test the [server eligibility checks and measurements](operations.md#required-server-work) locally. The first two regression cases are an older PC requesting a private upgrade and a 1.1.2 secondary installation present during first sharing. Keep the 1.2.0 client candidate fixed. Rehearse the new Worker before requesting a live inventory.
+**Next work when requested** — rehearse the guarded Worker and a retention-aware recovery build on disposable infrastructure with continuous mixed-version writes, migration interruptions, rollback and a verified encrypted object restore. Use the last known synthetic baseline until a starting revision and schema can be verified under separate authorization. Keep every new enrollment, automatic conversion and public review override closed. No remote environment or live inventory is authorized.
 
 [Rollout sequence, percentages and decisions](README.md) · [Migration and recovery instructions](operations.md) · [General release procedure](../../../RELEASING.md)
 
@@ -22,20 +22,24 @@ Last verified 2026-12-28 UTC by Codex. No active operator. No live observation w
 | Client and original Worker | Local tag `qualification/1.2.0-rc.1` at `d361dd79b6aec6aca2a2e23d2bb6efb50d260c2a` |
 | Frozen source tree | `c649caadf9047283576ed4d29cbbdcf875c93ae5` · 15 changed files matched qualification |
 | Upgrade references | 1.1.2 at `93c08dd8`, earlier snapshot baseline at `6353eee2` |
-| Replacement Worker and recovery build | Pending. Record both immutable revisions and the supported schema before staging. |
+| Guarded Worker and Admin | Local commit `ede2a8f81ed0b0eacf5e2efba6d6b27dfc9881b3` through [0039](../../../web/migrations/0039_sync_rollout.sql). Use this revision for the server. Keep the separate client tag. |
+| Recovery build | Unselected. Pin and rehearse a retention-aware version that honors the required closures before staging. Do not assume the original Worker is a safe fallback. |
 | Client qualification | Mac, Android emulator and iPhone simulator. 108 local sync scenarios. Physical phone and Windows and Linux package verification remain separate. |
-| Server qualification | 186 focused tests and five local behavior probes passed. The probes reproduced unsafe eligibility decisions. The proposed protections have not been tested. |
-| Synthetic SQLite | 0021 through 0038 with 17 reopen checks. Active and trashed references, stable identities, old-style writes, receipts and a cleanup hold survived. Hosted D1, concurrent writes and R2 restoration remain open for this revision. |
+| Server qualification | 622 web tests in 24 files, TypeScript and Admin syntax checks passed. Tested the real Admin panel code in a local DOM with synthetic records, disabled monitoring, pending age, safe text rendering, policy changes and unavailable metrics. |
+| Local integration | 99 passing scenarios on Mac against isolated Workers. 10 mixed and upgrade cases, 8 first-use cases each with 1.1.1 and 1.1.2, 39 sharing cases with live delivery and 34 HTTP-only. These runs use service binaries, including older snapshot and pre-reservation fixtures. |
+| Synthetic SQLite | 0021 through 0039 with 18 reopen checks. Active and trashed references, stable identities, old-style writes, receipts and a cleanup hold survived. Interrupted 0039 before commit, reopened 0038 and retried without losing staging, approval or receipt. Hosted D1, continuous writes and full encrypted object restoration remain open for this revision. |
 | Tracking tool | Five [local checks](snapshot.test.mjs) passed with synthetic data, covering dormant registrations, offline copy integrity, complete Store weeks, missing data, reservations and staging. No customer measurements were collected. |
 
-Local supporting evidence, if retained, is in `reports/qualify-120-android/qualification.md` and `reports/rollout-120-d361dd79/` under `combined.log`, `web/test/rollout-probes.test.ts`, `rehearsal.log` and `migrations.sha256`. These paths are ignored by Git. The [required cases](operations.md) describe what to reproduce if those files are missing. Never commit the reports directory.
+For this Worker see [local reproduction](operations.md#reproduce-the-local-guard-checks) and the ignored `reports/rollout-guards-120/` directory. It contains `tests.log`, `upgrade.log`, `ui.cjs`, `checksums.txt` and `qa.log` under `verifiedMixed`, `verifiedFirst`, `verified111`, `verifiedLive` and `verifiedHTTP`. Local SHA-256 prefixes for feature, 1.1.2, snapshot, 1.1.1 and pre-reservation binaries respectively are `bffbef3df0af0971`, `ebef2b72a060d258`, `bdf5d131d503732c`, `766f4e3ebf93f81b` and `a513c08ecb28eb48`. A rebuild can differ. Verify its source and configuration.
+
+Earlier local supporting evidence, if retained, is in `reports/qualify-120-android/qualification.md` and `reports/rollout-120-d361dd79/` under `combined.log`, `web/test/rollout-probes.test.ts`, `rehearsal.log` and `migrations.sha256`. These paths are ignored by Git. The [required cases](operations.md) describe what to reproduce if those files are missing. Never commit the reports directory.
 
 ## Milestones
 
 | Step | State | Evidence needed to close |
 |---|---|---|
 | Freeze clients | Done locally | Record above. Any client change requires a new candidate and qualification. |
-| Server safeguards and counters | Open | Revision, eligibility tests including races, cohort and delivery measurement checks |
+| Server safeguards and counters | Done locally | Guarded Worker pinned above. Verify actual D1 cost, scoped reports and end-to-end delivery during rehearsal. |
 | Isolated rehearsal | Open | Exact starting schema, continuous writes, interruption, rollback and verified object restore |
 | Production inventory and protection | No authorization | Timestamped live state, protected recovery point, capacity and verified bridge or retention coverage |
 | Compatible deployment | On hold | Applied migrations, effective settings, mixed-version result and completed daily cleanup cycle |
@@ -53,8 +57,9 @@ Local supporting evidence, if retained, is in `reports/qualify-120-android/quali
 |---|---|---|---|
 | Live hints | Unknown | Unmeasured | Rehearse shadow and HTTP fallback |
 | Faster saves | Unknown | Unmeasured | Verify pacing inside live group |
-| Private format upgrades | Unknown | Unmeasured | Build strict on-demand eligibility |
-| Shared budgets | Unknown | Unmeasured | Check every participating installation and first key delivery |
+| Private format upgrades | Unknown | Unmeasured | Rehearse guarded on-demand enrollment and a late older reader |
+| Shared budgets | Unknown | Unmeasured | Rehearse both sides of admission, especially downgrade and first key delivery |
+| Protocol 1 import | Unknown | Unmeasured | Identify legacy accounts before selecting any for migration or reset |
 | Background conversion | Unknown | Unmeasured | Keep closed pending separate decision |
 
 ## Decision record
@@ -64,6 +69,12 @@ Append a dated entry for each environment and feature. Leave missing data as **u
 ### 2026-12-28 · Local · HOLD
 
 Codex verified the frozen client revision, migration exercise and mixed-version evidence. The existing server allows private conversion independently of the owner sharing percentage. First sharing succeeded with a secondary device lacking feature support. No live change was attempted. The next review is after local guard tests. No production action is scheduled.
+
+### 2026-12-28 · Local safeguards and monitoring · HOLD
+
+Codex implemented and tested the guarded Worker at `ede2a8f8` with synthetic accounts only. The two unsafe enrollment paths found in the previous probes are now denied. An old registered PC blocks a new reservation. An unsupported, missing or unconfirmed secondary device blocks new sharing. Already approved saves and existing access survive withdrawal. Tests covered device changes during upload and key delivery, process interruption, lost replies, role changes, recovery, mixed readers and monitoring failure. See exact counts and limits above.
+
+The checked-in configuration leaves new conversion, import, sharing, live delivery, accelerated saves and activity recording off. Fresh key setup remains enabled. [Admin → Usage → Sync rollout](README.md#read-the-rollout-in-admin) shows the current inventory and up to 14 UTC days of recorded observations once enabled. Reports are best effort and cannot confirm peer display. There are no live measurements or current store checks. The next operator should start with the isolated rehearsal after authorization. No review time or automatic expansion is scheduled.
 
 ### Entry template
 
