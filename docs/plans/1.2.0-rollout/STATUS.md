@@ -1,10 +1,10 @@
 # 1.2.0 release handoff
 
-**HOLD · Local candidate frozen · No production access authorized**
+**HOLD · Mobile reviews and a desktop draft authorized · No public release or production access**
 
-Last verified 2026-12-28 UTC by Codex. Local safeguards, Admin monitoring and retirement of the protocol 1 HTTP endpoints are complete. No operator is active. No external actions authorized. No live observation window is running. A separately authorized aggregate production read is recorded below. No push, release tag, store action, production write or deployment occurred. Current production settings and store status remain **unknown**. A target of 0% is a plan, never an observation.
+Last verified 2026-12-28 UTC by Codex. The isolated rehearsal passed. The owner explicitly approved publishing the qualified client commit to GitHub main and creating Android and desktop build tags. Only the frozen client revision was pushed. All later Worker and rollout commits remain local. The server rollout, production monitoring and any change to live eligibility, review fixtures or public availability require separate authorization. There is no live observation window. A separately authorized earlier aggregate read is recorded below.
 
-**Next work when requested** — rehearse the guarded Worker and a retention-aware recovery build on disposable infrastructure with continuous mixed-version writes, migration interruptions, rollback and a verified encrypted object restore. Use the last known synthetic baseline until a starting revision and schema can be verified under separate authorization. Keep every new enrollment, automatic conversion and public review override closed. No remote environment or live inventory is authorized.
+**Current operator** — Codex is preparing held mobile submissions and the unpublished desktop build. Verify channel state before any retry. Never infer a submission from a tag, successful build or upload. Keep public sharing, conversion, new enrollment and review overrides closed. Do not deploy the Worker included in the client tag.
 
 [Rollout sequence, percentages and decisions](README.md) · [Migration and recovery instructions](operations.md) · [General release procedure](../../../RELEASING.md)
 
@@ -23,7 +23,7 @@ Last verified 2026-12-28 UTC by Codex. Local safeguards, Admin monitoring and re
 | Frozen source tree | `c649caadf9047283576ed4d29cbbdcf875c93ae5` · 15 changed files matched qualification |
 | Upgrade references | 1.1.2 at `93c08dd8`, earlier snapshot baseline at `6353eee2` |
 | Guarded Worker and Admin | Local commit `e7a1238382fa517d70d5f693e392bc041de9272f` through [0039](../../../web/migrations/0039_sync_rollout.sql). Use this revision for the server. Keep the separate client tag. |
-| Recovery build | Unselected. Pin and rehearse a retention-aware version that honors the required closures before staging. Do not assume the original Worker is a safe fallback. |
+| Recovery build | Rehearsed locally on 93c08dd8 plus a closure patch, limited to rollback before one-way writes. Pin a deployable build against the verified baseline before any live change. Do not assume the original Worker is a safe fallback. |
 | Client qualification | Mac, Android emulator and iPhone simulator. 108 local sync scenarios. Physical phone and Windows and Linux package verification remain separate. |
 | Server qualification | 624 web tests in 24 files, TypeScript and Admin syntax checks passed. Tested the real Admin panel code in a local DOM with synthetic records, disabled monitoring, pending age, safe text rendering, policy changes and unavailable metrics. |
 | Integration before protocol 1 retirement | 99 passing scenarios on Mac against isolated Workers. 10 mixed and upgrade cases, 8 first-use cases each with 1.1.1 and 1.1.2, 39 sharing cases with live delivery and 34 HTTP-only. These runs use service binaries, including older snapshot and pre-reservation fixtures. |
@@ -42,18 +42,18 @@ Earlier local supporting evidence, if retained, is in `reports/qualify-120-andro
 | Freeze clients | Done locally | Record above. Any client change requires a new candidate and qualification. |
 | Server safeguards and counters | Done locally | Guarded Worker pinned above. Verify actual D1 cost, scoped reports and end-to-end delivery during rehearsal. |
 | Protocol 1 shutdown | Done locally, pending planned server rollout | [Preflight, drain, post-checks and fallback](operations.md#retire-protocol-1-with-the-compatible-server) |
-| Isolated rehearsal | Open | Exact starting schema, continuous writes, interruption, rollback and verified object restore |
+| Isolated rehearsal | Passed locally | Synthetic 0036 → 0039, separate 0021 bridge checks, interrupted DDL, continuous writes and encrypted restore. Live schema and provider behavior unverified. |
 | Production inventory and protection | No authorization | Timestamped live state, protected recovery point, capacity and verified bridge or retention coverage |
 | Compatible deployment | On hold | Applied migrations, effective settings, mixed-version result and completed daily cleanup cycle |
-| Store review and distribution | On hold | Record each channel below with verified manual holds before publication |
+| Store review and distribution | Preparing held reviews | No publication approved. Verify each store independently. |
 | Adoption and feature rollout | On hold | Baseline counts, pilot evidence and a separate decision for each expansion |
 
 | Distribution channel | Artifact and version | Submitted or draft | Hold and approval | Public version and tested upgrade |
 |---|---|---|---|---|
-| App Store | Unknown | Unknown | Unknown | Unknown |
-| Google Play | Unknown | Unknown | Unknown | Unknown |
+| App Store | 1.2.0 (24) | Waiting for Review | Manual release verified | 1.1.2 ready for distribution |
+| Google Play | 1.2.0 (1002000) | Signing run 52371722187 | Managed publishing on after reload | Recheck before release |
 | Microsoft Store | Unknown | Unknown | Unknown | Unknown |
-| Desktop direct, macOS / Windows / Linux | Unknown | Unknown | Unknown | Unknown |
+| Desktop direct, macOS / Windows / Linux | desktop-v1.2.0 | Draft build 52371722511 | Keep unpublished | Verify signed assets and installed smoke |
 
 | Feature | Last verified live setting | Eligible / selected / offered / used | Next step |
 |---|---|---|---|
@@ -85,6 +85,20 @@ A separately authorized read-only inventory at 19:19 UTC found zero protocol 1 a
 The owner selected local retirement for the planned server rollout. The new release Worker at `e7a12383` returns HTTP 426 for the old sync API. The earlier `ede2a8f8` still serves it and is unsuitable as a rollback target. Clients stay frozen. No schema or storage change is required for this retirement. The separate rollout safeguards still require 0039.
 
 The local cutover preserved the synthetic encrypted files through a closed import, restart and authorized v2 recovery. V1 requests stayed blocked, including key reset and deletion. Existing uploads and receipt retries on v2 passed. Local logs in `reports/rollout-guards-120/` include `retired-final.log` and `qa.log` under `retiredRestart`, `retiredMixed`, `retiredFirst`, `retiredImport` and `retiredHistorical`. Next review follows the separately requested isolated rehearsal. No one is operating on production.
+
+### 2026-12-28 · Local rollout rehearsal and packaging
+
+Codex verified the guarded Worker with 624 tests, five monitoring tests and 102 integration scenarios. The snapshot client, 1.1.2 and 1.2.0 each committed ten edits in every one of eleven phases. Each of 0037–0039 failed transactionally, retried once and skipped an already applied retry. Switched to the guarded Worker, enabled monitoring only, switched to a retention-aware recovery build and returned. All 330 publications succeeded. An interrupted staged upload and a lost response after acceptance both recovered once after restarting the writer. All 12 additional edits from three clients to one budget converged. No staging rows or unexpected errors remained.
+
+Verified all 354 encrypted objects including 350 recovery holds across cleanup and a separate local database restore. Fresh and returning clients checked all four budgets, balances and import history. We replayed the 12 known post-bookmark edits from a synthetic fixture on the restored copy only. This does not establish automatic recovery of later writes or production restore readiness. Separate SQLite child processes terminated abruptly at all 15 statement, ledger and commit boundaries in 0037–0039. Reopening and retrying matched an uninterrupted migration, including integrity and foreign key checks. The earlier synthetic 0021–0039 migration test reopened storage at all 18 boundaries.
+
+Ignored evidence lives in `reports/isolated-rollout-120/` under `drill5`, `drill6`, `crash.log`, `long-reopen.log` and the scenario logs. The local recovery Worker used 93c08dd8 with `fallback.diff` (SHA-256 `811b2a42618eefab5654c34b37c2e0f71a24f0322ceabe28758fad93695004f1`), retiring v1 HTTP and denying legacy transitions. It is a test fixture. Verify the live baseline, closures and retention separately before any live operation. No hosted D1, R2 or customer service was contacted.
+
+The approved GitHub fast-forward ended at d361dd79. Tags android-v1.2.0 and desktop-v1.2.0 point there. App Store Connect accepted local build 24 for processing. Managed publishing was switched on for UrBudget in Play Console and persisted after refresh. Apple manual release was selected and saved. No live review overrides were used.
+
+### 2026-12-28 19:56 UTC · Apple submission
+
+App Store Connect reported **Waiting for Review** for iOS 1.2.0 (24) after a single-item submission with manual release. The prior build was 1.1.2 (23). Verified the app and widget signatures, 16 localized notes, preserved sign-in details and the manual release selection. Review notes disclose that shared invitations remain unavailable and synced savings features depend on server and device readiness. Apple review of this submission alone cannot verify server functionality that reviewers could not exercise.
 
 ### Entry template
 

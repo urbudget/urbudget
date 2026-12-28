@@ -143,6 +143,14 @@ Closing new enrollment preserves existing approvals, readers and cleanup. If an 
 
 Never drop the migrated tables during rollback. Avoid deploying any build that ignores 31-day recovery holds. Before new writes, only a proven compatible and retention-aware fallback is acceptable. After one-way writes, fix forward. The short private snapshot read window of eight versions for up to 120 seconds is separate from file recovery. Preserve local writers, keys, backups and journals. Existing preview files with incompatible changes already queued require individual recovery. A closed policy cannot remove those earlier edits.
 
+### Recovery checks from the isolated rehearsal
+
+1. Choose a protected bookmark. Keep its recovery copy separate from the latest database, object inventory and unsent device journals. A rollback of Worker code should leave the database and stored files intact.
+2. On local SQLite fixtures use the backup API and verify the ledger, integrity and foreign keys after opening the new destination. Copying only the main database file over an initialized destination can leave a stale write-ahead log. Use the provider’s supported restore mechanism for hosted D1.
+3. Verify ciphertext length and hash against each referenced payload and retained inventory after cleanup. Read all budgets on a returning older client and a fresh client with the correct key. Compare transaction identities, balances and import deduplication records.
+4. A bookmark excludes later accepted writes. In the drill, 12 later edits were independently known and replayed on the isolated copy. In a live incident preserve later receipts, key changes, erasures and revocations, reconcile each entry once, and stop if any gap is unexplained. Never infer missing contents from object counts.
+5. An in-flight installation confirmation may receive 404 from the pre-monitoring fallback. This was seen in an early local switch. Verify sync receipts separately, require fresh confirmations before expanding access and investigate any failed publication. Only use the tested class of fallback before irreversible format changes.
+
 ### Reproduce the local guard checks
 
 Use a clean copy of the pinned Worker with local dependencies, Node 24 and synthetic data only. Keep secrets and local override files out of the copy. Run from `web/`. In the commands below, supply absolute paths to the Mac `sync_qa` executables via the indicated variables. `FEATURE` is the frozen 1.2.0 writer, `COMPAT` is the 1.1.2 compatibility build, `EARLY` is the original 1.1.1 compatibility fixture, `SNAPSHOT` is the older reader and `PRE_RESERVATION` is the preview writer with queued savings changes. Do not substitute identical builds. Verify all fixture hashes before running.
