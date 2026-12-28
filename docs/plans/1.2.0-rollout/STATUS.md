@@ -4,7 +4,7 @@
 
 Codex deployed the compatible server at **2026-12-28 21:50:40 UTC** with the owner's authorization. Production is on schema **0039**, Worker `a7baeec2` at 100% from `e7a12383`, policy `closed-120-20261228`. Observe through **2026-12-29 21:50:40 UTC** and allow for analytics delay. The next decision requires a separate authorization even if every check passes. Leave the apps, all new features and reviewer-only feature access on hold.
 
-**Deployment warning** — The client tag and the last observed GitHub main at `d361dd79` still contain a protocol 1 writer. Do not run Deploy site from either. Verify source, ledger, deployed version, settings and the restricted evidence in `reports/isolated-rollout-120/production/` before any follow-up. Never replay the migrations or synthetic purchases on resume.
+**Deployment warning** — The frozen client tags at `d361dd79` still contain a protocol 1 writer. Never deploy the server from those tags. The reconciled server source uses the deployed policy label by default. Leave Deploy site idle. Verify source, ledger, deployed version, settings and the restricted evidence in `reports/isolated-rollout-120/production/` before any follow-up. Never replay the migrations or synthetic purchases on resume.
 
 [Rollout sequence, percentages and decisions](README.md) · [Migration and recovery instructions](operations.md) · [General release procedure](../../../RELEASING.md)
 
@@ -22,7 +22,7 @@ Codex deployed the compatible server at **2026-12-28 21:50:40 UTC** with the own
 | Client and original Worker | Local tag `qualification/1.2.0-rc.1` at `d361dd79b6aec6aca2a2e23d2bb6efb50d260c2a` |
 | Frozen source tree | `c649caadf9047283576ed4d29cbbdcf875c93ae5` · 15 changed files matched qualification |
 | Upgrade references | 1.1.2 at `93c08dd8`, earlier snapshot baseline at `6353eee2` |
-| Guarded Worker and Admin | Local commit `e7a1238382fa517d70d5f693e392bc041de9272f` through [0039](../../../web/migrations/0039_sync_rollout.sql). Use this revision for the server. Keep the separate client tag. |
+| Guarded Worker and Admin | Deployed from `e7a1238382fa517d70d5f693e392bc041de9272f` through [0039](../../../web/migrations/0039_sync_rollout.sql) with the revision label `closed-120-20261228`. The reconciled [configuration](../../../web/wrangler.jsonc) includes that label. |
 | Recovery build | Rehearsed and pinned locally on 93c08dd8 with v1 retirement included. See restricted `preflight/packages/bundles.sha256`. Revalidate compatibility and all outstanding writes before any use. Do not deploy the old unpatched Worker or reverse schema changes. |
 | Client qualification | Mac, Android emulator and iPhone simulator. 108 local sync scenarios. Physical phone and Windows and Linux package verification remain separate. |
 | Server qualification | 624 web tests in 24 files, TypeScript and Admin syntax checks passed. Tested the real Admin panel code in a local DOM with synthetic records, disabled monitoring, pending age, safe text rendering, policy changes and unavailable metrics. |
@@ -139,6 +139,10 @@ Codex applied the owner-authorized compatibility change. The local production ev
 The first scheduled sample verified the same pinned deployment and closed controls, HTTP 426, intact references and receipts, and no staged or overdue work. The encrypted inventory had no missing files, size mismatches, unknown objects or conflicting deletions. Analytics through 22:04:12 UTC showed no 5xx responses or Worker errors. All six post-switch synthetic commits had HTTP 200 responses. The only v2 errors were the two deliberate probes above. No customer delivery rate can be inferred from those synthetic commits.
 
 Codex is monitoring locally every 15 minutes with hourly follow-up. The first hourly maintenance signal after cutover and the rest of the observation window remain outstanding. Next scheduled review at 22:55 UTC includes the 22:50:40 checkpoint. The release and feature holds remain in effect.
+
+### 2026-12-28 22:22 UTC · GitHub source reconciliation · HOLD
+
+The owner authorized Codex to bring GitHub main forward from the client checkpoint to the deployed server source. This change preserves the Worker, Admin assets, migrations, and release tags. The policy label supplied at cutover is now explicit in the checked-in configuration. Keep every new feature and all releases held. The original observation window and the next scheduled review remain unchanged.
 
 ### Entry template
 
