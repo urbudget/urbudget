@@ -66,6 +66,37 @@ impl Caches {
     pub fn short_bills(&self, b: &crate::domain::Budget, today: &str, days: u32) -> Result<Arc<(Vec<crate::widgets::Bill>, bool)>, String> {
         self.cached(format!("shortBills|{today}|{days}"), || crate::widgets::short_bills(b, today, days))
     }
+    /// Hide a filter only on positive evidence it is complete and empty.
+    /// The six built-in filters depend on the budget and local day, never on the
+    /// client's private groups. Cache the decision for this index revision.
+    pub(super) fn filter_empty(&self, b: &crate::domain::Budget, ctx: &CalculationContext, id: &str) -> bool {
+        use crate::attention::{self, destination::*};
+        let Ok((now, through)) = attention::window(ctx, &attention::Options::default()) else { return false };
+        let empty = self.cached(format!("filter|{}|{id}", now.key()), || {
+            Ok(match id {
+                OVERSPENT | UNDERFUNDED => {
+                    let summary = self.summary(b, &now.as_of_month, &now)?;
+                    let (over, under, partial) = attention::category_members(b, &summary);
+                    if id == OVERSPENT { over.is_empty() } else { !partial && under.is_empty() }
+                }
+                OVERDUE_BILLS => {
+                    let occ = self.occurrences(b, &now, &through)?;
+                    !occ.incomplete && attention::missed_payments(&occ).next().is_none()
+                }
+                FUNDING_REVIEW => {
+                    let (occ, reserved) = crate::funding::bills(b, &now, &through)?;
+                    !occ.incomplete && attention::funding_members(b, &occ, &reserved?).is_empty()
+                }
+                INCOMPLETE_FORECAST => {
+                    let occ = self.occurrences(b, &now, &through)?;
+                    attention::forecast_reasons(b, &occ).is_empty()
+                }
+                LOAN_REPAIRS => attention::loan_repairs(b, &now.as_of_date).is_empty(),
+                _ => false,
+            })
+        });
+        empty.is_ok_and(|v| *v)
+    }
     /// `attention::attention` with the client's summary (keyed by its whole content).
     pub fn attention(&self, b: &crate::domain::Budget, ctx: &CalculationContext, client: Option<&ClientAttentionState>, budget_id: Option<&str>) -> Result<Arc<crate::attention::Attention>, String> {
         let client_key = client.and_then(|c| serde_json::to_string(c).ok()).unwrap_or_default();
@@ -1027,4 +1058,19 @@ fn attention(ask: &Ask) -> Result<SearchHit, String> {
         a.summary = "nothingNeedsAttention".into();
     }
     Ok(answer_hit(ask, IntentKey::Attention, None, a, Some(to("attention.overview", DestinationArgs::default())), rel))
+}
+
+#[cfg(test)]
+#[test]
+fn a_missed_payments_prefix_does_not_materialize_the_attention_overview() {
+    use super::tests::{engine, Env};
+    let mut env = Env::new(engine(), "2026-12", "2026-12-17");
+    env.ctx.platform = Platform::Android;
+    env.ask("M");
+    let keys = || env.caches.reads.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+    let first = keys();
+    assert!(first.iter().any(|key| key.ends_with("|schedules.missed")), "{first:?}");
+    assert!(!first.iter().any(|key| key.starts_with("attention|")));
+    env.ask("What needs attention?");
+    assert!(keys().iter().any(|key| key.starts_with("attention|")));
 }

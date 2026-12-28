@@ -235,7 +235,7 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
         (None, scope) => g.scope() == scope,
     };
     if wanted(GroupKind::GoTo) {
-        destinations(&mut r, ctx, &literal, budget, src.attention);
+        destinations(&mut r, ctx, &literal, budget);
         if let Some((ix, _)) = budget {
             category_places(&mut r, ix, ctx, &literal);
         }
@@ -617,7 +617,7 @@ fn spec_match<'c>(ctx: &'c SearchContext, catalogs: &[&intents::Catalog], spec: 
 }
 
 /// App destinations this client opens, by visible title and aliases in the request's language.
-fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], budget: Option<(&BudgetIndex, &Caches)>, client: Option<&ClientAttentionState>) {
+fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], budget: Option<(&BudgetIndex, &Caches)>) {
     if q.is_empty() {
         return;
     }
@@ -625,22 +625,13 @@ fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], budget: Optio
     // Never one this platform opens only with an argument (registry::NEEDS_ON), and with no budget
     // open, never one that needs a budget (registry::WITHOUT_BUDGET).
     let no_budget = !ctx.access.private_rows();
-    // The budget's own attention groups by name only where the attention answer lists them: a
-    // group the read found complete and empty has nothing to open (contract section 4), as a
-    // client's group with nothing to review is never offered. Read once, and only when one matches.
-    let attention = std::cell::OnceCell::new();
-    let empty = |id: &str| {
-        let Some((ix, caches)) = budget else { return false };
-        let read = attention.get_or_init(|| caches.attention(&ix.budget, &ctx.calculation, client, ctx.budget.as_ref().map(|b| b.id.as_str())).ok());
-        read.as_ref()
-            .and_then(|a| a.groups.iter().find(|g| g.handle.is_none() && g.destination == id))
-            .is_some_and(|g| g.availability == Availability::Complete && g.count == Some(0))
-    };
     for spec in registry::SPECS.iter().filter(|s| {
         s.listed() && s.offered(ctx.platform, |c| ctx.has(c)) && s.needs_on(ctx.platform).is_empty() && !(no_budget && s.needs_budget(ctx.platform))
     }) {
         let Some((reason, title, handler)) = spec_match(ctx, &catalogs, spec, q) else { continue };
-        if spec.group == GroupKind::Attention && spec.kind == registry::Kind::Filter && empty(spec.id) {
+        if spec.group == GroupKind::Attention && spec.kind == registry::Kind::Filter
+            && budget.is_some_and(|(ix, caches)| caches.filter_empty(&ix.budget, &ctx.calculation, spec.id))
+        {
             continue;
         }
         let mut h = hit(format!("destination:{}", spec.id), HitKind::Destination, reason, &title);
@@ -776,11 +767,12 @@ fn records(r: &mut Ranker, ix: &BudgetIndex, caches: &Caches, ctx: &SearchContex
         return;
     }
     let month = ctx.calculation.view_month.clone();
-    let summary = caches.summary(&ix.budget, &month, &ctx.calculation).ok();
-    let available = |id: &str| summary.as_ref().and_then(|s| s.categories.iter().find(|c| c.id == id)).map(|c| c.available);
+    // Resolve expensive fields only when a matching row needs them. Narrow
+    // scopes and unrelated prefixes must not calculate the whole budget.
+    let summary = std::cell::OnceCell::new();
+    let available = |id: &str| summary.get_or_init(|| caches.summary(&ix.budget, &month, &ctx.calculation).ok())
+        .as_ref().and_then(|s| s.categories.iter().find(|c| c.id == id)).map(|c| c.available);
     let ask = Ask { index: ix, ctx, caches, client: None };
-    let loans = answers::loan_accounts(&ask);
-    let view = caches.accounts(&ix.budget).ok();
     if wanted(GroupKind::Categories) {
         for c in &ix.categories {
             if let Some(reason) = name_match(&c.folded, q) {
@@ -845,17 +837,26 @@ fn records(r: &mut Ranker, ix: &BudgetIndex, caches: &Caches, ctx: &SearchContex
             }
         }
     }
+    let loans = std::cell::OnceCell::new();
     for a in &ix.accounts {
-        let loan = loans.contains(&a.id);
+        if !wanted(GroupKind::Accounts) && !wanted(GroupKind::Loans) {
+            break;
+        }
+        let matched = name_match(&a.folded, q);
+        let note = a.note.as_deref().filter(|n| text::contains_all(n, q));
+        if matched.is_none() && note.is_none() {
+            continue;
+        }
+        let loan = loans.get_or_init(|| answers::loan_accounts(&ask)).contains(&a.id);
         let group = if loan { GroupKind::Loans } else { GroupKind::Accounts };
         if !wanted(group) {
             continue;
         }
-        if let Some(reason) = name_match(&a.folded, q) {
+        if let Some(reason) = matched {
             let s = if loan { SubjectRef::Loan { account_id: a.id.clone() } } else { SubjectRef::Account { account_id: a.id.clone() } };
             let mut h = hit(format!("{}:{}", if loan { "loan" } else { "account" }, a.id), if loan { HitKind::Loan } else { HitKind::Account }, reason, &a.name);
             h.fields = answers::subject_fields(ix, &s);
-            if let Some(v) = view.as_ref().and_then(|v| v.accounts.iter().find(|x| x.id == a.id)) {
+            if let Some(v) = caches.accounts(&ix.budget).ok().as_ref().and_then(|v| v.accounts.iter().find(|x| x.id == a.id)) {
                 h.fields.amount = Some(v.balance);
                 if let Some(section) = serde_json::to_value(v.section).ok().and_then(|v| v.as_str().map(str::to_owned)) {
                     h.fields.labels.insert("section".into(), section);
@@ -872,7 +873,7 @@ fn records(r: &mut Ranker, ix: &BudgetIndex, caches: &Caches, ctx: &SearchContex
             h.related.push(rel("register", to("accounts.register", DestinationArgs { account_id: Some(a.id.clone()), ..Default::default() })));
             r.push(group, h, a.name.chars().count(), "");
         }
-        if let Some(note) = a.note.as_deref().filter(|n| text::contains_all(n, q)) {
+        if let Some(note) = note {
             let mut h = hit(format!("note:account:{}", a.id), HitKind::Note, MatchReason::Words, &a.name);
             h.fields.account_id = Some(a.id.clone());
             h.fields.matched = Some(MatchedField::Note);

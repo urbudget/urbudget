@@ -175,8 +175,6 @@ class SearchPerformanceDeviceCheck {
         head.copyInto(request)
         bytes.copyInto(request, head.size, 1)
         request[request.size - 1] = '}'.code.toByte()
-        val response = JSONObject(NativeBridge.service(String(request, Charsets.UTF_8)))
-        check(response.optBoolean("ok")) { response.optString("error") }
-        return response.getString("value")
+        return NativeServices.envelope(NativeBridge.service(String(request, Charsets.UTF_8))).value as String
     }
 }

@@ -1014,7 +1014,11 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
         }
         Box(Modifier.widthIn(max = pageWidth).fillMaxSize()) {
         // The page alone, drawn again for the messages over it to blur (not the add button or the messages themselves).
-        Box(Modifier.fillMaxSize().toastBackdrop(toastBackdrop)) {
+        // Reserve the same inset and height the dock uses. Every page (including
+        // lazy lists, focus scrolling and accessibility) gets the usable viewport.
+        // Sheets, the rail and pages with their own selection bar keep their space.
+        val docked = budget != null && !rail && !dockHidden
+        Box(Modifier.fillMaxSize().aboveDock(docked).toastBackdrop(toastBackdrop)) {
         when {
             state.loading -> DelayedSpinner(Modifier.fillMaxSize())
             morePage == "Account & sync" && budget == null -> GlassTop(Modifier.fillMaxSize(), top = {
@@ -1130,14 +1134,15 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
         // rail itself, where it's tall enough). Beside a hinge they keep to the dock's side of it, clear
         // of whatever is open on the other.
         val dockSide = if (hingeRoom != null) Modifier.width(hingeRoom) else Modifier.fillMaxWidth()
-        // Messages stand just above the dock (whose top is 76dp up), and the add button rises over them.
-        val toastFloor = if (rail) 16.dp else 84.dp
-        val addRise by animateDpAsState(if (toasts.height > 0.dp) toasts.height + toastFloor + 10.dp - (if (rail) 16.dp else 92.dp) else 0.dp,
+        // Messages stand just above the dock, and the add button rises over them.
+        val toastFloor = if (rail) 16.dp else DockFootprint + 8.dp
+        val addFloor = if (rail) 16.dp else DockFootprint + 16.dp
+        val addRise by animateDpAsState(if (toasts.height > 0.dp) toasts.height + toastFloor + 10.dp - addFloor else 0.dp,
             spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), label = "add button")
         if (budget != null) {
             val showAdd = tab in 0..2 && morePage.isEmpty() && !dockHidden && !state.loading && !formOpenBeside && !railAdd && !holdingsOpen && canAddTransaction
             Box(Modifier.align(Alignment.BottomStart).then(dockSide), contentAlignment = Alignment.BottomEnd) {
-                AnimatedVisibility(showAdd, Modifier.navigationBarsPadding().padding(end = 16.dp, bottom = (if (rail) 16.dp else 92.dp) + addRise),
+                AnimatedVisibility(showAdd, Modifier.navigationBarsPadding().padding(end = 16.dp, bottom = addFloor + addRise),
                     enter = fadeIn() + scaleIn(initialScale = .8f), exit = fadeOut() + scaleOut(targetScale = .8f)) {
                     AddButton(addExpanded, Modifier.tourTarget(TourStops.ADD)) { openEditor("transaction") }
                 }
@@ -1317,7 +1322,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
 @Composable
 private fun TabDock(tab: Int, onTab: (Int) -> Unit) {
     val shape = RoundedCornerShape(32.dp)
-    Row(Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 10.dp).fillMaxWidth().height(66.dp)
+    Row(Modifier.dockFrame().testTag("tab-dock")
         .floating(shape, ur.dark, ur.border).clip(shape).background(ur.glass).border(0.5.dp, ur.border, shape).padding(5.dp)) {
         tabs.indices.forEach { index -> TabButton(index, index == tab, onTab, Modifier.weight(if (index == 1) 1.35f else 1f).fillMaxHeight()) }
     }

@@ -2,8 +2,12 @@ package app.urbudget.nativeapp.ui
 
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -21,6 +25,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.EditSession
 import app.urbudget.nativeapp.MainActivity
+import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.NativePreferences
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.requireEmulator
@@ -29,6 +34,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -92,8 +98,10 @@ class DepositsAppUiTest {
         val all = compose.onAllNodes(button)
         val seen = all.fetchSemanticsNodes().indices.lastOrNull { runCatching { all[it].assertIsDisplayed() }.isSuccess }
         val node = if (seen != null) all[seen] else all.onLast()
-        if (seen == null) runCatching { node.performScrollTo() }
-        node.performClick()
+        // A sliver counts as displayed. Scroll both lazy lists and regular
+        // forms (the keyboard can move the payout switch off screen).
+        if (hasAnyAncestor(hasScrollAction()).matches(node.fetchSemanticsNode())) node.performScrollTo()
+        node.assertIsDisplayed().performClick()
         compose.waitForIdle()
     }
 
@@ -109,7 +117,7 @@ class DepositsAppUiTest {
 
     private fun openAccount(name: String) {
         press(hasText(words(R.string.tab_accounts)))
-        press(hasText(name))
+        press(hasText(Money.own(name)))
     }
 
     private fun certificate(reference: String) = vm.state.value.budget!!.rows("termDeposits").first { it.text("reference") == reference }
@@ -135,8 +143,19 @@ class DepositsAppUiTest {
         launch()
         openAccount("First National")
         press(hasText(words(R.string.deposit_certificates)))
-        reach(hasContentDescription(words(R.string.common_actions_for, "Certificate 0093")))
-        press(hasContentDescription(words(R.string.common_actions_for, "Certificate 0093")))
+        // The engine supplies a localized certificate title. Match the
+        // reference in the action label in both LTR and RTL layouts.
+        val actions = hasContentDescription("0093", substring = true) and hasClickAction()
+        reach(actions)
+        // Check the viewport itself before any corrective scrolling. Padding at
+        // the end of the list alone leaves middle rows underneath the dock.
+        val dock = compose.onAllNodes(hasTestTag("tab-dock")).fetchSemanticsNodes().singleOrNull()
+        if (dock != null) {
+            val list = compose.onAllNodes(hasScrollToNodeAction() and hasAnyDescendant(actions)).onFirst()
+            val bottom = list.fetchSemanticsNode().boundsInRoot.bottom
+            assertTrue("List ends at $bottom, dock begins at ${dock.boundsInRoot.top}", bottom <= dock.boundsInRoot.top)
+        }
+        press(actions)
         press(hasText(words(R.string.deposit_renew)))
         val reference = hasSetTextAction() and hasText("0093", substring = true)
         waitFor(reference)

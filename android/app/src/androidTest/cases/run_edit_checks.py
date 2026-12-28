@@ -35,7 +35,7 @@ CLASSES = {
     "EngineEditConflictTest": 23,
     "EngineEditLifecycleTest": 13,
     "ui.EngineEditUiTest": 34,
-    "ui.SmsImportUiTest": 22,
+    "ui.SmsImportUiTest": 25,
 }
 # Run again at a real size, on top of the ordinary run in the full suite.
 EXTRAS = {"ui.SmsImportUiTest": ("-e", "large", "1")}

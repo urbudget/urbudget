@@ -735,7 +735,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // On a large screen the register is the list, and a transaction opens beside it (the app puts the form there).
     ListDetail(detail = { RegisterPaneHint(viewOnly) }, list = { Box(Modifier.fillMaxSize()) {
         // The bar, and the search under it while it's open, float over the register, glass once transactions have scrolled under them.
-        GlassTop(Modifier.fillMaxSize(), top = {
+        GlassTop(Modifier.fillMaxSize().aboveDock(selecting), top = {
             // A selection's bar takes the title bar's place with a fade, keeping the count it last had as it goes.
             if (selecting) { lastSelection.count = selected.size; lastSelection.total = selectedTotal }
             AnimatedContent(selecting, transitionSpec = {
@@ -1246,7 +1246,7 @@ private fun SelectionDock(approve: (() -> Unit)?, category: () -> Unit, cleared:
                           flags: List<Pair<String, String>>, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(32.dp)
     var flagMenu by remember { mutableStateOf(false) }
-    Row(modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 10.dp).fillMaxWidth().height(66.dp)
+    Row(modifier.dockFrame()
         .floating(shape, ur.dark, ur.border).clip(shape).background(ur.glass).border(0.5.dp, ur.border, shape).padding(5.dp)) {
         @Composable
         fun RowScope.Action(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color = ur.text, onClick: () -> Unit) {

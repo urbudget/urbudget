@@ -1128,3 +1128,25 @@ fn with_no_budget_go_to_offers_only_what_opens_without_one() {
     assert!(entry("budget.newGroup").get("withoutBudget").is_none());
     assert!(entry("transactions.needsCategory").get("withoutBudget").is_none());
 }
+
+#[test]
+fn filter_visibility_agrees_with_the_overview_across_days_and_partial_data() {
+    use crate::attention::{self, Availability};
+    use super::registry;
+    let mut broken = engine();
+    broken.extra.insert("schedules".into(), serde_json::json!({"unreadable": true}));
+    for b in [Budget::default(), sample(), engine(), broken] {
+        let cache = Caches::default();
+        // Reuse the same revision with a different local day and a different viewed month.
+        for day in ["2026-12-17", "2027-01-05", "2026-12-17"] {
+            let ctx = CalculationContext::new("2025-11", day).unwrap();
+            let overview = attention::attention(&b, &ctx, &Default::default(), None, None).unwrap();
+            for spec in registry::SPECS.iter().filter(|s| s.group == GroupKind::Attention && s.kind == registry::Kind::Filter) {
+                let group = overview.groups.iter().find(|g| g.destination == spec.id).unwrap();
+                let empty = group.availability == Availability::Complete && group.count == Some(0);
+                assert_eq!(cache.filter_empty(&b, &ctx, spec.id), empty, "{} on {day}", spec.id);
+            }
+            assert!(!cache.filter_empty(&b, &ctx, "unknown"));
+        }
+    }
+}

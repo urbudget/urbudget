@@ -420,8 +420,10 @@ impl LoanEntry {
 
 /// `loans[]`, each entry read on its own and checked against the budget.
 pub fn read_loans(b: &Budget) -> Vec<LoanEntry> {
-    let issues = inspect(b);
     let Some(items) = b.extra.get(keys::LOANS).and_then(Value::as_array) else { return vec![] };
+    // Only record and goal checks can change a LoanEntry. Ledger evidence has
+    // its own locations and is still checked on every validation path.
+    let issues = check_records(b).issues;
     items.iter().enumerate().map(|(index, raw)| {
         let account_id = raw.get("accountId").and_then(Value::as_str).map(str::to_owned);
         let mine: Vec<&Issue> = issues.iter().filter(|i| i.location == Location::Loan { index }).collect();
@@ -579,8 +581,8 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// Every problem with the budget's loan records, in a stable order.
-pub fn inspect(b: &Budget) -> Vec<Issue> {
+/// Check the definitions together: a goal can invalidate a loan's plan.
+fn check_records(b: &Budget) -> Checker<'_> {
     let mut c = Checker {
         b,
         issues: vec![],
@@ -591,6 +593,12 @@ pub fn inspect(b: &Budget) -> Vec<Issue> {
     };
     check_loans(&mut c);
     check_goals(&mut c);
+    c
+}
+
+/// Every problem with the budget's loan records, in a stable order.
+pub fn inspect(b: &Budget) -> Vec<Issue> {
+    let mut c = check_records(b);
     for t in &b.transactions {
         check_transaction(&mut c, t);
     }
@@ -1379,6 +1387,9 @@ pub(crate) mod tests {
         let mut no_goal = b.clone();
         no_goal.categories.iter_mut().find(|c| c.id == "auto").unwrap().extra.remove("goal");
         assert!(codes(&no_goal).contains(&IssueCode::GoalMembership));
+        let loan = loan_for(&no_goal, "car").unwrap();
+        assert_eq!(loan.plan_state, Some(LoanState::Repair));
+        assert!(loan.plan().is_none());
         let mut target = b.clone();
         target.categories.iter_mut().find(|c| c.id == "auto").unwrap().target = 45000;
         assert!(codes(&target).contains(&IssueCode::GoalTarget));

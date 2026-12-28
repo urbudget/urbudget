@@ -562,9 +562,22 @@ async function runAll() {
     const devices = async () => (await observer.call("sync_devices")).devices;
     const [self, previous] = await devices();
     assert.ok(self.current && !previous.current);
-    assert.equal(previous.deviceInfo, null);
-    assert.equal(previous.lastSyncedAt, null);
-    assert.ok(previous.contactNote);
+    // 1.1.2 and later report a version even before this upgrade. Keep testing
+    // the unreported state for older clients. Pin known versions when supplied.
+    const fromVersion = process.env.SYNC_QA_FROM_VERSION;
+    if (fromVersion) {
+      let before = previous;
+      for (let i = 0; i < 30 && !before?.lastSyncedAt; ++i) {
+        await new Promise(ok => setTimeout(ok, 100));
+        before = (await devices()).find(d => d.id === previous.id);
+      }
+      assert.ok(before?.deviceInfo?.endsWith("UrBudget " + fromVersion));
+      assert.ok(before.lastSyncedAt && !before.contactNote);
+    } else {
+      assert.equal(previous.deviceInfo, null);
+      assert.equal(previous.lastSyncedAt, null);
+      assert.ok(previous.contactNote);
+    }
     upgrading.fault.offline = true;
     await steps(upgrading, [saveRow(tx("waiting"))]);
     const stopped = new Promise(ok => upgrading.child.once("exit", ok));
@@ -580,7 +593,7 @@ async function runAll() {
     assert.equal(after.transactions.filter(t => t.id === "waiting").length, 1);
     // A successful report is asynchronous and never delays the sync pass.
     let list = await devices();
-    for (let i = 0; i < 30 && !list[1]?.lastSyncedAt; ++i) {
+    for (let i = 0; i < 30 && (!list[1]?.lastSyncedAt || list[1]?.deviceInfo !== list[0]?.deviceInfo); ++i) {
       await new Promise(ok => setTimeout(ok, 100));
       list = await devices();
     }

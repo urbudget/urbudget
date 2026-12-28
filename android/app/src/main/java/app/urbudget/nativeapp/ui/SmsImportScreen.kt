@@ -454,9 +454,10 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
     if (open != null) SmsReview(budget, vm, open, stored.mappings, close = page::close, change = page::edit,
         saveCards = page::cards, finish = { ids, rest, outcomes -> page.finish(ids, rest = rest, outcomes = outcomes) }, again = { note -> page.prepare(open.messages, note) }, discard = { discarding = true },
         canAsk = ready && consented, edited = page::edited, accuracy = stored.templates.accuracy)
-    else Box(Modifier.fillMaxSize()) {
-        // The room kept under the list for what's over its foot (the choosing bar, the dock) eases as that changes.
-        val footRoom by animateDpAsState(when { selecting -> 120.dp; disclosing -> 48.dp; else -> DockRoom }, tween(220), label = "inbox foot")
+    else Column(Modifier.fillMaxSize()) {
+        // The selection bar can grow with the language or text size. Give the
+        // inbox exactly the remaining height instead of guessing that inset.
+        val footRoom by animateDpAsState(when { selecting -> 12.dp; disclosing -> 48.dp; else -> DockRoom }, tween(220), label = "inbox foot")
         // What the page finds the first time just shows rather than fading in; changes after that move.
         key(looked) {
         val list = rememberLazyListState()
@@ -465,7 +466,7 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
         // a list at its top stays there, and one scrolled down (choosing texts) goes up to it.
         KeepAtTop(list, (page.error != null) to page.allowed)
         LaunchedEffect(page.error) { if (page.error != null && list.canScrollBackward) list.animateScrollToItem(0) }
-        LazyColumn(Modifier.fillMaxSize().testTag("sms-inbox"), list, contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 8.dp,
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("sms-inbox"), list, contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 8.dp,
             bottom = footRoom),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (!page.allowed) item(key = "intro") { Box(pageItem()) {
@@ -622,7 +623,7 @@ private fun SmsHome(budget: JSONObject, vm: BudgetViewModel, identity: String, a
         }
         }
         // Choosing brings its bar up from the foot, as the register's selection does, and takes it down again.
-        AnimatedVisibility(selecting, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+        AnimatedVisibility(selecting, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         Column(Modifier.fillMaxWidth().background(ur.bg).navigationBarsPadding().padding(horizontal = Gutter, vertical = 12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Dismissed texts leave for good: it asks first.

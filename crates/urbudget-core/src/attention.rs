@@ -405,6 +405,105 @@ pub struct Attention {
     pub client_mismatch: bool,
 }
 
+/// All attention consumers use the as-of month, even when viewing another month.
+pub(crate) fn window(context: &CalculationContext, options: &Options) -> Result<(CalculationContext, String), String> {
+    context.validate()?;
+    let today = context.today()?;
+    let as_of = context.as_of_date.clone();
+    let month = context.as_of_month.clone();
+    let through = today
+        .checked_add_signed(chrono::Duration::days(i64::from(options.horizon_days.min(366))))
+        .ok_or_else(|| t!("Date exceeds supported range"))?
+        .to_string();
+    let now = CalculationContext::new(&month, &as_of)?;
+    Ok((now, through))
+}
+
+/// The same membership rules serve the overview and the individual search filters.
+/// A destination lookup must not build unrelated groups or walk the entire forecast.
+pub(crate) fn category_members(b: &Budget, summary: &crate::domain::Summary) -> (Vec<Member>, Vec<Member>, bool) {
+    let shown = category_ids(b);
+    let mut over = Vec::new();
+    let mut under = Vec::new();
+    let mut partial = false;
+    for row in &summary.categories {
+        if !shown.contains(row.id.as_str()) {
+            continue;
+        }
+        if row.available < 0 {
+            over.push(Member::Category { category_id: row.id.clone(), amount: -row.available, review: None, incomplete: false });
+            continue;
+        }
+        let review = row.effective_target.as_ref().and_then(|e| e.review);
+        let incomplete = row.effective_target.as_ref().is_some_and(|e| e.incomplete);
+        if review.is_some() || incomplete {
+            partial = true;
+        }
+        if row.needed > 0 || review.is_some() || incomplete {
+            under.push(Member::Category { category_id: row.id.clone(), amount: row.needed.max(0), review, incomplete });
+        }
+    }
+    (over, under, partial)
+}
+
+pub(crate) fn missed_payments(occ: &occurrences::Occurrences) -> impl Iterator<Item = Member> + '_ {
+    occ.arrears.iter().filter(|a| !a.inflow).map(|a| Member::Arrears {
+        schedule_id: a.schedule_id.clone(),
+        loan_account_id: a.loan_account_id.clone(),
+        category_id: a.category_id.clone(),
+        count: a.count,
+        earliest: a.earliest.clone(),
+        latest: a.latest.clone(),
+        total: a.total,
+        due_dates: a.missed.iter().map(|m| m.due_date.clone()).collect(),
+    })
+}
+
+pub(crate) fn forecast_reasons(b: &Budget, occ: &occurrences::Occurrences) -> Vec<Member> {
+    let as_of = &occ.as_of_date;
+    let through = &occ.through;
+    let mut reasons: Vec<Member> = occ.reasons.iter().filter(|r| **r != Incomplete::Loan)
+        .map(|r| Member::Forecast { reason: *r, loan_account_id: None }).collect();
+    for entry in loan_records::read_loans(b) {
+        if let (Some(loan), Some(_)) = (entry.account_id.clone(), entry.plan()) {
+            if loan_timeline::for_loan(b, &loan, as_of).map_or(true, |t| t.incomplete) {
+                reasons.push(Member::Forecast { reason: Incomplete::Loan, loan_account_id: Some(loan) });
+            }
+        }
+    }
+    // The Forecast's own walk of planned loans (funding::loan_forecast): when it stops short
+    // and no loan above says why, the group still says so, never complete.
+    if funding::loan_forecast(b, as_of, through).incomplete
+        && !reasons.iter().any(|r| matches!(r, Member::Forecast { reason: Incomplete::Loan, .. }))
+    {
+        reasons.push(Member::Forecast { reason: Incomplete::Loan, loan_account_id: None });
+    }
+    reasons
+}
+
+pub(crate) fn loan_repairs(b: &Budget, as_of: &str) -> Vec<Member> {
+    let mut loans = Vec::new();
+    for entry in loan_records::read_loans(b) {
+        let Some(loan) = entry.account_id.clone() else { continue };
+        let issue = match entry.state {
+            loan_records::LoanState::Repair => Some((LoanIssue::Record, 0, 0)),
+            loan_records::LoanState::Unsupported => Some((LoanIssue::NewerVersion, 0, 0)),
+            loan_records::LoanState::Ready if entry.plan().is_some() => match loan_timeline::for_loan(b, &loan, as_of) {
+                Ok(t) if !t.repairs.is_empty() || !t.reviews.is_empty() => Some((LoanIssue::Timeline, t.repairs.len(), t.reviews.len())),
+                Ok(_) => None,
+                Err(loan_timeline::Unavailable::NeedsRepair) => Some((LoanIssue::Record, 0, 0)),
+                Err(loan_timeline::Unavailable::NewerVersion) => Some((LoanIssue::NewerVersion, 0, 0)),
+                Err(_) => None,
+            },
+            loan_records::LoanState::Ready => None,
+        };
+        if let Some((issue, repairs, reviews)) = issue {
+            loans.push(Member::Loan { loan_account_id: loan, issue, repairs, reviews });
+        }
+    }
+    loans
+}
+
 /// What needs the person on the context's day. The category groups are of the as-of month (not
 /// the viewed one); the bill windows run from the as-of day through `horizon_days` after it.
 /// `budget_id` is the open budget's identity, checked against a client summary's.
@@ -415,41 +514,15 @@ pub fn attention(
     client: Option<&ClientAttentionState>,
     budget_id: Option<&str>,
 ) -> Result<Attention, String> {
-    context.validate()?;
-    let today = context.today()?;
-    let as_of = context.as_of_date.clone();
-    let month = context.as_of_month.clone();
-    let through = today
-        .checked_add_signed(chrono::Duration::days(i64::from(options.horizon_days.min(366))))
-        .ok_or_else(|| t!("Date exceeds supported range"))?
-        .to_string();
-    let now = CalculationContext::new(&month, &as_of)?;
+    let (now, through) = window(context, options)?;
+    let month = now.as_of_month.clone();
+    let as_of = now.as_of_date.clone();
     let mut groups = Vec::new();
 
     // Categories: overspent and underfunded in the as-of month.
     match engine::calculate_in(b, &month, &now) {
         Ok(summary) => {
-            let shown = category_ids(b);
-            let mut over = Vec::new();
-            let mut under = Vec::new();
-            let mut partial = false;
-            for row in &summary.categories {
-                if !shown.contains(row.id.as_str()) {
-                    continue;
-                }
-                if row.available < 0 {
-                    over.push(Member::Category { category_id: row.id.clone(), amount: -row.available, review: None, incomplete: false });
-                    continue;
-                }
-                let review = row.effective_target.as_ref().and_then(|e| e.review);
-                let incomplete = row.effective_target.as_ref().is_some_and(|e| e.incomplete);
-                if review.is_some() || incomplete {
-                    partial = true;
-                }
-                if row.needed > 0 || review.is_some() || incomplete {
-                    under.push(Member::Category { category_id: row.id.clone(), amount: row.needed.max(0), review, incomplete });
-                }
-            }
+            let (over, under, partial) = category_members(b, &summary);
             groups.push(Group::of(Kind::Overspent, destination::OVERSPENT, over, Availability::Complete));
             let mut underfunded = Group::of(Kind::Underfunded, destination::UNDERFUNDED, under,
                 if partial { Availability::Partial } else { Availability::Complete });
@@ -466,39 +539,13 @@ pub fn attention(
     // Bills: missed payments, funding, and whether the walk finished.
     match funding::bills(b, &now, &through) {
         Ok((occ, reservations)) => {
-            let missed: Vec<Member> = occ.arrears.iter().filter(|a| !a.inflow).map(|a| Member::Arrears {
-                schedule_id: a.schedule_id.clone(),
-                loan_account_id: a.loan_account_id.clone(),
-                category_id: a.category_id.clone(),
-                count: a.count,
-                earliest: a.earliest.clone(),
-                latest: a.latest.clone(),
-                total: a.total,
-                due_dates: a.missed.iter().map(|m| m.due_date.clone()).collect(),
-            }).collect();
             let walked = if occ.incomplete { Availability::Partial } else { Availability::Complete };
-            groups.push(Group::of(Kind::OverdueBills, destination::OVERDUE_BILLS, missed, walked));
+            groups.push(Group::of(Kind::OverdueBills, destination::OVERDUE_BILLS, missed_payments(&occ).collect(), walked));
             match reservations {
                 Ok(funded) => groups.push(Group::of(Kind::FundingReview, destination::FUNDING_REVIEW, funding_members(b, &occ, &funded), walked)),
                 Err(_) => groups.push(Group::unavailable(Kind::FundingReview, destination::FUNDING_REVIEW)),
             }
-            let mut reasons: Vec<Member> = occ.reasons.iter().filter(|r| **r != Incomplete::Loan)
-                .map(|r| Member::Forecast { reason: *r, loan_account_id: None }).collect();
-            for entry in loan_records::read_loans(b) {
-                if let (Some(loan), Some(_)) = (entry.account_id.clone(), entry.plan()) {
-                    if loan_timeline::for_loan(b, &loan, &as_of).map_or(true, |t| t.incomplete) {
-                        reasons.push(Member::Forecast { reason: Incomplete::Loan, loan_account_id: Some(loan) });
-                    }
-                }
-            }
-            // The Forecast's own walk of planned loans (funding::loan_forecast): when it stops short
-            // and no loan above says why, the group still says so, never complete.
-            if funding::loan_forecast(b, &as_of, &through).incomplete
-                && !reasons.iter().any(|r| matches!(r, Member::Forecast { reason: Incomplete::Loan, .. }))
-            {
-                reasons.push(Member::Forecast { reason: Incomplete::Loan, loan_account_id: None });
-            }
-            groups.push(Group::of(Kind::IncompleteForecast, destination::INCOMPLETE_FORECAST, reasons, Availability::Complete));
+            groups.push(Group::of(Kind::IncompleteForecast, destination::INCOMPLETE_FORECAST, forecast_reasons(b, &occ), Availability::Complete));
         }
         Err(_) => {
             groups.push(Group::unavailable(Kind::OverdueBills, destination::OVERDUE_BILLS));
@@ -528,26 +575,7 @@ pub fn attention(
     groups.push(Group::of(Kind::Flagged, destination::FLAGGED, flagged, Availability::Complete));
 
     // Loans that need a repair or a review.
-    let mut loans = Vec::new();
-    for entry in loan_records::read_loans(b) {
-        let Some(loan) = entry.account_id.clone() else { continue };
-        let issue = match entry.state {
-            loan_records::LoanState::Repair => Some((LoanIssue::Record, 0, 0)),
-            loan_records::LoanState::Unsupported => Some((LoanIssue::NewerVersion, 0, 0)),
-            loan_records::LoanState::Ready if entry.plan().is_some() => match loan_timeline::for_loan(b, &loan, &as_of) {
-                Ok(t) if !t.repairs.is_empty() || !t.reviews.is_empty() => Some((LoanIssue::Timeline, t.repairs.len(), t.reviews.len())),
-                Ok(_) => None,
-                Err(loan_timeline::Unavailable::NeedsRepair) => Some((LoanIssue::Record, 0, 0)),
-                Err(loan_timeline::Unavailable::NewerVersion) => Some((LoanIssue::NewerVersion, 0, 0)),
-                Err(_) => None,
-            },
-            loan_records::LoanState::Ready => None,
-        };
-        if let Some((issue, repairs, reviews)) = issue {
-            loans.push(Member::Loan { loan_account_id: loan, issue, repairs, reviews });
-        }
-    }
-    groups.push(Group::of(Kind::LoanRepairs, destination::LOAN_REPAIRS, loans, Availability::Complete));
+    groups.push(Group::of(Kind::LoanRepairs, destination::LOAN_REPAIRS, loan_repairs(b, &as_of), Availability::Complete));
 
     // The client's own groups, for this budget only.
     let mut client_revision = None;
@@ -606,7 +634,7 @@ fn flagged(t: &Transaction) -> Option<Member> {
 /// warnings judge them before any display limit (search plan 4.7): money out only, a move
 /// between two accounts only when it pays a loan, and a loan payment short only of its voluntary
 /// extra left out. Unknown proves neither funding nor a shortfall.
-fn funding_members(b: &Budget, occ: &occurrences::Occurrences, funded: &funding::Reservations) -> Vec<Member> {
+pub(crate) fn funding_members(b: &Budget, occ: &occurrences::Occurrences, funded: &funding::Reservations) -> Vec<Member> {
     let transfers: HashSet<String> = crate::schedules::read(b).unwrap_or_default().into_iter()
         .filter(|s| s.transaction.transfer_account_id.as_deref().is_some_and(|p| !p.is_empty()))
         .map(|s| s.id)

@@ -28,6 +28,7 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -61,8 +62,23 @@ import kotlinx.coroutines.launch
 /** The phone's side margin (the desktop's `--gutter` on phones). */
 internal val Gutter = 16.dp
 
-/** Room a list keeps at its end so its last row clears the floating tab bar and add button. */
-internal val DockRoom = 168.dp
+// The dock has its own space outside the scroll viewport. Only the floating
+// add button (and a little breathing room) needs trailing space inside lists.
+private val DockHeight = 66.dp
+private val DockGap = 10.dp
+internal val DockFootprint = DockHeight + DockGap
+internal val DockRoom = 88.dp
+
+/** The tab and transaction selection docks trade places and have the same footprint. */
+internal fun Modifier.dockFrame() = navigationBarsPadding()
+    .padding(start = 12.dp, end = 12.dp, bottom = DockGap).fillMaxWidth().height(DockHeight)
+
+/** Give the scrollable and its accessibility actions the same visible bounds. */
+@Composable
+internal fun Modifier.aboveDock(visible: Boolean): Modifier = if (visible)
+    windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+        .padding(bottom = DockFootprint).clipToBounds()
+else this
 
 /** The window's height, for sizing sheets and pickers. */
 @Composable

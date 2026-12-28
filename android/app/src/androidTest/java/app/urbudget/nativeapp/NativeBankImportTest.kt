@@ -33,10 +33,11 @@ class NativeBankImportTest {
     @Test fun previewApplyAndRepeatUseDesktopDuplicateDetectionThroughJni() = runBlocking {
         val budget = JSONObject(asset("native-roundtrip.json"))
         val content = asset("native-bank.csv")
-        val items = review(budget, content).records("items")
+        val preview = review(budget, content)
+        val items = preview.records("items")
         assertEquals(1, items.size)
         assertFalse(items[0].optBoolean("duplicate"))
-        val rows = prepareBankReview(items, budget, true)
+        val rows = prepareBankReview(items, budget, true, preview.optJSONArray("candidateSets"))
         assertEquals(-1234L, rows.single().amount)
         assertEquals(4, budget.getJSONArray("transactions").length())
         val choices = bankReviewChoices(rows, mapOf(0 to "new"), true)
