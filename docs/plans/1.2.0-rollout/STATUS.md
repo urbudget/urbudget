@@ -1,10 +1,10 @@
 # 1.2.0 release handoff
 
-**HOLD · Both mobile reviews submitted · Desktop prepared · No public release or production access**
+**HOLD · Read-only preflight passed for the compatible server · No deployment or public release authorized**
 
-Last verified 2026-12-28 UTC by Codex. The isolated rehearsal passed. The owner explicitly approved publishing the qualified client commit to GitHub main and creating Android and desktop build tags. Only the frozen client revision was pushed. All later Worker and rollout commits remain local. The server rollout, production monitoring and any change to live eligibility, review fixtures or public availability require separate authorization. There is no live observation window. A separately authorized earlier aggregate read is recorded below.
+Last verified 2026-12-28 UTC by Codex. The isolated rehearsal passed. The owner explicitly approved publishing the qualified client commit to GitHub main and creating Android and desktop build tags. Only the frozen client revision was pushed. All later Worker and rollout commits remain local. The server rollout, production monitoring and any change to live eligibility, review fixtures or public availability require separate authorization. There is no live observation window. The owner authorized the production read-only preflight recorded below. No authority for production changes is implied.
 
-**Next handoff** — Codex verified both submissions at 20:23 UTC and left desktop unpublished. The review states are observations, not approvals. Do not submit a duplicate, start a production migration, enable features or publish any channel. The next operator should check current reviews, outstanding validation, the exact server baseline and authorization before any release decision. Do not deploy the older Worker from the client tag.
+**Next handoff** — The 28 December read-only preflight found no blocker to scheduling the compatible server update with enrollment closed. The next decision is separate authorization for migrations and server deployment, including the proposed closure of the reviewer-only override. Preserve review sign-in secrets and existing compatible data. Repeat preflight immediately before the change. Never deploy the Worker from the client tag. Keep the mobile holds and desktop draft in place.
 
 [Rollout sequence, percentages and decisions](README.md) · [Migration and recovery instructions](operations.md) · [General release procedure](../../../RELEASING.md)
 
@@ -43,7 +43,7 @@ Earlier local supporting evidence, if retained, is in `reports/qualify-120-andro
 | Server safeguards and counters | Done locally | Guarded Worker pinned above. Verify actual D1 cost, scoped reports and end-to-end delivery during rehearsal. |
 | Protocol 1 shutdown | Done locally, pending planned server rollout | [Preflight, drain, post-checks and fallback](operations.md#retire-protocol-1-with-the-compatible-server) |
 | Isolated rehearsal | Passed locally | Synthetic 0036 → 0039, separate 0021 bridge checks, interrupted DDL, continuous writes and encrypted restore. Live schema and provider behavior unverified. |
-| Production inventory and protection | No authorization | Timestamped live state, protected recovery point, capacity and verified bridge or retention coverage |
+| Production inventory and protection | Preflight passed, cutover pending | 0036 confirmed. Retention active. Revalidate and record a fresh protected bookmark at cutover. |
 | Compatible deployment | On hold | Applied migrations, effective settings, mixed-version result and completed daily cleanup cycle |
 | Store review and distribution | Mobile submitted, desktop draft | No publication approved. Keep both holds and verify each store independently. |
 | Adoption and feature rollout | On hold | Baseline counts, pilot evidence and a separate decision for each expansion |
@@ -57,12 +57,12 @@ Earlier local supporting evidence, if retained, is in `reports/qualify-120-andro
 
 | Feature | Last verified live setting | Eligible / selected / offered / used | Next step |
 |---|---|---|---|
-| Live hints | Unknown | Unmeasured | Rehearse shadow and HTTP fallback |
-| Faster saves | Unknown | Unmeasured | Verify pacing inside live group |
-| Private format upgrades | Unknown | Unmeasured | Rehearse guarded on-demand enrollment and a late older reader |
-| Shared budgets | Unknown | Unmeasured | Rehearse both sides of admission, especially downgrade and first key delivery |
+| Live hints | Off | Unmeasured | Rehearse shadow and HTTP fallback |
+| Faster saves | Off | Unmeasured | Verify pacing inside live group |
+| Private format upgrades | Public off, reviewer override on | Unmeasured | Rehearse guarded on-demand enrollment and a late older reader |
+| Shared budgets | Public off, reviewer override on | Unmeasured | Rehearse both sides of admission, especially downgrade and first key delivery |
 | Protocol 1 HTTP retirement | Pending rollout | Zero legacy accounts at the last check | Repeat before and after the switch. Keep v2 recovery import closed. |
-| Background conversion | Unknown | Unmeasured | Keep closed pending separate decision |
+| Background conversion | No public admission, keep explicitly off on replacement | Unmeasured | Keep closed pending separate decision |
 
 ## Decision record
 
@@ -111,6 +111,17 @@ The separate macOS sync and iOS simulator jobs were cancelled before either got 
 [Android release 52371722187](https://github.com/urbudget/urbudget/actions/runs/52371722187) passed. The bundle’s upload certificate matched 1.1.2. Verified the signed bundle, mapping file, native libraries, all 17 release note languages and review instructions. Play reported no loss of phone or tablet support. Saved guidance on private sync and gated features without changing the review account credentials. There were no unrelated pending changes.
 
 After refresh, Google Play showed **Managed publishing on** and **Changes in review** for 1002000 (1.2.0), with automated checks running. The requested change is a full rollout on the existing track when manually published. Apple still showed **Waiting for Review** for 1.2.0 (24). Neither approval nor publication was observed. Leave both releases held. Keep the Microsoft package in the desktop draft. The separate [app](https://github.com/urbudget/urbudget/actions/runs/52371722415) and [sync](https://github.com/urbudget/urbudget/actions/runs/52371722357) checks were still running at this observation. Check them and the two unallocated Mac jobs at the next decision. The local operator did not access production or change any live sync flags, data, reviewer access or deployment.
+
+### 2026-12-28 21:18–21:29 UTC · Read-only production preflight
+
+Codex checked the production metadata, aggregate database state, file inventory and recent analytics under the owner's read-only authorization. No production data, deployment, settings, sign-ins or store state were changed. Restricted local evidence is in `reports/isolated-rollout-120/preflight/README.md`. Keep all detailed counts local.
+
+- Worker `1fccdf1b` matched source `4ea0af8b` after accounting for dependency path comments. Routing, storage bindings and hourly schedule match. All 36 applied migration names and application schema definitions agree with baseline. The offline schema clone upgraded cleanly through 0039. Target the guarded revision `e7a12383` and apply only outstanding migrations, individually. The existing site workflow couples migrations and deployment.
+- No unmigrated protocol 1 keys or budgets, active sharing, unresolved stages, referential integrity failures or required files missing at observation. Preserve the v2 accounts referencing imported legacy ciphertext. No server errors in the sampled day of sync HTTP traffic. Client disconnects occurred, including on a commit. Exact sync-route p95 and account billing details were unavailable. Do not infer end-to-end delivery from HTTP results.
+- The current review-only override is **on** while public features are closed. The candidate's default turns it off. Recheck reviewer activity, pending admissions and existing grants before switching. Confirm the intended change and protect review sign-in bindings. Existing private converted heads were confined to known test subscriptions. No broad eligibility for format changes or sharing was established.
+- Time Travel point lookups succeeded through 30 days. File retention has existed for a shorter period. Never assume an older bookmark contains recoverable file bytes. No independent completed-file expiration rule was found. Live checks covered metadata and declared lengths, with no downloads of budget contents. Verify protection and record a fresh recovery point immediately before any authorized migration.
+- Repeated the full continuous-write rehearsal locally from the matched production source. The separate synthetic reviewer case verified a converted private budget, fresh sign-in after closure, editing and recovery across a rollback. Local candidate and patched fallback dry runs passed. See `preflight/packages/bundles.sha256`. The fallback still lacks optional device confirmations. Verify receipts and refresh confirmations after returning to the candidate.
+- The separate GitHub app workflow passed. Windows and Ubuntu sync checks passed. The macOS sync and iOS simulator jobs remained cancelled for lack of a runner. Leave all public changes on hold. After a separately authorized compatible deployment verify a mixed-version transfer and a full daily usage and cleanup cycle before expanding.
 
 ### Entry template
 
