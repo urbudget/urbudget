@@ -52,7 +52,7 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
   await command(["d1", "execute", "urbudget-sync-v2-local", ...base, "--file", seed]);
   // Restart only this process tree on the same local D1/R2 state. No test endpoint or
   // runtime flag editor is attached to the Worker.
-  const entry = legacyFixtures ? ["test/legacy-worker.ts"] : [];
+  let entry = legacyFixtures ? ["test/legacy-worker.ts"] : [];
   const url = `http://127.0.0.1:${port}`;
   let child, output = "";
   async function launch(overrides = {}) {
@@ -85,6 +85,14 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
   return {
     url, accountId, email, token, persist,
     get child() { return child; },
+    // Replace the synthetic v1 writer with the actual release entry point.
+    // Preserve storage and run all subsequent restarts on the release Worker.
+    retireLegacy: async vars => {
+      if (!entry.length) throw new Error("No legacy fixture is running");
+      await stopOwnedWorker(child, port);
+      entry = [];
+      await launch(vars);
+    },
     restart: async vars => {
       await stopOwnedWorker(child, port);
       await launch(vars);
@@ -95,6 +103,16 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
     async simulateUpdateBeforeDowngrade(user) {
       if (!user.startsWith(accountId + "_") || !/^[a-zA-Z0-9_-]+$/.test(user)) throw new Error("Expected a local fixture account");
       await this.execute(`UPDATE sync_installations_v2 SET updated=1 WHERE user_id='${user}' AND updated=0`);
+    },
+    // Only for explicit rollback simulations after testing the real refusal.
+    // Model a completed 1.2.0 sync on the same registration, followed by
+    // starting the original older installation with its intact local journal.
+    async simulateSharingDowngrade(user) {
+      if (!user.startsWith(accountId + "_") || !/^[a-zA-Z0-9_-]+$/.test(user)) throw new Error("Expected a local fixture account");
+      await this.execute(`UPDATE sync_installations_v2 SET updated=1,app_version='1.2.0',platform='macos'
+        WHERE user_id='${user}' AND app_version IS NOT '1.2.0';
+        UPDATE sync_installations_v2 SET confirmed_scope=(SELECT json_array(platform,app_version,key_generation,catalog_epoch)
+          FROM sync_accounts_v2 WHERE user_id='${user}') WHERE user_id='${user}' AND confirmed_scope IS NULL`);
     },
     // The Worker writes to the same file, so one of them may have to wait for the other.
     execute: async sql => {

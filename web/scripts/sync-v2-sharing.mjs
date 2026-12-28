@@ -1316,6 +1316,8 @@ export async function sharingChecks(kit) {
       await clear(a,"existing-2");
       await settled(a);
       const {uid}= (await a.call("sync_resources")).resources.find(r=>r.budgetId===ids.changing);
+      await assert.rejects(member(a,uid,"promote",{budgetId:ids.changing}), /Access changed/);
+      await local.simulateSharingDowngrade(o.id);
       await member(a,uid,"promote",{budgetId:ids.changing});
       await settled(a);
       assert.equal((await resource(a,uid)).epoch,1);
@@ -1383,7 +1385,7 @@ export async function sharingChecks(kit) {
   }
   if (compatibility) {
     const [o, e] = [account("old_app_owner", true), account("old_app_editor", true)];
-    check("a compatibility app keeps private budgets syncing across promotion and recovers its offline edit", async () => {
+    fixture("a compatibility app keeps private budgets syncing across promotion and recovers its offline edit", async () => {
       const a = await join(o, "current-owner");
       const ids = {};
       for (const name of ["private", "shared"]) {
@@ -1400,6 +1402,9 @@ export async function sharingChecks(kit) {
       was.fault.offline = true;
       await clear(was, "existing-1");
       const { uid } = (await a.call("sync_resources")).resources.find(r => r.budgetId === ids.shared);
+      await assert.rejects(member(a, uid, "promote", { budgetId: ids.shared }),/Access changed/);
+      assert.equal((await resource(a,uid)).epoch,0);
+      await local.simulateSharingDowngrade(o.id);
       await member(a, uid, "promote", { budgetId: ids.shared });
       await settled(a);
       const theirs = await join(e, "current-editor");
@@ -1431,8 +1436,7 @@ export async function sharingChecks(kit) {
       assert.equal((await row(a, "existing-1")).status, "cleared");
       // Someone on an old app is invited: theirs goes on too.
       const { invitation } = await member(a, uid, "invite", { role: "editor", email: e.email });
-      await theirs.call("sync_membership", { action: "accept", invitation });
-      await settled(a, theirs, guest);
+      await assert.rejects(theirs.call("sync_membership", {action:"accept",invitation}),/Access changed/);
       await clear(guest, "existing-4");
       const last = await wake(guest);
       assert.notEqual(last.state, "error", JSON.stringify(last));
@@ -1440,6 +1444,11 @@ export async function sharingChecks(kit) {
       const mineToo = (await snapshot(theirs)).entries.find(x => x.name === "their own");
       await theirs.call("library_open", { id: mineToo.id });
       assert.equal((await row(theirs, "existing-4")).status, "cleared");
+      await guest.halt(); guest.start(binary);
+      await settled(guest,theirs);
+      await theirs.call("sync_membership", {action:"accept",invitation});
+      await settled(a,theirs,guest);
+      assert.equal((await resource(theirs,uid)).status,"active");
     });
   }
   {
@@ -1619,7 +1628,7 @@ export async function sharingChecks(kit) {
   // its acknowledgment must leave other budgets on that installation usable.
   {
     const owner = account("receipt_owner", true);
-    check("a committed private receipt survives promotion and a process restart", async () => {
+    fixture("a committed private receipt survives promotion and a process restart", async () => {
       const a = await join(owner, "receipt-primary");
       const id = await a.call("create_budget", {budget: starting()});
       await a.call("library_open", {id});
@@ -1644,6 +1653,10 @@ export async function sharingChecks(kit) {
         assert.equal(other.fault.dropped, 1);
         await other.halt();
         offline.push([name, other, program]);
+      }
+      if (compatibility) {
+        await assert.rejects(member(a,uid,"promote",{budgetId}), /Access changed/);
+        await local.simulateSharingDowngrade(owner.id);
       }
       await settled(a);
       await member(a, uid, "promote", {budgetId});

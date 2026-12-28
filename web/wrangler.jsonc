@@ -51,17 +51,22 @@
     // Whose GitHub releases' download counts the admin page shows. The repository is public; the
     // optional GITHUB_TOKEN secret keeps GitHub's shared per-address rate limit out of the way.
     "GITHUB_REPO": "urbudget/urbudget",
-    // Sync v2 (SYNC_V2.md): a v2 app that sets or enters an account's sync passphrase moves the
-    // account to v2. "0" (or removing it) stops further moves; accounts already on v2 stay there.
+    // SYNC_V2_ENABLED allows fresh key setup. Existing protocol 1 accounts also need
+    // SYNC_IMPORT_PERCENT for migration or reset. Already-upgraded accounts stay on v2.
     // SYNC_V2_PUBLICATION_PAUSED: "1" pauses new uploads and key changes during an incident.
     // SYNC_EFFECTS_ENABLED: which budgets move to the new format when an updated app first saves to
     // them. "updated" requires support on every active installation with access, regardless of age.
-    // "1" forces eligibility. "0" stops new conversions but allows compatible private snapshots.
+    // "budget" waits for every reader and the first incompatible change. "1" is local QA only.
+    // Opening a cohort requires both the appropriate feature flag and a valid percentage.
+    "SYNC_LEGACY_CONVERSION_ENABLED": "0", "SYNC_EFFECTS_PERCENT": "0", "SYNC_IMPORT_PERCENT": "0",
+    "SYNC_LIVE_PERCENT": "0", "SYNC_FAST_SAVES_PERCENT": "0",
+    "SYNC_ROLLOUT_MONITOR": "0", "SYNC_ROLLOUT_REVISION": "closed-120-20261228",
     "SYNC_LIVE_ENABLED": "0", "SYNC_FAST_SAVES": "0", "SYNC_V2_ENABLED": "1", "SYNC_EFFECTS_ENABLED": "0",
     "SYNC_SHARING_ENABLED": "0", "SYNC_SHARING_PERCENT": "0", "SYNC_ADMISSIONS_ENABLED": "0",
     "SYNC_SHARED_WRITES_PAUSED": "1", "SYNC_REVIEW_ENABLED": "0"
   }
   // Secrets (npx wrangler secret put NAME, or wrangler secret bulk):
+  //   SYNC_ROLLOUT_PILOTS    Optional feature to account ID arrays. See the 1.2.0 runbook.
   //   POLAR_ACCESS_TOKEN      Polar organization access token
   //   POLAR_WEBHOOK_SECRET    the webhook endpoint's secret (whsec_…)
   //   RESEND_API_KEY          sends sign-in codes

@@ -1,10 +1,16 @@
 # Releasing
 
+**For 1.2.0, read the [handoff](docs/plans/1.2.0-rollout/STATUS.md) before any release action.**
+The [rollout plan](docs/plans/1.2.0-rollout/README.md) covers eligibility, measurements
+and decisions. Production has already applied migrations through 0039 and runs the
+[guarded Worker](docs/plans/1.2.0-rollout/operations.md). Keep the client tags separate
+from the server revision. The compatibility release instructions below describe an earlier release.
+
 One repository holds three apps, and each is released on its own: its own version, its own tag
 and its own release workflow. The website and server (`web/`) have no tag: the **Deploy site**
 workflow puts `main` live ([deploy.yml](.github/workflows/deploy.yml), see the
-[website guide](web/README.md)). It's started by hand until the
-[compatibility release](#compatibility-release-111) is out.
+[website guide](web/README.md)). Deployment requires a separate manual action.
+Merging the 1.2.0 server source requires no deployment, migration or release tag.
 
 | App | Version is in | Tag | Workflow | Where it goes |
 | --- | --- | --- | --- | --- |

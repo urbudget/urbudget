@@ -1,3 +1,4 @@
+import { rolloutReport } from "./sync-v2/dashboard";
 // The admin page's API, under /api/v1/admin: accounts, the assistant reports inbox, requests
 // (./requests.ts), and the numbers worth watching. Every route needs an admin signed in through Cloudflare Access
 // (./access.ts), and every change is written to admin_log with who made it.
@@ -44,6 +45,11 @@ const text = (value: unknown, max: number) => (typeof value === "string" ? value
 export const admin = new Hono<AppEnv>();
 admin.use("*", requireAdmin);
 admin.route("/requests", requests);
+
+admin.get("/sync-rollout", async c => {
+  c.header("Cache-Control","private, no-store");
+  return c.json(await rolloutReport(c.env));
+});
 
 /** User-submitted AI reports are private to support. No payload is copied into the admin log. */
 admin.get("/assistant-reports", async (c) => {

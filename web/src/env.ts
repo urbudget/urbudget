@@ -51,6 +51,13 @@ export interface Env {
   /** Which budgets may move to the new format: "1" any, "updated" those of an account whose devices
    *  all have an app that opens it, and "0" none. What has moved keeps syncing. */
   SYNC_EFFECTS_ENABLED?: string;
+  SYNC_LEGACY_CONVERSION_ENABLED?: string;
+  SYNC_EFFECTS_PERCENT?: string;
+  SYNC_IMPORT_PERCENT?: string;
+  /** Private JSON map of feature names to allowed account IDs. */
+  SYNC_ROLLOUT_PILOTS?: string;
+  SYNC_ROLLOUT_MONITOR?: string;
+  SYNC_ROLLOUT_REVISION?: string;
   SYNC_LIVE_PERCENT?: string;
   SYNC_LIVE_SHADOW?: string;
   SYNC_FAST_SAVES?: string;

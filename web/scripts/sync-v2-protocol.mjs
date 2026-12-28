@@ -29,8 +29,27 @@ async function perform(sequence, manifest, bytes) {
 try {
   await json(`${legacy}/key`, "PUT", { salt: "abcdefghijklmnop", check: "legacy-key-check" });
   for (let i = 0; i < 3; i++) await json(`${legacy}/budgets/legacy_${i}`, "PUT", Buffer.from(`legacy ciphertext ${i}`), { "If-Match": "0", "X-Sync-Generation": "0", "X-Sync-Meta": `legacy-meta-${i}` });
+  // All following requests, including the first import, hit the release entry
+  // point against the exact same local D1 and R2 files.
+  await local.retireLegacy({ SYNC_IMPORT_PERCENT: 0 });
+  for (const path of ["/key", "/budgets", "/budgets/legacy_0"]) {
+    const response = await call(legacy + path);
+    assert.equal(response.status, 426);
+    assert.equal((await response.json()).error, "sync_upgrade_required");
+  }
+  assert.equal((await call(legacy + "/key", "PUT", { reset:true })).status, 426);
+  assert.equal((await call(legacy + "/budgets/legacy_0", "DELETE")).status, 426);
   await json(`${v2}/installations`, "POST", { installationId });
+  const held = await json(`${v2}/bootstrap`);
+  assert.equal(held.protocol, 1);
+  assert.equal(held.activationEnabled, false);
+  assert.equal(held.check, "legacy-key-check");
+  // Simulate separately authorizing a v2 recovery import. A restart must
+  // never restore the old HTTP endpoints, even with imports allowed.
+  await local.restart({ SYNC_IMPORT_PERCENT: 100 });
+  assert.equal((await call(legacy + "/key")).status, 426);
   let bootstrap = await json(`${v2}/bootstrap`);
+  assert.equal(bootstrap.activationEnabled, true);
   const migrate = { accountId: local.accountId, installationId, operationId: "migrate", kind: "migrateProtocol", keyGeneration: "0", catalogEpoch: bootstrap.catalogEpoch, expectedProtocol: 1 };
   const migration = await perform("1", migrate); assert.equal(migration.receipt.outcome, "accepted"); assert.deepEqual(await perform("1", migrate), migration);
   bootstrap = await json(`${v2}/bootstrap`); assert.equal(bootstrap.check, "legacy-key-check");
@@ -140,6 +159,6 @@ try {
   const receipt = await perform(resetSequence, reset); assert.equal(receipt.receipt.keyGeneration, "1"); assert.deepEqual(await perform(resetSequence, reset), receipt);
   bootstrap = await json(`${v2}/bootstrap`); scope = { "X-Sync-Generation": "1", "X-Sync-Epoch": bootstrap.catalogEpoch };
   assert.equal((await json(`${v2}/catalog/snapshot`, "GET", undefined, scope)).budgets.length, 0);
-  console.log("PASS real workerd: three-object legacy migration, immutable replay, original SQL write/reset fences, legacy-source restore, crash-after-R2-upload retry, ordered writer fence, atomic key reset");
+  console.log("PASS real workerd: v1 shutdown, closed import and restart, three-object legacy migration, immutable replay, original SQL write/reset fences, legacy-source restore, crash-after-R2-upload retry, ordered writer fence, atomic key reset");
 } catch (error) { console.error(local.logs().slice(-5000)); throw error; }
 finally { await local.stop(); }

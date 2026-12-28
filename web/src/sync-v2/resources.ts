@@ -2,12 +2,16 @@ import { statement, headJson, entitlement } from "./repository";
 import type { Manifest } from "./protocol";
 import type { Env } from "../env";
 import { now, randomId, ApiError, normalizeEmail } from "../util";
-import { type Defer, dispatch, included } from "./live";
+import { type Defer, dispatch } from "./live";
 import { validId } from "./protocol";
-// Enrol by sponsoring account independently of the recipient's live cohort. A change of
-// percentage cannot take an existing grant away, or strand an already issued invitation.
-export const sponsoring = (env: Env, owner: string) =>
-  env.SYNC_SHARING_ENABLED === "1" && included("sharing/" + owner, env.SYNC_SHARING_PERCENT ?? "0");
+import { observe } from "./monitor";
+import { sharingReady, sponsoring } from "./rollout";
+export { sponsoring } from "./rollout";
+
+// First admission is distinct from subsequent key maintenance. Suppress
+// only the waiting guest's first envelope, never rotation for existing members.
+export const canDeliver = (owner: string, guest: string) =>
+  `($admissions=1 AND ${sharingReady(owner)} AND ${sharingReady(guest,true)})`;
 
 export async function invited(db: D1Database, email: string) {
   return !!(await statement(db, `SELECT 1 FROM sync_invitations
@@ -115,9 +119,9 @@ export function authorize(m: Manifest) {
     ${m.kind === "restore" ? `WHEN NOT EXISTS(SELECT 1 FROM sync_heads_v2 WHERE ${addressed} AND retained_until>$at AND json_extract(payload,'$.sha256') IS $sourceSha) THEN 'source_missing'` : ""}
     ${
       transition
-        ? `WHEN $keyEpoch=0 AND $sharing=0 THEN 'activation_disabled'
-      WHEN $admissions=0 AND EXISTS(SELECT 1 FROM sync_members m JOIN json_each($wraps) e ON json_extract(e.value,'$.grant')=m.grant_id
-        WHERE m.budget_uid=$uid AND m.status='accepted') THEN 'activation_disabled'
+        ? `WHEN $keyEpoch=0 AND ($sharing=0 OR $admissions=0 OR NOT ${sharingReady("$owner",false,"$id")}) THEN 'activation_disabled'
+      WHEN EXISTS(SELECT 1 FROM sync_members m JOIN json_each($wraps) e ON json_extract(e.value,'$.grant')=m.grant_id
+        WHERE m.budget_uid=$uid AND m.status='accepted' AND NOT ${canDeliver("$owner","m.user_id")}) THEN 'activation_disabled'
       WHEN EXISTS(SELECT 1 FROM json_each($wraps) e WHERE NOT EXISTS(SELECT 1 FROM sync_access r WHERE r.budget_uid=$uid
           AND r.grant_id=json_extract(e.value,'$.grant') AND r.key_id=json_extract(e.value,'$.keyId')
           ${handover ? "AND r.role<>'owner'" : ""} AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=r.user_id)))
@@ -253,7 +257,8 @@ export function rekey(db: D1Database, p: Params) {
     statement(
       db,
       `UPDATE sync_members SET status='active' WHERE budget_uid=$uid AND status='accepted' AND ${applied}
-      AND grant_id IN (SELECT grant_id FROM sync_envelopes WHERE budget_uid=$uid)`,
+      AND grant_id IN (SELECT grant_id FROM sync_envelopes WHERE budget_uid=$uid)
+      ${p.monitor ? "RETURNING user_id AS first_guest" : ""}`,
       p,
     ),
   ];
@@ -374,8 +379,8 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
     update = "successor=NULL,consent=0";
   switch (action) {
     case "promote":
-      if (!sponsoring(env, caller.user)) throw new ApiError(409, "activation_disabled", "Promotion paused.");
-      rule = `${owner} AND i.owner_grant=$grant AND i.key_epoch=0 AND i.rotating=0 AND ${active} AND ${entitlement}
+      if (!sponsoring(env, caller.user) || env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Promotion paused.");
+      rule = `${owner} AND ${sharingReady("$user",false,"$id")} AND i.owner_grant=$grant AND i.key_epoch=0 AND i.rotating=0 AND ${active} AND ${entitlement}
         AND EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=i.user_id AND h.budget_id=i.budget_id
           AND json_extract(h.payload,'$.context.writer') IN ('effects-1','effects-base-1'))`;
       update = "rotating=1";
@@ -385,7 +390,7 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
       if (!sponsoring(env, caller.user) || env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Admissions paused.");
       if (env.reviewRecipient && env.reviewRecipient !== p.email)
         throw new ApiError(403, "review_recipient", "Use the paired review account for this invitation.");
-      rule = `${owner} AND i.key_epoch>0 AND i.successor IS NULL
+      rule = `${owner} AND ${sharingReady("$user",false,"$id")} AND i.key_epoch>0 AND i.successor IS NULL
         AND NOT EXISTS(SELECT 1 FROM sync_readers r JOIN users u ON u.id=r.user_id WHERE r.budget_uid=$uid AND u.email=$email)
         AND NOT EXISTS(SELECT 1 FROM sync_invitations WHERE budget_uid=$uid AND recipient=$email AND expires_at>$at) AND ${active} AND ${entitlement} AND $role<>''
         AND NOT EXISTS(SELECT 1 FROM sync_readers WHERE grant_id=$grant) AND NOT EXISTS(SELECT 1 FROM sync_invitations WHERE grant_id=$grant)
@@ -403,7 +408,7 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
       break;
     case "accept":
       if (env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Admissions paused.");
-      rule = `${active} AND i.successor IS NULL AND ${entitlement.replaceAll("$user", "i.user_id")}
+      rule = `${active} AND ${sharingReady("i.user_id")} AND ${sharingReady("$user",true,"$id")} AND i.successor IS NULL AND ${entitlement.replaceAll("$user", "i.user_id")}
         AND EXISTS(SELECT 1 FROM users WHERE id=$user AND email=(SELECT recipient FROM sync_invitations WHERE grant_id=$grant)) AND $proof<>'' AND EXISTS(SELECT 1 FROM sync_sharing_keys WHERE user_id=$user)
         AND EXISTS(${invited} AND v.claimed_by=$user AND v.expires_at>$at)`;
       update = "successor=successor";
@@ -462,6 +467,10 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
     ...changes,
     ...fanout(db, p),
   ]);
+  if (action === "promote" || action === "accept") {
+    observe(env, caller.user, [{feature:action === "promote" ? "sharing" : "guest",
+      attempted:true,refused:!results[0].results.length}],defer);
+  }
   if (!results[0].results.length) throw new ApiError(409, "access_changed", "Refresh membership.");
   await dispatch(env, results, caller.user, defer);
   return { roster: p.roster + 1, grant };
