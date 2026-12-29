@@ -1,24 +1,24 @@
 # Release status
 
 For 1.2.0, start with the **[operator handoff and decision log](plans/1.2.0-rollout/STATUS.md)**.
-It records the frozen revision, next action, release holds and verification gaps.
+It records the frozen revision, distribution status, server feature holds and outstanding checks.
 Use the [rollout plan](plans/1.2.0-rollout/README.md) for measurements and decisions.
-The older platform observations below describe their dated checks. Verify current store and
+The observations below describe their dated checks. Verify current store and
 server state under the appropriate authorization before relying on them.
 
-Reviewed 12 December 2026. Update this page after a release or a verified account milestone:
-replace the platform's cell, don't add to it. Earlier entries are in this page's Git history
+Reviewed 29 December 2026. After a release or verified account milestone, replace the relevant
+platform entry. Earlier entries are in this page's Git history
 (`git log -p docs/RELEASE-STATUS.md`), and each desktop release's runs are linked from its
 [GitHub release](https://github.com/urbudget/urbudget/releases); how to release is in
 [RELEASING.md](../RELEASING.md).
 
 | Platform | Status |
 | --- | --- |
-| Desktop | Published [desktop-v1.0.20](https://github.com/urbudget/urbudget/releases/tag/desktop-v1.0.20) on 11 December 2026 from `6353eee` (#105): fourteen languages (chosen in Settings › General › Language), a due day for monthly targets (Request 3), a Forecast that starts from the budget's plan (Request 4), and Spending over time's Lowest month counting only finished months. App validation, Native Android, Native iOS and Sync protocol validation passed on `6353eee`. The [release run](https://github.com/urbudget/urbudget/actions/runs/48878969563) passed in full: the Windows, universal macOS and Linux builds and the installed-Windows smoke check. [Publication](https://github.com/urbudget/urbudget/actions/runs/48881165917) passed. |
-| Website | The [desktop 1.0.20 publication](https://github.com/urbudget/urbudget/actions/runs/48881165917) updated the downloads and signed update feeds on 11 December 2026. The site has run this repository's `web/` since 22 October 2026: the apps are free, and Sync is the only paid part, at $3 a month. Sync v2 has been on since 22 November 2026, and sync without a passphrase (migrations 0017 to 0019) since 25 November; [SYNC_V2.md](../web/SYNC_V2.md) has its switches. |
-| Microsoft Store | Desktop **1.0.20 is published**: the [submission run](https://github.com/urbudget/urbudget/actions/runs/48881165857) created submission `1152921505702682688` on 11 December 2026, and at 22:33 UTC the same day a [Microsoft Store status](https://github.com/urbudget/urbudget/actions/runs/48890103575) run found it Published, the last published submission, fully rolled out and available, with package `1.0.20.0`, no pending submission and no errors. Until a submission is published the [Microsoft Store](https://apps.microsoft.com/detail/9PMQMBZJG06R) has the previous version. |
-| Android | **Production: 1.0.11 sent for review.** Version **1.0.11** (version code 1000011), from the [Android release run](https://github.com/urbudget/urbudget/actions/runs/48881883471) for `android-v1.0.11` at `6353eee`, was uploaded through Play Console on 12 December 2026 (SHA-256 `05a28f6004e34325844fce5113356ae757be861f624e440d806862d7ebc4cb2f`) and sent to Google's review for Production as a full rollout in all targeted countries, with release notes in 17 languages. Native Android passed on `6353eee`. It brings the app's fourteen languages (#105). The same submission carries 19 store listing changes: the English name "UrBudget: Envelope Budget" with new short and full descriptions, and 16 added listing languages. 1.0.10 has been public in Production since 10 December 2026. Managed publishing is off, so a version goes public as soon as Google approves it. See [the Play listing notes](play-listing/README.md). |
-| iOS | Version **`1.0.10`** (build 18, from the [iOS release run](https://github.com/urbudget/urbudget/actions/runs/48878969200) for `ios-v1.0.10` at `6353eee`) was submitted to App Review on 12 December 2026 and is set to **release manually** once approved. It brings the app's fourteen languages (#105). The App Store page now has 16 localizations (English (U.S.), Arabic, Spanish (Mexico), Spanish (Spain), German, French, French (Canada), Portuguese (Brazil), Japanese, Korean, Italian, Turkish, Polish, Russian, and Traditional and Simplified Chinese), the English name "UrBudget: Envelope Budget" with the subtitle "Zero-Based Expense & Money App", the privacy policy link in every language, and each language's own screenshots from `scripts/screenshots`. Every localization's description needs the links to Apple's standard EULA and the app privacy policy that auto-renewable subscriptions require. The public App Store lookup gave 1.0.9, released 7 December 2026. It's not on the Mac App Store, by choice: Mac users get the desktop app. |
+| Desktop | Published [desktop-v1.2.0](https://github.com/urbudget/urbudget/releases/tag/desktop-v1.2.0) from `d361dd79` on 29 December 2026. The [signed build](https://github.com/urbudget/urbudget/actions/runs/52371722511) passed the installed Windows smoke checks. All four updater signatures, both Mac architectures and notarization were verified. |
+| Website | The [installer publication](https://github.com/urbudget/urbudget/actions/runs/52489184587) updated direct downloads and signed update feeds. All four installer hashes matched. All five updater paths offered 1.2.0 to 1.1.2 and returned no update to 1.2.0. The compatible server remains on schema 0039 with new feature gates closed. |
+| Microsoft Store | [Submission](https://github.com/urbudget/urbudget/actions/runs/52489184493) `1152921505702876508` entered PreProcessing. The [status check](https://github.com/urbudget/urbudget/actions/runs/52490126142) confirmed the uploaded 1.2.0.0 package. Certification and availability are pending. The previous published package was 1.1.2. |
+| Android | Published [1.2.0 (1002000)](https://github.com/urbudget/urbudget/actions/runs/52371722187) on 29 December 2026. Google Play confirmed the latest production release at 100%. Managed publishing remains on for future changes. |
+| iOS | Released 1.2.0 build 24 manually on 29 December 2026. App Store Connect confirmed Ready for Distribution. |
 
 ## Open from earlier releases
 

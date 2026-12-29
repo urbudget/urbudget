@@ -1,8 +1,8 @@
 # 1.2.0 release handoff
 
-**PRODUCTION · Compatible server live · 24-hour observation in progress · All releases and new features held**
+**PRODUCTION · Desktop, Android and iOS released · Microsoft certification pending · 24-hour server observation in progress · New server features held**
 
-Codex deployed the compatible server at **2026-12-28 21:50:40 UTC** with the owner's authorization. Production is on schema **0039**, Worker `a7baeec2` at 100% from `e7a12383`, policy `closed-120-20261228`. Observe through **2026-12-29 21:50:40 UTC** and allow for analytics delay. The next decision requires a separate authorization even if every check passes. Leave the apps, all new features and reviewer-only feature access on hold.
+Codex deployed the compatible server at **2026-12-28 21:50:40 UTC** with the owner's authorization. Production is on schema **0039**, Worker `a7baeec2` at 100% from `e7a12383`, policy `closed-120-20261228`. Observe through **2026-12-29 21:50:40 UTC** and allow for analytics delay. The owner authorized client distribution during observation. Leave all new server features and reviewer-only access closed until a separate decision.
 
 **Deployment warning** — The frozen client tags at `d361dd79` still contain a protocol 1 writer. Never deploy the server from those tags. The reconciled server source uses the deployed policy label by default. Leave Deploy site idle. Verify source, ledger, deployed version, settings and the restricted evidence in `reports/isolated-rollout-120/production/` before any follow-up. Never replay the migrations or synthetic purchases on resume.
 
@@ -45,15 +45,15 @@ Earlier local supporting evidence, if retained, is in `reports/qualify-120-andro
 | Isolated rehearsal | Passed locally | Synthetic 0036 → 0039, separate 0021 bridge checks, interrupted DDL, continuous writes and encrypted restore. |
 | Production inventory and protection | Verified at cutover | Protected recovery bookmarks and file inventory held locally. Never restore a bookmark over live writes during diagnosis. |
 | Compatible deployment | Live, under observation | Migrations, closed settings, mixed-version edits and lost-response recovery passed. Await the full day, cleanup evidence and final integrity check. |
-| Store review and distribution | Mobile submitted, desktop draft | No publication approved. Keep both holds and verify each store independently. |
+| Store review and distribution | Direct desktop and both mobile apps released | Microsoft accepted the submission. Confirm certification and availability separately. |
 | Adoption and feature rollout | On hold | Baseline counts, pilot evidence and a separate decision for each expansion |
 
 | Distribution channel | Artifact and version | Submitted or draft | Hold and approval | Public version and tested upgrade |
 |---|---|---|---|---|
-| App Store | 1.2.0 (24) | Waiting for Review | Manual release verified | 1.1.2 ready for distribution |
-| Google Play | 1.2.0 (1002000) | Changes in review | Managed publishing on after reload | 1.1.2 (1001002) prior production release |
-| Microsoft Store | 1.2.0.0 x64 MSIX | Packaged only | No Partner Center submission | Verify Store delivery before advertising |
-| Desktop direct, macOS / Windows / Linux | desktop-v1.2.0 | [Unpublished draft](https://github.com/urbudget/urbudget/releases/tag/desktop-v1.2.0) | Hold until separate decision | Signatures and installed Windows checks passed |
+| App Store | 1.2.0 (24) | Ready for Distribution | Manually released | App Store Connect confirmed the version and build. Allow for storefront propagation. |
+| Google Play | 1.2.0 (1002000) | Published | Managed publishing remains on | Latest production release at 100% in Play Console |
+| Microsoft Store | 1.2.0.0 x64 MSIX | [Submission committed](https://github.com/urbudget/urbudget/actions/runs/52489184493) | [PreProcessing](https://github.com/urbudget/urbudget/actions/runs/52490126142) | 1.1.2 was last published. Verify Store delivery before advertising 1.2.0. |
+| Desktop direct, macOS / Windows / Linux | desktop-v1.2.0 | [Published](https://github.com/urbudget/urbudget/releases/tag/desktop-v1.2.0) | 2026-12-29 09:15 UTC | All four public installer hashes and five updater paths verified for 1.1.2 and 1.2.0 |
 
 | Feature | Last verified live setting | Eligible / selected / offered / used | Next step |
 |---|---|---|---|
@@ -143,6 +143,28 @@ Codex is monitoring locally every 15 minutes with hourly follow-up. The first ho
 ### 2026-12-28 22:22 UTC · GitHub source reconciliation · HOLD
 
 The owner authorized Codex to bring GitHub main forward from the client checkpoint to the deployed server source. This change preserves the Worker, Admin assets, migrations, and release tags. The policy label supplied at cutover is now explicit in the checked-in configuration. Keep every new feature and all releases held. The original observation window and the next scheduled review remain unchanged.
+
+### 2026-12-29 09:13 UTC · Client distribution authorized
+
+The owner directed Codex to rerun tests, build and submit desktop, then publish Android and iOS. This supersedes the client holds during observation. Verify draft 501403197 at the frozen revision, publish the desktop installers and confirm Microsoft submission before the two mobile actions. No Worker changes, additional feature access, new builds for mobile or further rollout steps are authorized. The 09:05 UTC sample showed all gates closed and no alerts. Complete observation on the original schedule and distinguish traffic before and after distribution.
+
+### 2026-12-29 09:15–09:17 UTC · Desktop published
+
+The local rerun passed 624 server tests, five snapshot tests, three additional migration interruption runs, 133 sync scenarios and ten mixed-version cases. Two test changes exercise registration before private-format eligibility and commit the pre-migration fixture in one transaction. The migration still simulates interruption and reopening. These corrections are local. The earlier Windows and Linux CI jobs have not been rerun.
+
+The desktop frontend rebuilt from `d361dd79`. In the complete source tree 1,937 desktop tests passed, with the opt-in typing benchmark skipped. The initial incomplete test archive lacked the Rust workspace and mobile translation catalogs. No client source changed. Verified the existing signed build's ten file digests, four updater signatures, notarization, both Mac architectures, MSIX version and five Windows installation checks. Windows results came from the signed build's smoke artifact.
+
+Codex published release 501403197 at 09:15:29 UTC. The [download publication](https://github.com/urbudget/urbudget/actions/runs/52489184587) succeeded. Windows, Mac, AppImage and Debian downloads matched the verified installer sizes and hashes in the public manifest. HEAD requests returned 200 for 1.1.2 and 204 for 1.2.0 for all five update paths including both Mac architectures. The Microsoft Store job started automatically. Check the existing submission before any retry. Do not announce Microsoft Store availability or update the advertised version until delivery is verified.
+
+### 2026-12-29 09:19–09:22 UTC · Microsoft submitted, mobile released
+
+Microsoft committed submission `1152921505702876508` at 09:19 UTC. The [read-only status check](https://github.com/urbudget/urbudget/actions/runs/52490126142) confirmed 1.2.0.0 uploaded and in PreProcessing, with no errors. The submission log contains the same `runFullTrust` approval warning as the published 1.1.2 package and a notice about the discontinued sales resource. Do not resubmit. The next Store check uses this exact ID and version. Wait for Published, latest submission and full availability before changing the advertised Store version. That change needs separate authorization.
+
+At about 09:20 UTC Codex published the single approved full rollout in Google Play. The queue cleared and the latest production release was 1002000 (1.2.0) at 100%. Managed publishing remains enabled. Codex then released iOS 1.2.0 (24) in its 174 configured regions. App Store Connect reported Ready for Distribution. Console statuses do not prove availability on every device.
+
+Eleven additional sync checks passed including interrupted encrypted conversion with retained trash and upgrades from the older snapshot client. The local rerun totaled 154 sync case executions, including repeat cases across different clients, and two diagnostic checks. Test corrections are recorded locally in `0dbe0d4c`. Restricted evidence is in `reports/ship-120/`.
+
+The 09:20 UTC server sample showed no alerts and all server gates closed. It predates broad mobile uptake. Codex continues read-only observation through **2026-12-29 21:50:40 UTC** with the final readback after 21:53:40 UTC. Preserve the earlier sampling gaps in the final assessment. No further release, server deployment, access change or feature expansion is authorized.
 
 ### Entry template
 
