@@ -10,6 +10,7 @@ import { serviceDevice } from "./sync-v2-device.mjs";
 import { mkdir, mkdtemp, writeFile, readFile, cp, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { startLocal, web } from "./sync-v2-local.mjs";
+import { trial } from "./sync-v2-live-stage.mjs";
 import { sharingChecks } from "./sync-v2-sharing.mjs";
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const fixtures = resolve(web, "../crates/target/sync-v2-instances");
@@ -30,9 +31,15 @@ if (profile) assert.ok(!process.env.URBUDGET_QA_URL, "Profile synthetic budgets 
 const batch = process.argv.includes("--batch");
 const slow = process.argv.includes("--slow-saves");
 const repairMode = process.argv.includes("--shadow") ? "shadow" : process.argv.includes("--live-off") ? "off" : undefined;
+const liveRollout = process.argv.includes("--live-rollout");
+if (liveRollout) {
+  assert.ok(!process.env.URBUDGET_QA_URL && !sharing && !profile && !batch && !beforeTurns &&
+    [ "--live", "--shadow", "--live-off" ].filter(flag => process.argv.includes(flag)).length === 1,
+    "Use --live-rollout with one local live, shadow or live-off test.");
+}
 if (repairMode || batch || process.argv.includes("--preflight")) assert.ok(!process.env.URBUDGET_QA_URL, "Repair tests must control their own local Worker.");
-const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ sharing, legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow });
-const binary = sharing && process.env.SYNC_QA_LOCAL_BINARY ? resolve(process.env.SYNC_QA_LOCAL_BINARY) : profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
+const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ sharing, legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow, liveRollout });
+const binary = (sharing || liveRollout) && process.env.SYNC_QA_LOCAL_BINARY ? resolve(process.env.SYNC_QA_LOCAL_BINARY) : profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
   : resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
 let passphrase = "correct horse battery staple";
 function positiveArgument(name, fallback) {
@@ -83,8 +90,8 @@ async function proxy() {
       const upstream = await fetch(local.url + request.url, { method: request.method, headers, ...(body.length ? { body } : {}) });
       let bytes = Buffer.from(await upstream.arrayBuffer());
       if (request.url === "/api/v2/sync/bootstrap" && upstream.ok) {
-        const {live, fastSaves, sharedWritesPaused, canSponsor} = JSON.parse(bytes);
-        state.switches = {live, fastSaves, sharedWritesPaused, canSponsor};
+        const {live, fastSaves, sharedWritesPaused, canSponsor, effects, convertLegacy, budgetUpgrades} = JSON.parse(bytes);
+        state.switches = {live, fastSaves, sharedWritesPaused, canSponsor, effects, convertLegacy, budgetUpgrades};
       }
       if (state.legacy && request.url === "/api/v2/sync/bootstrap" && upstream.ok) { const bootstrap = JSON.parse(bytes); bootstrap.activationEnabled = false; bytes = Buffer.from(JSON.stringify(bootstrap)); }
       if (state.deferKey && request.url.endsWith("/budgets/status") && upstream.ok) {
@@ -198,7 +205,8 @@ try {
       samples: process.argv.includes("--measure-shared") ? positiveArgument("--samples", 20) : 0,
       size: positiveArgument("--sharing-size", 0), live: !repairMode, only: process.argv.includes("--rendered") ? "rendered register" : process.argv.includes("--rollback") ? "rollout rehearsal" : process.env.SYNC_QA_ONLY, binary, compatibility: process.env.SYNC_QA_COMPAT_BINARY, released: process.env.SYNC_QA_RELEASED, tagged: process.env.SYNC_QA_TAGGED });
   }else{
-  const [a, b, c] = await Promise.all([device("desktop"), device("phone"), device("third")]);
+  const third = liveRollout && process.env.SYNC_QA_COMPAT_BINARY ? resolve(process.env.SYNC_QA_COMPAT_BINARY) : binary;
+  const [a, b, c] = await Promise.all([device("desktop"), device("phone"), device("third",third)]);
   for (const d of devices) { assert.equal((await d.call("load_budget")).budget, null); await signIn(d); }
   if (process.argv.includes("--legacy")) {
     await test("native legacy ciphertext and ancestry migrate without duplicate identities", async () => {
@@ -483,6 +491,12 @@ try {
     await libraryCases({ a, b, c, local, device, passphrase, signIn, initial, transaction,
       entry, snapshot, open, wake, settle, test });
   } else if (process.argv.includes("--live") || repairMode || batch) {
+    if (liveRollout) await test("the pilot policy leaves all other feature gates closed", async () => {
+      for (const d of devices) assert.deepEqual(d.fault.switches, {
+        live: repairMode !== "off", fastSaves:false, sharedWritesPaused:true, canSponsor:false,
+        effects:false, convertLegacy:false, budgetUpgrades:0,
+      }, d.name);
+    });
     let other;
     if (batch) {
       const id = await b.call("create_budget", {budget:{...initial(),name:"Other budget"}});
@@ -721,7 +735,55 @@ try {
       await Promise.all(listeners);
     }
     if (failures.length) throw failures[0];
-    if (!repairMode && !batch) await test("a fresh download reports changed identities and the engine calculates the shortfall", async () => {
+    if (liveRollout && !repairMode) await test("withdrawing live keeps offline edits across a client and Worker restart", async () => {
+      // Use the same D1, R2, registrations and client journals at each step.
+      // First restrict enrollment to another account, then disable the channel.
+      c.fault.offline = true;
+      await edit(c, plan => plan.transactions.push(transaction("offline-at-withdrawal")));
+      assert.ok((await entry(c, a.remote)).pending);
+      await c.restart();
+      await local.restart(trial("usr_qa_other"));
+      c.fault.offline = false;
+      await c.call("sync_setup", {passphrase});
+      for (const d of [c,b,a]) {
+        await wake(d);
+        assert.equal(d.fault.switches.live, false);
+      }
+      const liveStatus = async () => (await fetch(local.url + "/api/v2/sync/live", {
+        headers: {Authorization:"Bearer " + local.token},
+      })).status;
+      assert.equal(await liveStatus(), 404);
+      const after = await equalBudgets(a.remote);
+      assert.equal(after.transactions.filter(t => t.id === "offline-at-withdrawal").length, 1);
+      assert.ok(!(await entry(c,a.remote)).pending);
+      await local.restart(trial(local.accountId, "off"));
+      assert.equal(await liveStatus(), 404);
+      await edit(b, plan => plan.transactions.push(transaction("http-only")));
+      for (const d of [b,a,c]) await wake(d);
+      const closed = await equalBudgets(a.remote);
+      assert.equal(closed.transactions.filter(t => t.id === "http-only").length, 1);
+    });
+    if (liveRollout) await test("a gated newer budget stays local while ordinary purchases still sync", async () => {
+      const name = "Requires newer format";
+      const id = await a.call("create_budget", {budget:{...initial(),schemaVersion:3,name}});
+      const queued = async () => {
+        const report = await wake(a);
+        const held = report.budgets.find(row => row.id === id);
+        assert.equal(held?.state, "queued");
+        assert.match(held.message, /newer sync format/);
+      };
+      await queued();
+      await open(a,a.remote);
+      await edit(a, plan=>plan.transactions.push(transaction("after-hold")));
+      await queued();
+      for (const d of [b,c]) {
+        await wake(d);
+        assert.ok(!(await snapshot(d)).entries.some(e => e.name === name));
+      }
+      const common = await equalBudgets(a.remote);
+      assert.equal(common.transactions.filter(t=>t.id === "after-hold").length,1);
+    });
+    if (!liveRollout && !repairMode && !batch) await test("a fresh download reports changed identities and the engine calculates the shortfall", async () => {
       // Keep the third client offline until both confirmations have been published.
       const budget = { ...initial(), schemaVersion:3, name:"Two confirmations", calculationAsOfMonth:"2027-01" };
       for (const id of ["housing","travel"]) budget.categories.push({ id, name:id, group:"Daily", target:70000, goal:{goal_type:"MF"} });

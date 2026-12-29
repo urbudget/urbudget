@@ -117,6 +117,33 @@ Hold store publication until compatible downloads are available for every suppor
 
 Before releasing a desktop draft, check the [download workflow](../../../.github/workflows/publish.yml) and [Microsoft Store workflow](../../../.github/workflows/store.yml). A published release can trigger both. Reconcile any manual submission first. Confirm the exact build is in review in each console. A successful upload or a version page alone proves neither submission nor publication.
 
+### Prepare the live service in isolation
+
+The current Worker exports `SyncLive`. Its production configuration still lacks the binding and class migration. Prepare the infrastructure separately from membership in any live group. The [offline generator](../../../web/scripts/sync-v2-live-stage.mjs) reads the closed production baseline and imports only the tested binding and class migration from the loopback fixture. It fails on a changed sync policy or an existing migration. It does not read the deployed configuration. Reconcile the actual deployment before using any output.
+
+Run these commands inside a disposable copy of `web/` with the locked dependencies installed and no local secrets. Keep generated files out of Git. The relative paths in the generated config require it to sit next to `wrangler.jsonc`.
+
+```sh
+node --test scripts/sync-v2-live-stage.test.mjs
+node scripts/sync-v2-live-stage.mjs > wrangler.infra.json
+node node_modules/wrangler/bin/wrangler.js deploy --dry-run --config wrangler.infra.json --outdir ../infra-bundle
+```
+
+Compare the output to the compatible production module. Use the same checkout depth and dependency layout for a byte comparison because bundler comments include relative paths. The only intended configuration changes are the binding, `sync-live-v1` class registration and the `live-infra-120` policy label. Keep D1 at 0039 and every new feature closed. Do not deploy a local test configuration.
+
+For a local rehearsal set `SYNC_QA_LOCAL_BINARY` to the absolute path of the verified 1.2.0 Rust service fixture and `SYNC_QA_COMPAT_BINARY` to the verified 1.1.2 executable. Repeat active delivery with the 1.1.1 executable. Without the compatibility override the third peer uses the current build.
+
+```sh
+unset URBUDGET_QA_URL SYNC_QA_PROMOTED
+node scripts/sync-v2-instances.mjs --live-rollout --shadow --discard-fixture
+node scripts/sync-v2-instances.mjs --live-rollout --live --latency-samples 12 --discard-fixture
+node scripts/sync-v2-instances.mjs --live-rollout --live-off --discard-fixture
+```
+
+The local pilot exercises one synthetic account at normal save speed. Check the bootstrap flags, socket reconnect, lost receipt, offline client restart, withdrawal from the selected group, HTTP-only repair and the next ordinary purchase after a newer local budget is held. The standard `--live` suite also exercises upgraded budgets and runs separately.
+
+**Production decisions remain separate.** Finish the server observation first. Reconcile the exact source, current bindings, settings, recovery evidence and operator authorization. After an approved infrastructure deployment, retain the binding and migration in the canonical configuration and all fallback builds. The old pre-binding configuration is unsuitable for rollback. Recheck that a signed-in client receives `live=false`, the live endpoint remains closed and a mixed-version purchase still syncs. Review monitoring separately before observing a restricted pilot. Keep live selection at zero until the protected pilot list is verified. Test a nonmember as well as a selected account. Qualify actual hibernation, lease renewal and sleep/resume on the deployed infrastructure before widening.
+
 ### 5. Activate each feature
 
 Follow the [group sizes, checks and stop rules](README.md) and record each observed step. These are intended settings for the qualified Worker. Confirm effective values after each change.

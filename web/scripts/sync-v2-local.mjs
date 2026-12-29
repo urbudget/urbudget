@@ -5,6 +5,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
+import { trial } from "./sync-v2-live-stage.mjs";
 export const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const config = "wrangler.sync-v2-local.jsonc";
 const cli = resolve(web, "node_modules/wrangler/bin/wrangler.js");
@@ -38,7 +39,7 @@ async function command(args) {
   if (code) throw new Error(`Local Wrangler command failed (${code}): ${output}`);
   return output;
 }
-export async function startLocal({ sharing=false, port = 8788, stamp = Date.now().toString(), repairMode, slow = false, historical = false, legacyFixtures = historical } = {}) {
+export async function startLocal({ sharing=false, port = 8788, stamp = Date.now().toString(), repairMode, slow = false, historical = false, legacyFixtures = historical, liveRollout = false } = {}) {
   const root = resolve(web, ".wrangler", "sync-v2-qa");
   await mkdir(root, { recursive: true });
   const persist = await mkdtemp(resolve(root, "run-"));
@@ -64,6 +65,7 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
       // updated-installations rollout and its waiting-device tests.
       ...(process.env.SYNC_QA_PROMOTED === "1" ? {SYNC_EFFECTS_ENABLED:1} : {}),
       ...(historical ? {SYNC_EFFECTS_ENABLED:0} : {}),
+      ...(liveRollout ? trial(accountId, repairMode) : {}),
       ...overrides,
     };
     const flags = Object.entries(vars).flatMap(([name,value]) => ["--var",name+":"+value]);

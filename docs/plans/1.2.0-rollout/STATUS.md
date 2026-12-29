@@ -57,7 +57,7 @@ Earlier local supporting evidence, if retained, is in `reports/qualify-120-andro
 
 | Feature | Last verified live setting | Eligible / selected / offered / used | Next step |
 |---|---|---|---|
-| Live hints | Off | Unmeasured | Rehearse shadow and HTTP fallback |
+| Live hints | Off | Unmeasured in production | [Local rehearsal passed](operations.md#prepare-the-live-service-in-isolation). Finish observation and review the separate infrastructure deployment. |
 | Faster saves | Off | Unmeasured | Verify pacing inside live group |
 | Private format upgrades | Off including reviewer override | No new grants at cutover | Keep closed pending separate decision |
 | Shared budgets | Off including reviewer override, admissions closed, shared writes paused | No active memberships at cutover | Preserve reviewer sign-in and existing private data. Reassess review access separately. |
@@ -165,6 +165,16 @@ At about 09:20 UTC Codex published the single approved full rollout in Google Pl
 Eleven additional sync checks passed including interrupted encrypted conversion with retained trash and upgrades from the older snapshot client. The local rerun totaled 154 sync case executions, including repeat cases across different clients, and two diagnostic checks. Test corrections are recorded locally in `0dbe0d4c`. Restricted evidence is in `reports/ship-120/`.
 
 The 09:20 UTC server sample showed no alerts and all server gates closed. It predates broad mobile uptake. Codex continues read-only observation through **2026-12-29 21:50:40 UTC** with the final readback after 21:53:40 UTC. Preserve the earlier sampling gaps in the final assessment. No further release, server deployment, access change or feature expansion is authorized.
+
+### 2026-12-29 09:36–09:48 UTC · Live sync prepared locally
+
+No production changes. The ordinary deployment configuration remains unchanged. The local infrastructure candidate registers `SyncLive` with tag `sync-live-v1`, sets policy label `live-infra-120` and keeps delivery, monitoring, fast saves, format upgrades and sharing closed. Its dry-run JavaScript matched the archived production bundle byte for byte using the same dependency layout. Compare the current deployment again before acting. See the [reproduction and rollback notes](operations.md#prepare-the-live-service-in-isolation).
+
+The server type check, 624 server tests and three configuration checks passed. Local Rust processes with distinct SQLite stores tested one synthetic account against workerd. The 1.2.0 and 1.1.2 run passed 18 active, four shadow and four disabled checks. The 1.1.1 peer run passed 17 active checks. An offline edit survived withdrawing the pilot and restarting both client and Worker. A snapshot-only client passed two additional mixed-version cases. An initial test expected an upgraded budget while conversion was closed. The pilot now verifies that this budget stays local and another budget's purchase still arrives once. All 15 original live checks passed separately under the full-feature test policy.
+
+With normal save timing, 12 isolated edits reached both peers in 2,139 ms median and 2,154 ms p95. Measured from the commit response, median was 85 ms and p95 was 96 ms. These are loopback engine measurements. The shadow and disabled trials simulated the host's 30-second HTTP timer. Real mobile suspension, network timing, lease renewal and hosted hibernation still need verification. No customer data was used for these trials. Local evidence is under `reports/live-prep-120/` including `verified/checksums.txt`, `final-*.log` and `early-live.log`.
+
+Next owner decision follows the original observation deadline and final readback. Consider only the infrastructure registration with zero exposure first. A pilot, telemetry and active delivery each require a later decision.
 
 ### Entry template
 
