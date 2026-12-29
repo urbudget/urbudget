@@ -11,6 +11,9 @@ it("reopens 0038 after an interrupted 0039 and preserves a receipt, a reservatio
   const sql = (name: string) => readFileSync(new URL(name,migrations), "utf8");
   let db = new DatabaseSync(path);
   try {
+    // Build the old database in one durable transaction. Per-statement
+    // filesystem flushes on Windows can otherwise time out before 0039 runs.
+    db.exec("BEGIN");
     for (const file of readdirSync(migrations).sort())
       if (file.endsWith(".sql") && file < "0039") db.exec(sql(file));
     db.exec(`
@@ -24,6 +27,7 @@ it("reopens 0038 after an interrupted 0039 and preserves a receipt, a reservatio
         VALUES ('u','b','inc','1','key','active','2','2026-12-01','new',json_array('key','epoch','inc'));
       INSERT INTO sync_staging_v2(user_id,installation_id,sequence,digest,manifest,expires_at)
         VALUES ('u','new','5','digest','{}','2026-12-02');
+      COMMIT;
     `);
     const upgrade = sql("0039_sync_rollout.sql");
     const outstanding = () => ["SELECT installation_id,last_sequence,receipt,updated FROM sync_installations_v2 ORDER BY installation_id",

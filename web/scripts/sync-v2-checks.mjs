@@ -1929,10 +1929,25 @@ try {
     assert.deepEqual([first.status, (await first.json()).error], [426, "sync_upgrade_required"], "the release Worker must reject protocol 1");
   }
   if (structural) {
-    const response = await fetch(local.url + "/api/v2/sync/bootstrap", {
-      headers: { Authorization: "Bearer " + local.token },
-    });
-    const { effects, convertLegacy, editProofs, editReceipts, budgetIdentities, live: notifications } = await response.json();
+    // The updated-reader policy evaluates a registered installation. The
+    // synthetic account starts empty and must not qualify on a token alone.
+    const bootstrap = async (profile = {}) => {
+      const response = await fetch(local.url + "/api/v2/sync/bootstrap", {
+        headers: { Authorization: "Bearer " + local.token, ...profile },
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const profile = { "X-Sync-Installation": "structural_probe", "X-Sync-Resources": "1" };
+    if (process.env.SYNC_QA_PROMOTED !== "1") {
+      for (const headers of [{}, profile]) {
+        const before = await bootstrap(headers);
+        assert.deepEqual([before.effects, before.convertLegacy], [false, false]);
+      }
+    }
+    await local.execute(`INSERT INTO sync_installations_v2(user_id,installation_id,created_at,updated)
+      VALUES ('${local.accountId}','structural_probe','2026-01-01',0)`);
+    const { effects, convertLegacy, editProofs, editReceipts, budgetIdentities, live: notifications } = await bootstrap(profile);
     assert.equal(effects, true);
     assert.equal(convertLegacy, true);
     assert.deepEqual([editProofs, editReceipts, budgetIdentities], [1, 1, 1]);
