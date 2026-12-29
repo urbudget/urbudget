@@ -119,17 +119,18 @@ Before releasing a desktop draft, check the [download workflow](../../../.github
 
 ### Prepare the live service in isolation
 
-The current Worker exports `SyncLive`. Its production configuration still lacks the binding and class migration. Prepare the infrastructure separately from membership in any live group. The [offline generator](../../../web/scripts/sync-v2-live-stage.mjs) reads the closed production baseline and imports only the tested binding and class migration from the loopback fixture. It fails on a changed sync policy or an existing migration. It does not read the deployed configuration. Reconcile the actual deployment before using any output.
+Production registered `SyncLive` with migration tag `sync-live-v1` on December 29. Keep that migration and the binding in every configuration, including when disabling live updates. The [offline generator](../../../web/scripts/sync-v2-live-stage.mjs) verifies both entries and recognizes the infrastructure-only, live-only and fast-save policies for 1.2.0. It rejects a changed policy, including other feature rollouts. It cannot inspect deployed settings or secret pilot lists. Compare the effective policy and verified deployment with the [handoff](STATUS.md) before using any output.
 
 Run these commands inside a disposable copy of `web/` with the locked dependencies installed and no local secrets. Keep generated files out of Git. The relative paths in the generated config require it to sit next to `wrangler.jsonc`.
 
 ```sh
 node --test scripts/sync-v2-live-stage.test.mjs
+node scripts/sync-v2-live-stage.mjs --normal-saves > wrangler.normal.json
 node scripts/sync-v2-live-stage.mjs > wrangler.infra.json
 node node_modules/wrangler/bin/wrangler.js deploy --dry-run --config wrangler.infra.json --outdir ../infra-bundle
 ```
 
-Compare the output to the compatible production module. Use the same checkout depth and dependency layout for a byte comparison because bundler comments include relative paths. The only intended configuration changes are the binding, `sync-live-v1` class registration and the `live-infra-120` policy label. Keep D1 at 0039 and every new feature closed. Do not deploy a local test configuration.
+Compare the output to the compatible production module. Use the same checkout depth and dependency layout for a byte comparison because bundler comments include relative paths. The normal-saves output withdraws fast saves while preserving the existing live setting. The infrastructure-only output also disables live delivery. These files are for verification and recovery under separate approval. Keep D1 at 0039. Do not deploy a local test configuration.
 
 For a local rehearsal set `SYNC_QA_LOCAL_BINARY` to the absolute path of the verified 1.2.0 Rust service fixture and `SYNC_QA_COMPAT_BINARY` to the verified 1.1.2 executable. Repeat active delivery with the 1.1.1 executable. Without the compatibility override the third peer uses the current build.
 
@@ -137,12 +138,13 @@ For a local rehearsal set `SYNC_QA_LOCAL_BINARY` to the absolute path of the ver
 unset URBUDGET_QA_URL SYNC_QA_PROMOTED
 node scripts/sync-v2-instances.mjs --live-rollout --shadow --discard-fixture
 node scripts/sync-v2-instances.mjs --live-rollout --live --latency-samples 12 --discard-fixture
+node scripts/sync-v2-instances.mjs --live-rollout --live --fast-saves --latency-samples 12 --discard-fixture
 node scripts/sync-v2-instances.mjs --live-rollout --live-off --discard-fixture
 ```
 
-The local pilot exercises one synthetic account at normal save speed. Check the bootstrap flags, socket reconnect, lost receipt, offline client restart, withdrawal from the selected group, HTTP-only repair and the next ordinary purchase after a newer local budget is held. The standard `--live` suite also exercises upgraded budgets and runs separately.
+The local pilot exercises one synthetic account. With `--fast-saves` it also restarts the Worker and offline client with an edit pending, restores ordinary save timing, and checks that the edit appears once and live access continues. Check the bootstrap flags, socket reconnect, lost receipt, offline client restart, withdrawal from the selected group, HTTP-only repair and the next ordinary purchase after a newer local budget is held. The standard `--live` suite also exercises upgraded budgets and runs separately.
 
-**Production decisions remain separate.** Finish the server observation first. Reconcile the exact source, current bindings, settings, recovery evidence and operator authorization. After an approved infrastructure deployment, retain the binding and migration in the canonical configuration and all fallback builds. The old pre-binding configuration is unsuitable for rollback. Recheck that a signed-in client receives `live=false`, the live endpoint remains closed and a mixed-version purchase still syncs. Review monitoring separately before observing a restricted pilot. Keep live selection at zero until the protected pilot list is verified. Test a nonmember as well as a selected account. Qualify actual hibernation, lease renewal and sleep/resume on the deployed infrastructure before widening.
+**Production decisions remain separate.** Use the latest authorized observation window in the handoff. Reconcile the exact source, current bindings, settings, recovery evidence and operator authorization. After an approved infrastructure deployment, retain the binding and migration in the canonical configuration and all fallback builds. The old pre-binding configuration is unsuitable for rollback. Recheck that a signed-in client receives `live=false`, the live endpoint remains closed and a mixed-version purchase still syncs. Review monitoring separately before observing a restricted pilot. Keep live selection at zero until the protected pilot list is verified. Test a nonmember as well as a selected account. Qualify actual hibernation, lease renewal and sleep/resume on the deployed infrastructure before widening.
 
 ### 5. Activate each feature
 
@@ -150,7 +152,7 @@ Follow the [group sizes, checks and stop rules](README.md) and record each obser
 
 | Stage | Change | Before widening |
 |---|---|---|
-| Live hints | Independently deploy the `SYNC_LIVE` binding, `SyncLive` class and `sync-live-v1` migration if absent. Keep the binding after that deployment. Set an explicit `SYNC_LIVE_PERCENT` with `SYNC_LIVE_ENABLED=1`, `SYNC_LIVE_SHADOW=1`. Then exercise active delivery with shadow off. | Shadow send counts cannot prove delivery. Confirm edits arrive once on peers, reconnect after sleep and catch up over HTTP when hints are lost. |
+| Live hints | Verify the registered `SYNC_LIVE` binding and `sync-live-v1` migration. Keep the binding after that deployment. Set an explicit `SYNC_LIVE_PERCENT` with `SYNC_LIVE_ENABLED=1`, `SYNC_LIVE_SHADOW=1`. Then exercise active delivery with shadow off. | Shadow send counts cannot prove delivery. Confirm edits arrive once on peers, reconnect after sleep and catch up over HTTP when hints are lost. |
 | Faster saves | Set `SYNC_FAST_SAVES=1` with an explicit `SYNC_FAST_SAVES_PERCENT` inside the proven live cohort. An omitted percentage excludes everyone. Shadow mode suppresses faster saves. | Confirm no contention, growing queue, throttling or cost regression. Keep private format settings unchanged. |
 | New private features | Set `SYNC_EFFECTS_ENABLED=budget` and an explicit `SYNC_EFFECTS_PERCENT`. Enroll only accounts with compatible readers. Require a current reservation and backup at first incompatible edit of an existing synced budget. | Complete a real goal, each CD type and an ordinary edit with a 1.1.2 peer. Repeat a denial on an old PC and prove the next purchase reaches it. |
 | Sharing | After the extra sharing check passes, qualify the first private checkpoint. Open `SYNC_SHARED_WRITES_PAUSED=0`, `SYNC_SHARING_ENABLED=1`, an explicit `SYNC_SHARING_PERCENT` and `SYNC_ADMISSIONS_ENABLED=1` only with the pilot restrictions in force. | Verify actual member sync, roles, removals, recovery and private budget creation. Verify ineligible owners and guests stay protected, including after a device change. |

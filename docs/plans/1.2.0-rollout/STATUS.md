@@ -1,10 +1,10 @@
 # 1.2.0 release handoff
 
-**PRODUCTION · Desktop, Android and iOS released · Microsoft certification pending · 24-hour server observation in progress · New server features held**
+**PRODUCTION · Live sync and faster saves at 100% · Under observation through December 30 · Sharing and format upgrades held**
 
-Codex deployed the compatible server at **2026-12-28 21:50:40 UTC** with the owner's authorization. Production is on schema **0039**, Worker `a7baeec2` at 100% from `e7a12383`, policy `closed-120-20261228`. Observe through **2026-12-29 21:50:40 UTC** and allow for analytics delay. The owner authorized client distribution during observation. Leave all new server features and reviewer-only access closed until a separate decision.
+Production is on Worker `85917927`, revision `live-fast-120`, D1 schema **0039**. The owner ended the original observation early on December 29. The new window runs from **2026-12-29 13:43:36 UTC through 2026-12-30 13:43:36 UTC**. Verify final readbacks after **13:46:36 UTC** on December 30. Retain ordinary HTTP sync and all encrypted file holds. Sharing, private format upgrades, file conversion, recovery import, rollout telemetry and reviewer-only access remain closed.
 
-**Deployment warning** — The frozen client tags at `d361dd79` still contain a protocol 1 writer. Never deploy the server from those tags. The reconciled server source uses the deployed policy label by default. Leave Deploy site idle. Verify source, ledger, deployed version, settings and the restricted evidence in `reports/isolated-rollout-120/production/` before any follow-up. Never replay the migrations or synthetic purchases on resume.
+**Deployment warning** — The client tags at `d361dd79` still contain a protocol 1 writer. Older server revisions also lack the production `SyncLive` binding and `sync-live-v1` registration. Keep both entries in all deployments. The new configuration and handoff are local. Check the deployment source against the verified [configuration](../../../web/wrangler.jsonc) before any future deployment. Leave Deploy site idle. Never replay the migrations or synthetic purchases on resume.
 
 [Rollout sequence, percentages and decisions](README.md) · [Migration and recovery instructions](operations.md) · [General release procedure](../../../RELEASING.md)
 
@@ -22,8 +22,8 @@ Codex deployed the compatible server at **2026-12-28 21:50:40 UTC** with the own
 | Client and original Worker | Local tag `qualification/1.2.0-rc.1` at `d361dd79b6aec6aca2a2e23d2bb6efb50d260c2a` |
 | Frozen source tree | `c649caadf9047283576ed4d29cbbdcf875c93ae5` · 15 changed files matched qualification |
 | Upgrade references | 1.1.2 at `93c08dd8`, earlier snapshot baseline at `6353eee2` |
-| Guarded Worker and Admin | Deployed from `e7a1238382fa517d70d5f693e392bc041de9272f` through [0039](../../../web/migrations/0039_sync_rollout.sql) with the revision label `closed-120-20261228`. The reconciled [configuration](../../../web/wrangler.jsonc) includes that label. |
-| Recovery build | Rehearsed and pinned locally on 93c08dd8 with v1 retirement included. See restricted `preflight/packages/bundles.sha256`. Revalidate compatibility and all outstanding writes before any use. Do not deploy the old unpatched Worker or reverse schema changes. |
+| Guarded Worker and Admin | The module matches the guarded server from `e7a12383` byte for byte. The December 29 rollout used the same module, the registered live class, revision `live-fast-120`, schema [0039](../../../web/migrations/0039_sync_rollout.sql) and unchanged static assets. |
+| Recovery build | Use the [verified rollback configurations](operations.md#prepare-the-live-service-in-isolation) with the same module and binding. First restore normal save timing. For a delivery incident also close live access. The older `93c08dd8` rehearsal predates the class registration and cannot be deployed as it stands. Never reverse schema changes or restore over newer writes. |
 | Client qualification | Mac, Android emulator and iPhone simulator. 108 local sync scenarios. Physical phone and Windows and Linux package verification remain separate. |
 | Server qualification | 624 web tests in 24 files, TypeScript and Admin syntax checks passed. Tested the real Admin panel code in a local DOM with synthetic records, disabled monitoring, pending age, safe text rendering, policy changes and unavailable metrics. |
 | Integration before protocol 1 retirement | 99 passing scenarios on Mac against isolated Workers. 10 mixed and upgrade cases, 8 first-use cases each with 1.1.1 and 1.1.2, 39 sharing cases with live delivery and 34 HTTP-only. These runs use service binaries, including older snapshot and pre-reservation fixtures. |
@@ -44,9 +44,9 @@ Earlier local supporting evidence, if retained, is in `reports/qualify-120-andro
 | Protocol 1 shutdown | Live | HTTP 426 verified. Zero unmigrated keys and budgets before and after the switch. [Recovery instructions](operations.md#retire-protocol-1-with-the-compatible-server) |
 | Isolated rehearsal | Passed locally | Synthetic 0036 → 0039, separate 0021 bridge checks, interrupted DDL, continuous writes and encrypted restore. |
 | Production inventory and protection | Verified at cutover | Protected recovery bookmarks and file inventory held locally. Never restore a bookmark over live writes during diagnosis. |
-| Compatible deployment | Live, under observation | Migrations, closed settings, mixed-version edits and lost-response recovery passed. Await the full day, cleanup evidence and final integrity check. |
+| Compatible deployment | Superseded after a partial window | The current live deployment has its own full-day observation, cleanup checks and final integrity readback. |
 | Store review and distribution | Direct desktop and both mobile apps released | Microsoft accepted the submission. Confirm certification and availability separately. |
-| Adoption and feature rollout | On hold | Baseline counts, pilot evidence and a separate decision for each expansion |
+| Adoption and feature rollout | Live sync and faster saves enabled | Other server features require separate decisions. Client adoption remains unmeasured. |
 
 | Distribution channel | Artifact and version | Submitted or draft | Hold and approval | Public version and tested upgrade |
 |---|---|---|---|---|
@@ -57,8 +57,8 @@ Earlier local supporting evidence, if retained, is in `reports/qualify-120-andro
 
 | Feature | Last verified live setting | Eligible / selected / offered / used | Next step |
 |---|---|---|---|
-| Live hints | Off | Unmeasured in production | [Local rehearsal passed](operations.md#prepare-the-live-service-in-isolation). Finish observation and review the separate infrastructure deployment. |
-| Faster saves | Off | Unmeasured | Verify pacing inside live group |
+| Live hints | Enabled at 100%, shadow off, pilot restriction removed | Two synthetic builds verified. Real client coverage unknown. | Observe connection failures, fallback, cleanup and resource use. |
+| Faster saves | Enabled at 100% within live | Synthetic timing verified. Real client coverage unknown. | Observe commits, throttling, receipt errors and outstanding work. |
 | Private format upgrades | Off including reviewer override | No new grants at cutover | Keep closed pending separate decision |
 | Shared budgets | Off including reviewer override, admissions closed, shared writes paused | No active memberships at cutover | Preserve reviewer sign-in and existing private data. Reassess review access separately. |
 | Protocol 1 HTTP retirement | Live | Zero unmigrated keys and budgets after drain | Preserve 426 on every deployment and keep recovery import closed. |
@@ -175,6 +175,26 @@ The server type check, 624 server tests and three configuration checks passed. L
 With normal save timing, 12 isolated edits reached both peers in 2,139 ms median and 2,154 ms p95. Measured from the commit response, median was 85 ms and p95 was 96 ms. These are loopback engine measurements. The shadow and disabled trials simulated the host's 30-second HTTP timer. Real mobile suspension, network timing, lease renewal and hosted hibernation still need verification. No customer data was used for these trials. Local evidence is under `reports/live-prep-120/` including `verified/checksums.txt`, `final-*.log` and `early-live.log`.
 
 Next owner decision follows the original observation deadline and final readback. Consider only the infrastructure registration with zero exposure first. A pilot, telemetry and active delivery each require a later decision.
+
+### 2026-12-29 13:13 UTC · Production · Live sync rollout authorized
+
+The owner instructed Codex to begin now, start a fresh observation window and extend live sync and faster saves to all users after production test accounts pass. Start with the infrastructure alone. Check the restricted synthetic account before opening delivery and verify delivery before opening faster saves. Keep HTTP fallback, schema, storage and unrelated policy unchanged. Stop expansion if any gate fails. After registration every recovery configuration must retain the live binding and class migration. A new 24-hour observation starts at the last policy change.
+
+The previous observation is partial. Through 13:04 UTC it recorded 137 successful HTTP commits including the initial tests, no observed 5xx or Worker errors and four client disconnects on sync paths. The one-hour sample was late. Gaps between samples were 22:35–22:58 UTC on December 28, 08:06–09:00 UTC and 10:06–10:52 UTC on December 29. Later traffic summaries cannot reconstruct point-in-time database state. The hourly cleanup counters continued even when external reporting was rate limited. Restricted baseline evidence remains in `reports/isolated-rollout-120/production/watch/`.
+
+Before the change Codex matched the live module and the pinned assets, checked the 0039 ledger, receipts, storage inventory and recovery bookmark and verified both isolated 1.1.2 and 1.2.0 profiles against the same synthetic budget. The new evidence directory is `reports/live-rollout-120/`. Do not repeat synthetic edits on resume.
+
+### 2026-12-29 13:13–13:46 UTC · Production · Live delivery and faster saves enabled
+
+Codex registered `SyncLive` on `61ef46b4` with zero exposure at 13:13 UTC. No D1 changes or static asset changes. The two test profiles exchanged ordinary HTTP edits in both directions. Restricted shadow `3449a387` delivered a signal without applying the edit until HTTP repair. Active pilot `1348d521` delivered in both directions, recovered a missed change over HTTP and delivered again after reconnect. The fast-save pilot on `6ce1b2db` passed. Codex restored ordinary save timing under the restriction on `cbba38f6`. Both clients renewed their 15-minute leases after idle and received the next edit once.
+
+Under the owner's instruction to reach all users, Codex removed the temporary restriction at 13:39:18 UTC on `d3e96561` with live delivery at 100% and fast saves off. The first management read timed out. Two independent readbacks confirmed the actual policy before proceeding. At 13:43:35 UTC `85917927` opened faster saves at 100%. Both controls are offered to all compatible sync clients on their next settings refresh. There is no remaining pilot list. No automatic budget conversion or change to the writer was needed. The owner selected full exposure after synthetic checks instead of percentage cohorts.
+
+Both public steps passed on a dedicated synthetic account with production HTTP and live connections relayed to two local Rust services running the qualified 1.1.2 and 1.2.0 engines. The verified edit set grew from 30 to 46 across all stages. Both profiles agreed on all IDs, balances, import markers and zero pending edits. The two public live-only transfers reached the peer in 5.80 and 5.82 seconds. With faster saves three transfers took 4.30–4.90 seconds with a median of 4.41 seconds. These measure service visibility on one connection. They cannot establish population latency, device uptake or battery impact. Physical mobile suspension and operating system background behavior were not measured in this deployment. During restricted changes two early flag checks disagreed while versions propagated and two connection attempts failed before edits. Fresh reads confirmed the expected settings before testing continued.
+
+Verified the cloud configuration, module, policy, database ledger, recovery point, receipt and reference checks. The encrypted inventory reconciled again after the final transfers. The first new observation returned HTTP 426 for retired sync, no open stages and no integrity alerts. Locally, 624 Worker tests, type checking and four configuration tests passed. Two isolated 19-case checks with 1.1.1 and 1.1.2 peers passed, including pending edits during withdrawal of faster saves and then live delivery. The normal-save and fully disabled recovery configurations match the exercised deployments.
+
+**Next operator** — Codex monitors read-only on this Mac. Run `node reports/live-rollout-120/watch/follow.mjs status`. Use `check` for a stale or incomplete observation and `follow` only if that observer stopped before its deadline. See the restricted `reports/live-rollout-120/README.md` for evidence and final readback instructions. The previous observer has stopped. Do not restart it. The owner must authorize any further rollout, deployment, publication or recovery action.
 
 ### Entry template
 

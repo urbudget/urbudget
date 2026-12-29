@@ -32,13 +32,16 @@ const batch = process.argv.includes("--batch");
 const slow = process.argv.includes("--slow-saves");
 const repairMode = process.argv.includes("--shadow") ? "shadow" : process.argv.includes("--live-off") ? "off" : undefined;
 const liveRollout = process.argv.includes("--live-rollout");
+const fastSaves = process.argv.includes("--fast-saves");
+if (fastSaves) assert.ok(liveRollout && process.argv.includes("--live") && !slow,
+  "Use --fast-saves with --live-rollout --live on the isolated Worker.");
 if (liveRollout) {
   assert.ok(!process.env.URBUDGET_QA_URL && !sharing && !profile && !batch && !beforeTurns &&
     [ "--live", "--shadow", "--live-off" ].filter(flag => process.argv.includes(flag)).length === 1,
     "Use --live-rollout with one local live, shadow or live-off test.");
 }
 if (repairMode || batch || process.argv.includes("--preflight")) assert.ok(!process.env.URBUDGET_QA_URL, "Repair tests must control their own local Worker.");
-const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ sharing, legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow, liveRollout });
+const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ sharing, legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow, liveRollout, fastSaves });
 const binary = (sharing || liveRollout) && process.env.SYNC_QA_LOCAL_BINARY ? resolve(process.env.SYNC_QA_LOCAL_BINARY) : profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
   : resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
 let passphrase = "correct horse battery staple";
@@ -493,7 +496,7 @@ try {
   } else if (process.argv.includes("--live") || repairMode || batch) {
     if (liveRollout) await test("the pilot policy leaves all other feature gates closed", async () => {
       for (const d of devices) assert.deepEqual(d.fault.switches, {
-        live: repairMode !== "off", fastSaves:false, sharedWritesPaused:true, canSponsor:false,
+        live: repairMode !== "off", fastSaves, sharedWritesPaused:true, canSponsor:false,
         effects:false, convertLegacy:false, budgetUpgrades:0,
       }, d.name);
     });
@@ -735,6 +738,23 @@ try {
       await Promise.all(listeners);
     }
     if (failures.length) throw failures[0];
+    if (fastSaves) await test("restoring normal save timing preserves a pending edit and live access", async () => {
+      c.fault.offline = true;
+      await edit(c, plan => plan.transactions.push(transaction("pending-fast-save")));
+      assert.ok((await entry(c, a.remote)).pending);
+      await c.restart();
+      await local.restart(trial(local.accountId, "active"));
+      c.fault.offline = false;
+      await c.call("sync_setup", {passphrase});
+      for (const d of [c,b,a]) {
+        await wake(d);
+        assert.equal(d.fault.switches.live, true);
+        assert.equal(d.fault.switches.fastSaves, false);
+      }
+      const after = await equalBudgets(a.remote);
+      assert.equal(after.transactions.filter(t => t.id === "pending-fast-save").length, 1);
+      assert.ok(!(await entry(c, a.remote)).pending);
+    });
     if (liveRollout && !repairMode) await test("withdrawing live keeps offline edits across a client and Worker restart", async () => {
       // Use the same D1, R2, registrations and client journals at each step.
       // First restrict enrollment to another account, then disable the channel.

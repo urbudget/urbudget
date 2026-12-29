@@ -849,8 +849,8 @@ migration while retaining the five-minute cadence for legacy clients.
 
 ### Enablement and rollback
 
-Both flags default to `"0"` in `wrangler.jsonc` and `"1"` in the isolated local
-configuration. Stage the binding and class first. Verify upgrades, hibernation,
+See the [release handoff](../docs/plans/1.2.0-rollout/STATUS.md) for the effective policy.
+Keep the registered binding and class in every recovery deployment. Verify upgrades, hibernation,
 lease renewal, receipt replay and disabled-channel recovery. For an observation
 run set `SYNC_LIVE_ENABLED=1`, `SYNC_LIVE_SHADOW=1` and `SYNC_FAST_SAVES=0`.
 The Worker sends `shadow-ready` and `shadow-changed`. These have no scheduling
@@ -890,8 +890,8 @@ active draft and revision guard. Existing clients ignore the new fields.
 Disable fast saves first for upload pressure. Disable live upgrades and delivery
 for connection problems. Clients learn the flags on HTTP catch-up. Retain the
 Durable Object registration, SQL journal, pending operations and receipts.
-Keep v1 migration enabled independently. Production rollout still needs
-staging evidence for real devices, connection cost and battery impact.
+Keep the retired v1 sync paths returning HTTP 426. The separate recovery
+import stays closed. Check real device behavior, connection cost and battery impact separately.
 
 ### Budget identity and personal access
 
