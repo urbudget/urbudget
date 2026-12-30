@@ -1,14 +1,19 @@
 # UrBudget 1.2.1 handoff
 
-**30 December 2026 · Optional reporting and 1.2.1 release authorized**
+**30 December 2026 · Desktop published, store submissions received**
 
-The owner subsequently authorized publishing the notice and store disclosures, enabling opt-in reporting, pushing main and submitting 1.2.1 for automatic release. The live sync Worker and its monitoring remain separate. See [the reporting handoff](HOSTED.md). Confirm the actual channel states before any retry.
+Release source is `3981a59d` on main, including the five Opus changes. The local iOS archive used `c25656fc`. Only the website notices and documentation changed between those commits. Check the existing submissions before any retry.
 
-Local commits `10884a03` and `c998514a` include the five additional Opus changes and 1.2.1. Automatic approval review blocked the push before execution. The Apple version draft was prepared before the hold, with 16 localized notes and automatic release selected. The open page showed **Prepare for Submission** on final inspection. No 1.2.1 build was uploaded, submitted or published. No signing tags were created. Recheck the build number and release setting when authorized.
+| Channel | Verified at submission |
+| --- | --- |
+| Apple | 1.2.1 (25) Waiting for Review, automatic release, 16 localized notes. App Privacy published with usage and diagnostic disclosures. |
+| Google Play | 1002001 (1.2.1) and Data safety in review. Full production rollout, managed publishing off, 17 localized notes. |
+| Desktop | [Published release](https://github.com/urbudget/urbudget/releases/tag/desktop-v1.2.1). Public downloads and digests matched on Windows, universal macOS, Linux AppImage and Debian. Updater signatures verified. |
+| Microsoft | [Store submission](https://github.com/urbudget/urbudget/actions/runs/52762340127) committed. The [first status check](https://github.com/urbudget/urbudget/actions/runs/52763139389) showed 1.2.1.0 uploaded, in preprocessing. The package requested the same full-trust capability as 1.2.0. |
 
-The service passed local and hosted synthetic tests. By default release builds hide the controls and bypass reporting. The existing daily count is unchanged. Verify that signed clients expose both opt-ins, work with both off and use the approved disclosures. Changing a server flag cannot add a capability excluded during packaging.
+[Hosted opt-in reporting](HOSTED.md) and the privacy pages are live. Both new choices begin off. The daily count, sync deployment and sync rollout settings are unchanged.
 
-Based on local main at `8369743d`. The working tree includes desktop, Android and iOS version 1.2.1. Android uses 1002001. Assign a fresh iOS build number at packaging. The starting revision already includes the Opus interface work and whole-unit currency entry changes. The local qualification below preceded store preparation. The existing monitor has its own handoff.
+**Release validation.** Windows and Mac passed the sync suite. Linux used current code with the compatibility flag, which still announced 1.2.1. Both failed tests reproduced with that client and passed locally over both HTTP and WebSockets with the actual 1.1.2 source. The workflow now pins that release. The first iOS Simulator run saw an extra process-wide preferences key during a search test. Its query-content check passed. Fifty isolated Swift repetitions preserved all keys and values. Check the [latest simulator run](https://github.com/urbudget/urbudget/actions/runs/52755416402) for the full-suite result.
 
 ## What users get
 
@@ -84,7 +89,7 @@ node --test scripts/versions.test.mjs scripts/strings.test.mjs docs/plans/1.2.0-
 
 For the mixed runs, use the isolated local harness in [sync-v2-checks](../../../web/scripts/sync-v2-checks.mjs) and [sync-v2-instances](../../../web/scripts/sync-v2-instances.mjs). Set `SYNC_QA_JOURNAL_PEER` to the other qualified reader. Reserve `SYNC_QA_PREVIOUS` for the older fixture that lacks the upload journal. Logs and invocation details are under the local ignored directory `reports/qa-121`.
 
-## Release decision and remaining work
+## Qualification checklist before submission
 
 **Initial qualification before release authorization.** See [the deployment record](HOSTED.md) for current switches, qualification results and operational checks.
 
@@ -92,5 +97,5 @@ For the mixed runs, use the isolated local harness in [sync-v2-checks](../../../
 2. Exercise signed upgrades and downgrades on actual Mac, Windows direct and Store, Linux, iPhone and both Fold screens. Verify permission wording, screen readers, RTL, restored copies, widgets, process death, low disk and background transitions. No native Windows or Linux execution or physical phone walkthrough was done in this pass.
 3. Review the local [privacy notice](../../../web/public/privacy/index.html), generated app copy, store disclosures, backup exclusions and sensitive feature list. The local restore and withdrawal tests passed. Hosted tests used synthetic data and did not restore a live database.
 4. The independent reporting Worker, two D1 stores, three limits and restricted administrator list are provisioned. Monitor costs before public activation. At one summary per stream per day, 1,000 participating copies using both features daily would produce up to 2,000 new summaries per day in steady use, roughly 120,000 retained rows before indexes, retries, resets and withdrawal records.
-5. Packaging requires explicit `URBUDGET_REPORTS=1`. The separate server switches are `REPORT_COLLECT` and `REPORT_UPLOAD`. No enablement was performed. Keeping upload off rejects new summaries. Turning collection off also stops the next lease renewal and clears unsent counts when the client receives that policy. Keep deletion, limits and expiry available throughout any pause. The local queue drops days older than seven on access and limits the stored document to 256 KiB. Server cleanup removes product data at 90 days and diagnostics at 30. Withdrawal references expire after roughly 100 days.
+5. Packaging requires explicit `URBUDGET_REPORTS=1`. The separate server switches are `REPORT_COLLECT` and `REPORT_UPLOAD`. Both were off during initial qualification. Keeping upload off rejects new summaries. Turning collection off also stops the next lease renewal and clears unsent counts when the client receives that policy. Keep deletion, limits and expiry available throughout any pause. The local queue drops days older than seven on access and limits the stored document to 256 KiB. Server cleanup removes product data at 90 days and diagnostics at 30. Withdrawal references expire after roughly 100 days.
 6. Follow-up measurements include time pending sync, frame stalls, platform crash dashboards, detailed SMS and assistant choices, role-specific funnels and longer retention cohorts. A future reader requires explicit version review on both the sync and reporting paths.

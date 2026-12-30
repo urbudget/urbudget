@@ -41,6 +41,8 @@ export function summarize(app, submission, status, id, expectedVersion) {
   return {
     checkedAt: new Date().toISOString(), applicationId: APP_ID, submissionId: id, expectedVersion,
     status: status.status, submissionStatus: statusName(submission.status),
+    targetPublishMode: ['Immediate', 'Manual', 'SpecificDate'].includes(submission.targetPublishMode)
+      ? submission.targetPublishMode : 'Unknown',
     lastPublishedApplicationSubmission: lastPublished, pendingApplicationSubmission: pending,
     packages, expectedVersionPresent, publishedExpectedVersion, fullyRolledOut,
     available: publishedExpectedVersion && fullyRolledOut,
@@ -88,6 +90,7 @@ export function summaryMarkdown(result) {
   return `## Microsoft Store submission status\n\n` +
     `Application: ${result.applicationId}\n\nSubmission: ${result.submissionId}\n\n` +
     `Status: **${result.status}**\n\nExpected package: **${result.expectedVersion}** (${result.expectedVersionPresent ? 'present' : 'not confirmed'})\n\n` +
+    `Publish mode: **${result.targetPublishMode}**\n\n` +
     `Last published submission: ${result.lastPublishedApplicationSubmission ?? 'none'}\n\nPending submission: ${result.pendingApplicationSubmission ?? 'none'}\n\n` +
     `Published with this version: **${result.publishedExpectedVersion ? 'yes' : 'no'}**\n\nFully rolled out: **${result.fullyRolledOut ? 'yes' : 'no'}**\n\n` +
     `Availability confirmed: **${result.available ? 'yes' : 'no'}**\n\n` +

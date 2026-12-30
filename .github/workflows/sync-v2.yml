@@ -197,7 +197,16 @@ jobs:
           ref: 58125b25d86819a9f231e53f916ece651d479ad8
           path: .qa/december
           persist-credentials: false
-      - name: Build both older clients and upgrade queued edits and conflicts
+      # The server checks the reported release as well as the resource capability.
+      # Building today's sources with compatibility-release still reports today's version.
+      - name: Check out the released 1.1.2 compatibility client
+        if: runner.os == 'Linux'
+        uses: actions/checkout@v4
+        with:
+          ref: 93c08dd8a2aa78640416ca99abd52aeb1103b987
+          path: .qa/compatibility
+          persist-credentials: false
+      - name: Build older clients and upgrade queued edits and conflicts
         if: runner.os == 'Linux'
         run: |
           for client in tagged december; do
@@ -208,13 +217,15 @@ jobs:
           node web/scripts/sync-v2-checks.mjs --only X02,FIELD-UPGRADE,MIXED,MIXED-LIFECYCLE,MIXED-IMPORT --old "$RUNNER_TEMP/tagged"
           # The older effects preview never advertised resource support. Build
           # the compatibility client separately to test both sides of that gate.
-          cargo build --locked --manifest-path crates/Cargo.toml --target-dir "$RUNNER_TEMP/qa-build" \
+          cargo build --locked --manifest-path .qa/compatibility/crates/Cargo.toml --target-dir "$RUNNER_TEMP/qa-build" \
             -p urbudget-services --example sync_qa --features keyring,compatibility-release
           cp "$RUNNER_TEMP/qa-build/debug/examples/sync_qa" "$RUNNER_TEMP/compatibility"
-          echo "SYNC_QA_COMPAT_BINARY=$RUNNER_TEMP/compatibility" >> "$GITHUB_ENV"
-          echo "SYNC_QA_TAGGED=$RUNNER_TEMP/tagged" >> "$GITHUB_ENV"
-          echo "SYNC_QA_RELEASED=$RUNNER_TEMP/december" >> "$GITHUB_ENV"
-          echo "URBUDGET_OLD_QA=$RUNNER_TEMP/tagged" >> "$GITHUB_ENV"
+          {
+            echo "SYNC_QA_COMPAT_BINARY=$RUNNER_TEMP/compatibility"
+            echo "SYNC_QA_TAGGED=$RUNNER_TEMP/tagged"
+            echo "SYNC_QA_RELEASED=$RUNNER_TEMP/december"
+            echo "URBUDGET_OLD_QA=$RUNNER_TEMP/tagged"
+          } >> "$GITHUB_ENV"
       - name: Verify shared budgets with HTTP repair and automatic WebSocket delivery
         run: |
           node scripts/sync-v2-instances.mjs --sharing --live-off

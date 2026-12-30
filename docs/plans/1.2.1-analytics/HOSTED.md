@@ -1,8 +1,12 @@
 # Optional reporting service
 
-**30 December 2026 · Initial verification while paused · 1.2.1 rollout authorized**
+**30 December 2026 · Opt-in reporting enabled for 1.2.1**
 
-After verification the owner authorized publishing the notices, enabling both opt-in paths, pushing main and submitting all three builds for automatic release. Keep the separate 1.2.0 sync service and its observation unchanged. The following evidence predates activation.
+Both choices start off. The owner authorized activation after the checks below. The [public policy](https://urbudget.app/api/v1/reports/v1/policy) returned `collect: true` and `upload: true` on reporting Worker `9825adaa-c357-4a54-8909-ccf802cb8ec6`. A synthetic diagnostic was retried, deleted and retried again. No test report remained. The erasure log and applied checkpoint both reached 3.
+
+The [notice](https://urbudget.app/privacy/) and [app notice](https://urbudget.app/privacy/app/#optional-reports) matched the checked-in pages. A separate static Worker, `urbudget-privacy` version `b40aeb5b-494b-4fe1-a2d9-1e1bf329a219`, serves `/privacy` and `/privacy/*`. Update that Worker for future edits until both routes return to the site. Verify both URLs before retiring it. The sync Worker and its monitoring were unchanged.
+
+The Android and desktop builds used `REPORTING_RELEASE=1.2.1` and the local iOS archive used `URBUDGET_REPORTS=1`. See the [submission record](STATUS.md) before retrying any store work. The initial checks below describe the earlier paused configuration.
 
 ## Initial hosted checks
 
@@ -28,7 +32,7 @@ The native loopback test used the real Rust service with a synthetic budget, loc
 - A withdrawal commits its reference to the independent log before the summary transaction removes matching rows, writes a retry fence and advances the cursor. Recovery replays up to 32 records per pass. Intake and aggregate queries wait on a backlog or a cursor ahead of the log. Check the summary cursor against the log head, verify cleanup and confirm a deleted synthetic record stays absent after redelivery before reopening. Retention is 90 days for usage and 30 days for diagnostics. Withdrawal references remain for about 100 days. Avoid restoring stale snapshots beyond this window.
 - Avoid raw report exports or request-body logs. Inspect counts, response statuses and checkpoint totals. The dashboard intentionally lags real time and suppresses small groups. Use synthetic tests and policy for immediate readiness checks.
 
-## Checklist at the start of release
+## Original checklist before activation
 
 1. Review the [notice](../../../web/public/privacy/index.html) and [app copy](../../../web/public/privacy/app/index.html). Both remain local. Before enabling data collection, publish the approved notice, verify that opt-in is off by default on clean and upgraded installs, and review store declarations for the actual signed build. No store declarations changed during provisioning.
 2. Review the new fields against [Apple App Privacy](https://developer.apple.com/app-store/app-privacy-details/), including Product Interaction, Performance Data and Other Diagnostic Data for analytics. Assess the rotating installation ID and linkage separately. For [Google Play Data safety](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en), check optional app interactions, diagnostics and app-level identifiers for analytics. For [Microsoft Store properties](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/enter-app-properties), recheck information collection and the public privacy URL. These are review notes for this change. Review the complete app when filing.

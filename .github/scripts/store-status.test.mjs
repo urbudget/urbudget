@@ -20,6 +20,16 @@ test('availability requires published status, exact last-published submission, a
   ]) assert.equal(summarize(a, s, st, id, version).available, false);
 });
 
+test('only recognized publish modes are reported, independently of certification or rollout', () => {
+  for (const mode of ['Immediate', 'Manual', 'SpecificDate', undefined, 'private metadata']) {
+    const result = summarize(app, { ...submission, targetPublishMode: mode }, { status: 'Certification' }, id, version);
+    const expected = !mode || mode === 'private metadata' ? 'Unknown' : mode;
+    assert.equal(result.targetPublishMode, expected);
+    assert.ok(summaryMarkdown(result).includes(`Publish mode: **${expected}**`));
+    assert.equal(result.available, false);
+  }
+});
+
 test('wrong app/submission and imprecise or malformed identifiers are rejected', () => {
   assert.throws(() => summarize({ ...app, id: 'OTHERAPP' }, submission, status, id, version), /application/);
   assert.throws(() => summarize(app, { ...submission, id: '123' }, status, id, version), /submission/);
