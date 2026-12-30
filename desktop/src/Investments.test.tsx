@@ -289,6 +289,12 @@ it("says what a statement that leaves sections out costs the page", async () => 
   const notice = (await screen.findByText(/^Your Flex Query leaves some sections out/)).closest("div")!;
   // One line for each section that changes what is shown; the account's own details don't.
   expect(within(notice).getAllByRole("listitem").map((li) => li.textContent!.split(":")[0])).toEqual(["Open Positions", "Transfers"]);
+  // One section alone finishes the sentence, with no list of one.
+  cleanup();
+  engine.page = { ...brokerPage(), missing: ["Transfers"] };
+  render(<Header start={budget()} />);
+  const single = await screen.findByText(/^Your Flex Query leaves some sections out.*missing: Transfers:/);
+  expect(within(single.closest("div")!).queryByRole("list")).toBeNull();
 });
 
 it("filters the cash and accrued rows along with positions, with one list per grouping", async () => {

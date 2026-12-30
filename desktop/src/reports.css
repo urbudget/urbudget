@@ -56,7 +56,7 @@
 .page-scroll.fill > .reports-page {
   overflow: hidden;
   padding: 0;
-  container-type: inline-size;
+  container: reports / inline-size;
 }
 /* Out of sight under a page opened from a report, kept as it was to come back to. */
 .reports-page[hidden] {
@@ -675,6 +675,8 @@
 /* Tables grow with the page and their headers stick to the top of the report. A table too wide
    for its panel scrolls in its own box instead (ReportTable sets "scrolls"), about a window tall. */
 .report-table {
+  /* Its columns share its width (useReportColumns). */
+  container-type: inline-size;
   margin-top: 12px;
 }
 .report-table + .help {
@@ -1805,7 +1807,7 @@ rect.heat-cell.selectable {
 }
 /* Too narrow for the two charts beside the statement (the report's own width, sidebar or not):
    each section's bar stands in for them, under its name. */
-@container (max-width: 720px) {
+@container reports (max-width: 720px) {
   .report-pair.sheet-charts {
     display: none;
   }

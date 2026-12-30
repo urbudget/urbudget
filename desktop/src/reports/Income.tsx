@@ -20,6 +20,7 @@ import {
   share,
   signed,
   sum,
+  headingWidth,
   useReportColumns,
   type Scope,
 } from "./shared";
@@ -65,7 +66,6 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
         <strong>{money(sum(values))}</strong>
       </td>
       <td className="num">{money(average)}</td>
-      <td aria-hidden />
     </>
   );
   return (
@@ -153,11 +153,10 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
                 ))}
                 <th className="num">{t("Total")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Average")}{table.grip("value", "amount")}</th>
-                <th aria-hidden />
               </tr>
             </thead>
             <tbody>
-              <SectionRow title={t("Income")} columns={months.length + 4} />
+              <SectionRow title={t("Income")} columns={months.length + 3} />
               {sources.map(([payee]) => (
                 <tr key={`in-${payee}`}>
                   <td><button className="link-button" onClick={() => scope.show({title:payee || t("No payee"), payee,income:true, ...(month ? {from:firstDay(month.month),to:lastDay(month.month)} : {})})}>{payee || t("No payee")}</button></td>
@@ -172,7 +171,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
                   true,
                 )}
               </tr>
-              <SectionRow title={t("Spending")} columns={months.length + 4} />
+              <SectionRow title={t("Spending")} columns={months.length + 3} />
               {groupRows.map((g) => {
                 const expanded = open.has(g.group);
                 return [
@@ -227,7 +226,6 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
                   <strong>{data.surplusRate === null ? "—" : rateText(data.surplusRate)}</strong>
                 </td>
                 <td className="num" />
-                <td aria-hidden />
               </tr>
             </tbody>
           </table>
@@ -263,7 +261,7 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
     ...parts.flatMap((p) => (p.slot === null ? [] : [{ key: p.key, label: p.key || t("No payee"), color: SERIES(p.slot), values: p.months }])),
     ...(other ? [{ key: "__other", label: t("Other sources"), color: OTHER, values: other.months }] : []),
   ];
-  const table = useReportColumns("income-sources", 4, 200);
+  const table = useReportColumns("income-sources", 4, 200, Math.max(112, headingWidth(t("Monthly Average"))));
   const top = data.biggestSource === null ? undefined
     : { label: data.biggestSource || t("No payee"), value: data.incomeSources[data.biggestSource] ?? 0 };
   return (
@@ -327,7 +325,6 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
                 <th className="num">{t("Monthly Average")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Share")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Months")}{table.grip("value", "amount")}</th>
-                <th aria-hidden />
               </tr>
             </thead>
             <tbody>
@@ -346,7 +343,6 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
                   <td className="num">{money(data.averages.incomeSources[s.key] ?? 0)}</td>
                   <td className="num">{s.value > 0 ? share(s.value, total) : "—"}</td>
                   <td className="num">{data.months.filter((m) => (m.incomeSources[s.key] ?? 0) !== 0).length}</td>
-                  <td aria-hidden />
                 </tr>
               ))}
             </tbody>
@@ -378,7 +374,8 @@ export function CashFlow({ scope }: { scope: Scope }) {
   const cumulative = data.months.map((m) => m.runningNetFlow);
   const totalIn = data.inflow,
     totalOut = data.outflow;
-  const table = useReportColumns("cash-flow", 4);
+  // Its longest heading is longer than its amounts, so it sets the columns' width.
+  const table = useReportColumns("cash-flow", 4, undefined, Math.max(112, headingWidth(t("Cumulative Net Flow"))));
   return (
     <>
       <Tiles
@@ -433,7 +430,6 @@ export function CashFlow({ scope }: { scope: Scope }) {
                 <th className="num">{t("Out")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Net")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Cumulative Net Flow")}{table.grip("value", "amount")}</th>
-                <th aria-hidden />
               </tr>
             </thead>
             <tbody>
@@ -444,7 +440,6 @@ export function CashFlow({ scope }: { scope: Scope }) {
                   <td className="num">{money(outflow[i])}</td>
                   <td className={`num${net[i] < 0 ? " negative" : ""}`}>{money(net[i])}</td>
                   <td className="num">{money(cumulative[i])}</td>
-                  <td aria-hidden />
                 </tr>
               ))}
             </tbody>
@@ -455,7 +450,6 @@ export function CashFlow({ scope }: { scope: Scope }) {
                 <th className="num">{money(data.outflowPerMonth)}</th>
                 <th className="num">{money(data.netFlowPerMonth)}</th>
                 <th className="num" />
-                <th aria-hidden />
               </tr>
             </tfoot>
           </table>

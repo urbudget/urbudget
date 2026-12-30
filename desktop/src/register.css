@@ -67,7 +67,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  container: register-toolbar / inline-size;
 }
 .search {
   position: relative;
@@ -92,39 +91,27 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-/* A narrower toolbar keeps to one line by giving way in steps: the count goes; then Scheduled and
-   Filters show only their icons and counts; last, Add only its +. Their words stay for screen
-   readers. */
-@container register-toolbar (max-width: 999px) {
-  .register-toolbar .count {
-    display: none;
-  }
+/* A narrower toolbar keeps to one line by giving way in steps, each as soon as the words of the
+   language in use need it (useOneLine): the count goes; then Scheduled, Filters and Views show only
+   their icons and counts; then Add only its +; last, the search box narrows. The words stay for
+   screen readers. */
+.register-toolbar[data-tight="0"] .search {
+  flex-basis: 240px;
 }
-/* Approve all takes the count's room, rather than a line of its own: the rows are all it counts. */
-@container register-toolbar (max-width: 1179px) {
-  .register-toolbar .approve-all ~ .count {
-    display: none;
-  }
+.register-toolbar[data-tight="4"] .search {
+  flex-basis: 90px;
 }
-@container register-toolbar (max-width: 779px) {
-  :is(.schedules-button, .filters-button, .views-button) .toolbar-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+.register-toolbar:not([data-tight="0"]) .count {
+  display: none;
 }
-@container register-toolbar (max-width: 639px) {
-  .add-button .toolbar-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+.register-toolbar:is([data-tight="2"], [data-tight="3"], [data-tight="4"]) :is(.schedules-button, .filters-button, .views-button) .toolbar-label,
+.register-toolbar:is([data-tight="3"], [data-tight="4"]) .add-button .toolbar-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 /* The scroll area runs to the window edge (its scrollbar sits outside the table); the table
    inside fills it, like the budget table, with a header that sticks to the top. */

@@ -249,7 +249,6 @@ export function NetWorth({ scope }: { scope: Scope }) {
                   {table.grip("value", "amount")}
                 </th>
                 <th className="num">{t("Change")}{table.grip("value", "amount")}</th>
-                <th aria-hidden />
               </tr>
             </thead>
             <tbody>
@@ -268,7 +267,6 @@ export function NetWorth({ scope }: { scope: Scope }) {
                     <td className="num">{money(start)}</td>
                     <td className="num">{money(end)}</td>
                     <td className={`num ${end - start < 0 ? "negative" : ""}`}>{money(end - start)}</td>
-                    <td aria-hidden />
                   </tr>
                 );
               })}
@@ -279,7 +277,6 @@ export function NetWorth({ scope }: { scope: Scope }) {
                 <th className="num">{money(month ? startWorth : opening)}</th>
                 <th className="num">{money((month ?? last).netWorth)}</th>
                 <th className="num">{money(month ? month.netWorthChange : change)}</th>
-                <th aria-hidden />
               </tr>
             </tfoot>
           </table>
@@ -471,7 +468,6 @@ export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: 
       <td className="num">{money(end)}</td>
       <td className={`num ${start !== null && end - start < 0 ? "negative" : ""}`}>{amount(start === null ? null : end - start, why)}</td>
       <td className="num">{of === null || of <= 0 ? "" : share(end, of)}</td>
-      <td aria-hidden />
     </>
   );
   const row = (label: string, start: number, end: number, className: string) => (
@@ -482,7 +478,7 @@ export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: 
   );
   const part = (title: string, all: SectionTotal[], ls: SheetLine[], totalLabel: string, sums: { start: number; end: number }) => (
     <>
-      <SectionRow title={title} columns={6} />
+      <SectionRow title={title} columns={5} />
       {all.map((total) => {
           const section = total.section;
           const lines = inSection(ls, section);
@@ -523,7 +519,7 @@ export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: 
             ...(visible && folds
               ? [
                   <tr key={`${section}:fold`} className="child-line fold-line">
-                    <td colSpan={6}>
+                    <td colSpan={5}>
                       <button className="link-button" onClick={toggle}>
                         {open ? t("Show fewer") : t("Show all {count}", { count: holdings.length })}
                       </button>
@@ -550,7 +546,7 @@ export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: 
         })}
       {!ls.length && (
         <tr>
-          <td className="muted" colSpan={6}>
+          <td className="muted" colSpan={5}>
             {t("None")}
           </td>
         </tr>
@@ -640,7 +636,6 @@ export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: 
                 </th>
                 <th className="num">{t("Change")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Share")}{table.grip("value", "amount")}</th>
-                <th aria-hidden />
               </tr>
             </thead>
             <tbody>
@@ -649,7 +644,7 @@ export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: 
               {row(t("Net Worth"), net.start, net.end, "net-row")}
               {sheet.apart.length > 0 && (
                 <>
-                  <SectionRow title={t("Excluded From Net Worth")} columns={6} />
+                  <SectionRow title={t("Excluded From Net Worth")} columns={5} />
                   {/* Under their own heading, not a group's: rows of their own. */}
                   {sheet.apart.map((l) => (
                     <tr key={l.key}>
@@ -660,7 +655,6 @@ export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: 
                       <td className="num">{money(l.end)}</td>
                       <td className="num">{amount(l.start === null ? null : l.end - l.start)}</td>
                       <td className="num" />
-                      <td aria-hidden />
                     </tr>
                   ))}
                 </>
@@ -830,7 +824,6 @@ export function Balances({ scope }: { scope: Scope }) {
                 <th className="num">{t("Change")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Lowest")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Highest")}{table.grip("value", "amount")}</th>
-                <th aria-hidden />
               </tr>
             </thead>
             <tbody>
@@ -845,7 +838,6 @@ export function Balances({ scope }: { scope: Scope }) {
                   <td className={`num${s.change < 0 ? " negative" : ""}`}>{money(s.change)}</td>
                   <td className="num">{money(s.low)}</td>
                   <td className="num">{money(s.high)}</td>
-                  <td aria-hidden />
                 </tr>
               ))}
             </tbody>
@@ -912,7 +904,6 @@ export function AgeOfMoney({ scope }: { scope: Scope }) {
               <tr>
                 <th>{t("Month")}{table.grip("label", "Month")}</th>
                 <th className="num">{t("Days")}{table.grip("value", "Days")}</th>
-                <th aria-hidden />
               </tr>
             </thead>
             <tbody>
@@ -920,7 +911,6 @@ export function AgeOfMoney({ scope }: { scope: Scope }) {
                 <tr key={m} data-picked={point.selected === m}>
                   <td><button className="link-button" onClick={() => point.onSelect(m)}>{monthName(m, "short")}</button></td>
                   <td className="num">{values[i] ?? "—"}</td>
-                  <td aria-hidden />
                 </tr>
               ))}
             </tbody>

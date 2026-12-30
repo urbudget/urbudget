@@ -33,12 +33,12 @@ const tile = (label: string) =>
 /** A table row's cells as text, by its first cell. */
 const cells = (table: HTMLElement, label: string) => {
   const row = within(table).getAllByRole("row").find((r) => r.querySelector("td, th")?.textContent === label);
-  return row ? [...row.querySelectorAll("td, th")].slice(1, -1).map((cell) => cell.textContent) : null;
+  return row ? [...row.querySelectorAll("td, th")].slice(1).map((cell) => cell.textContent) : null;
 };
 /** A holding's row in a table: the line under its name, and its other cells. */
 const holding = (table: HTMLElement, name: string) => {
   const row = within(table).getAllByRole("row").find((r) => r.querySelector("td")?.firstChild?.textContent === name);
-  return row ? { line: row.querySelector(".sub-line")?.textContent ?? null, cells: [...row.querySelectorAll("td")].slice(1, -1).map((c) => c.textContent) } : null;
+  return row ? { line: row.querySelector(".sub-line")?.textContent ?? null, cells: [...row.querySelectorAll("td")].slice(1).map((c) => c.textContent) } : null;
 };
 const panel = (title: string) => screen.getByRole("heading", { level: 2, name: title }).closest("section")!;
 const reportTabs = () => within(screen.getByRole("tablist", { name: "Reports" })).getAllByRole("tab").map((tab) => tab.textContent);

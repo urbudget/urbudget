@@ -307,6 +307,10 @@ it("folds a section of nine holdings or more to six", () => {
   expandStatement();
   const shown = () => screen.getAllByRole("row").filter((r) => /^Share \d$/.test(r.querySelector("td")?.firstChild?.textContent ?? "")).length;
   expect(shown()).toBe(6);
+  // Every row, the one with "Show all" and the headings too, reaches both edges: no blank column is left over.
+  const table = screen.getByRole("columnheader", { name: /^Share/ }).closest("table")!;
+  expect(table.querySelectorAll("col")).toHaveLength(5);
+  expect(new Set([...table.rows].map((r) => [...r.cells].reduce((n, c) => n + c.colSpan, 0)))).toEqual(new Set([5]));
   fireEvent.click(screen.getByRole("button", { name: "Show all 10" }));
   expect(shown()).toBe(10);
   fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));

@@ -227,7 +227,6 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
                 <th className="num">{t("Gain")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("Return")}{table.grip("value", "amount")}</th>
                 <th className="num">{t("End")}{table.grip("value", "amount")}</th>
-                <th aria-hidden />
               </tr>
             </thead>
             <tbody>
@@ -249,7 +248,6 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
                   <td className={`num ${toned(a.gain) ?? ""}`}>{signed(a.gain)}</td>
                   <td className={`num ${toned(a.rate ?? 0) ?? ""}`}>{rate(a.rate)}</td>
                   <td className="num">{money(a.end)}</td>
-                  <td aria-hidden />
                 </tr>
               ))}
             </tbody>
@@ -261,7 +259,6 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
                 <th className="num">{signed(subtotal.gain)}</th>
                 <th className="num">{rate(subtotal.rate)}</th>
                 <th className="num">{money(subtotal.end)}</th>
-                <th aria-hidden />
               </tr>
             </tfoot>
           </table>
@@ -465,7 +462,6 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
                   <th className="num">{t("Weight")}{table.grip("value", "amount")}</th>
                   <th className="num">{t("Unrealized Gain")}{table.grip("value", "amount")}</th>
                   <th className="num">{t("Return on Cost")}{table.grip("value", "amount")}</th>
-                  <th aria-hidden />
                 </tr>
               </thead>
               <tbody>
@@ -484,7 +480,6 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
                       <td className="num">{positive > 0 && h.share > 0 ? part(h.share) : ""}</td>
                       <td className={`num ${toned(h.gain ?? 0) ?? ""}`}>{h.gain === null ? "" : signed(h.gain)}</td>
                       <td className={`num ${toned(h.gain ?? 0) ?? ""}`}>{h.rate === null ? "" : rate(h.rate)}</td>
-                      <td aria-hidden />
                     </tr>
                   );
                 })}
@@ -589,7 +584,6 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                   {other && <th className="num">{t("Other")}{months.grip("value", "amount")}</th>}
                   {monthly && <th className="num">{t("Trade Commissions")}{months.grip("value", "amount")}</th>}
                   <th className="num">{t("Net")}{months.grip("value", "amount")}</th>
-                  <th aria-hidden />
                 </tr>
               </thead>
               <tbody>
@@ -606,7 +600,6 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                       {other && <td className="num">{cell(m.other)}</td>}
                       {monthly && <td className="num">{m.commissions === null ? "—" : cell(m.commissions)}</td>}
                       <td className={`num ${toned(m.net) ?? ""}`}>{cell(m.net)}</td>
-                      <td aria-hidden />
                     </tr>
                   );
                 })}
@@ -621,7 +614,6 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                   {other && <th className="num">{cell(inc.other)}</th>}
                   {monthly && <th className="num">{cell(inc.commissionsByMonth ?? 0)}</th>}
                   <th className="num">{cell(net)}</th>
-                  <th aria-hidden />
                 </tr>
               </tfoot>
             </table>
@@ -640,7 +632,6 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                   <th className="num">{t("Dividends & Interest")}{accounts.grip("value", "amount")}</th>
                   <th className="num">{t("Fees, Tax & Commissions")}{accounts.grip("value", "amount")}</th>
                   <th className="num">{t("Net")}{accounts.grip("value", "amount")}</th>
-                  <th aria-hidden />
                 </tr>
               </thead>
               <tbody>
@@ -650,7 +641,6 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                     <td className="num">{cell(r.earned)}</td>
                     <td className="num">{cell(r.costs)}</td>
                     <td className={`num ${toned(r.net) ?? ""}`}>{cell(r.net)}</td>
-                    <td aria-hidden />
                   </tr>
                 ))}
               </tbody>
@@ -660,7 +650,6 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                   <th className="num">{cell(sum(rows.map(r => r.earned)))}</th>
                   <th className="num">{cell(sum(rows.map(r => r.costs)))}</th>
                   <th className="num">{cell(sum(rows.map(r => r.net)))}</th>
-                  <th aria-hidden />
                 </tr>
               </tfoot>
             </table>
@@ -686,7 +675,6 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                   <th>{t("Holding")}{holdings.grip("label", "Holding")}</th>
                   <th className="num">{t("Dividends")}{holdings.grip("value", "amount")}</th>
                   <th className="num">{t("Tax Withheld")}{holdings.grip("value", "amount")}</th>
-                  <th aria-hidden />
                 </tr>
               </thead>
               <tbody>
@@ -702,7 +690,6 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                     </td>
                     <td className="num">{cell(h.dividends)}</td>
                     <td className="num">{cell(h.tax)}</td>
-                    <td aria-hidden />
                   </tr>
                 ))}
               </tbody>

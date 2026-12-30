@@ -930,6 +930,14 @@ data class LinesModel(
     val span: ((Int, Int) -> List<Readout>)? = null,
 ) {
     val opening: Int get() = if (partial == keys.lastIndex && keys.size > 1) keys.lastIndex - 1 else keys.lastIndex
+
+    /** The figure to write at each line's end. Lines that end at the same point with the same figure share the first one's. */
+    val endFigures: List<String?> get() {
+        val lasts = series.map { line -> line.values.indexOfLast { it != null } }
+        return series.indices.map { k ->
+            endLabels.getOrNull(k)?.takeIf { text -> (0 until k).none { lasts[it] == lasts[k] && endLabels.getOrNull(it) == text } }
+        }
+    }
 }
 
 fun monthXTick(month: String): XTick? = runCatching { val m = YearMonth.parse(month); XTick(Money.monthName(m, short = true), Money.monthYear(m, short = true), m.year) }.getOrNull()

@@ -168,6 +168,7 @@ it("lists bills and income from the plan among the known transactions, with the 
   });
   const budget = { ...demoBudget(), currency: "USD" };
   budget.categories = [...budget.categories, { id: "rent", name: "Rent", group: "Bills", target: 20000 } as (typeof budget.categories)[number]];
+  budget.accounts = [...budget.accounts, { ...budget.accounts[0], id: "b1", name: "Joint savings" }];
   configureFormat(budget);
   read.mockResolvedValue(data);
   render(<Forecast budget={budget} accounts={new Set(["b1"])} inspect={vi.fn()} />);
@@ -176,6 +177,10 @@ it("lists bills and income from the plan among the known transactions, with the 
   expect(row("Income · expected")).toContain("$1,500.00");
   expect(row("Rent · target")).toContain("-$200.00");
   expect(row("Broker")).toContain("$670.00");
+  // A name too long for a narrow window is whole in its tooltip.
+  const [, , account, category] = screen.getByText("Gym").closest("tr")!.cells;
+  expect([account.textContent, account.title]).toEqual(["Joint savings", "Joint savings"]);
+  expect(category.title).toBe(category.textContent);
   const tile = (label: string) => screen.getByText(label, { selector: "dt" }).parentElement!.textContent;
   expect(tile("Lowest Balance")).toContain("$634.00");
   expect(tile("Known Cash Out")).toContain("$630.00");
@@ -269,9 +274,8 @@ it.each([true,false])("names a scheduled transfer relative to the selected side 
   const cell = screen.getByText("To: Auto Loan", { selector: "td" });
   expect(cell.getAttribute("title")).toMatch(/^To: Auto Loan · due /);
   expect(screen.queryByText("No payee")).toBeNull();
-  // Date, then the payee with no width of its own, then four value columns; no spare column after.
+  // The date and the two amounts keep a width of their own; the payee, account and category share
+  // the rest, by the panel's width, which there is none of here. No spare column after.
   const cols = [...container.querySelectorAll(".forecast-table col")].map((c) => (c as HTMLElement).style.width);
-  expect(cols).toHaveLength(6);
-  expect(cols[1]).toBe("");
-  expect(cols.filter((w) => !w)).toHaveLength(1);
+  expect(cols.map((w) => /^\d+px$/.test(w))).toEqual([true, false, false, false, true, true]);
 });

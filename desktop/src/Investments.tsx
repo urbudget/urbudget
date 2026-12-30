@@ -1544,29 +1544,36 @@ export function HoldingsHeader({
         />
       </div>
       <div className="holdings-body" inert={heldFigures || undefined} aria-busy={heldFigures || undefined}>
-      {lacking.length > 0 && (
+      {(lacking.length > 0 || fresh(review) > 0 || p.estimated.length > 0) && (
         <div className="notice holdings-notice">
-          <p>{t("Your Flex Query leaves some sections out, so parts of this page are missing:")}</p>
-          <ul>
-            {lacking.map((text) => (
-              <li key={text}>{text}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {fresh(review) > 0 && (
-        <p className="notice holdings-notice">
-          {t("Interactive Brokers lists money you moved in or out that isn't in your budget yet. It stands in the account as Money moved in or out until you review it; the gain already leaves it out.")}
-        </p>
-      )}
-      {p.estimated.length > 0 && (
-        <p className="notice holdings-notice">
-          {tn(
-            p.estimated.length,
-            "On {count} day the value jumped with no deposit or transfer listed, so that change is counted as money moved, not as a gain. Add the Transfers section to your Flex Query for exact figures.",
-            "On {count} days the value jumped with no deposit or transfer listed, so those changes are counted as money moved, not as gains. Add the Transfers section to your Flex Query for exact figures.",
+          {lacking.length > 0 && (
+            <p>
+              {t("Your Flex Query leaves some sections out, so parts of this page are missing:")}
+              {lacking.length === 1 && ` ${lacking[0]}`}
+            </p>
           )}
-        </p>
+          {lacking.length > 1 && (
+            <ul>
+              {lacking.map((text) => (
+                <li key={text}>{text}</li>
+              ))}
+            </ul>
+          )}
+          {fresh(review) > 0 && (
+            <p>
+              {t("Interactive Brokers lists money you moved in or out that isn't in your budget yet. It stands in the account as Money moved in or out until you review it; the gain already leaves it out.")}
+            </p>
+          )}
+          {p.estimated.length > 0 && (
+            <p>
+              {tn(
+                p.estimated.length,
+                "On {count} day the value jumped with no deposit or transfer listed, so that change is counted as money moved, not as a gain. Add the Transfers section to your Flex Query for exact figures.",
+                "On {count} days the value jumped with no deposit or transfer listed, so those changes are counted as money moved, not as gains. Add the Transfers section to your Flex Query for exact figures.",
+              )}
+            </p>
+          )}
+        </div>
       )}
       {p.estimated.length > 0 && (
         <details className="holdings-earned report-disclosure">

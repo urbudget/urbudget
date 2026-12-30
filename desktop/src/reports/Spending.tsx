@@ -336,11 +336,10 @@ function PayeeTable({ payees, total, onOpen }: { payees: PayeeSpending[]; total:
             <th className="num">{t("Share")}{table.grip("value", "amount")}</th>
             <th className="num">{t("Transactions")}{table.grip("value", "amount")}</th>
             <th className="num">{t("Average")}{table.grip("value", "amount")}</th>
-            <th aria-hidden />
           </tr>
         </thead>
         <tbody>
-          {rows.before > 0 && <tr aria-hidden className="spacer-row" style={{ height: rows.before }}><td colSpan={6} /></tr>}
+          {rows.before > 0 && <tr aria-hidden className="spacer-row" style={{ height: rows.before }}><td colSpan={5} /></tr>}
           {payees.slice(rows.start, rows.end).map((p, i) => (
             <tr key={p.name} aria-rowindex={rows.start + i + 2}>
               <td>
@@ -352,11 +351,10 @@ function PayeeTable({ payees, total, onOpen }: { payees: PayeeSpending[]; total:
               <td className="num">{share(p.amount, total)}</td>
               <td className="num">{p.count}</td>
               <td className="num">{money(p.average)}</td>
-              <td aria-hidden />
             </tr>
           ))}
-          {rows.after > 0 && <tr aria-hidden className="spacer-row" style={{ height: rows.after }}><td colSpan={6} /></tr>}
-          {!payees.length && <tr><td colSpan={6} className="muted">{t("No payees match.")}</td></tr>}
+          {rows.after > 0 && <tr aria-hidden className="spacer-row" style={{ height: rows.after }}><td colSpan={5} /></tr>}
+          {!payees.length && <tr><td colSpan={5} className="muted">{t("No payees match.")}</td></tr>}
         </tbody>
       </table>
     </div>
@@ -598,7 +596,6 @@ export function OverTime({ scope }: { scope: Scope }) {
                         </th>
                       ))}
                     <th className="num">{t("Total")}{table.grip("value", "amount")}</th>
-                    <th aria-hidden />
                   </tr>
                 </thead>
                 <tbody>
@@ -614,7 +611,6 @@ export function OverTime({ scope }: { scope: Scope }) {
                       <td className="num">
                         <strong>{money(m.spending)}</strong>
                       </td>
-                      <td aria-hidden />
                     </tr>
                   ))}
                 </tbody>
@@ -628,7 +624,6 @@ export function OverTime({ scope }: { scope: Scope }) {
                         </th>
                       ))}
                     <th className="num">{money(average)}</th>
-                    <th aria-hidden />
                   </tr>
                 </tfoot>
               </table>
@@ -727,7 +722,6 @@ export function SpendingCalendar({ scope }: { scope: Scope }) {
                   <th>{t("Date")}{table.grip("label", "Date")}</th>
                   <th>{t("Weekday")}{table.grip("value", "Weekday")}</th>
                   <th className="num">{t("Spent")}{table.grip("value", "amount")}</th>
-                  <th aria-hidden />
                 </tr>
               </thead>
               <tbody>
@@ -744,12 +738,11 @@ export function SpendingCalendar({ scope }: { scope: Scope }) {
                     </td>
                     <td>{weekdayName(new Date(`${d}T12:00:00`).getDay(), "short")}</td>
                     <td className="num">{money(amount)}</td>
-                    <td aria-hidden />
                   </tr>
                 ))}
                 {!busiest.length && (
                   <tr>
-                    <td colSpan={4} className="muted">
+                    <td colSpan={3} className="muted">
                       {t("No spending in these months.")}
                     </td>
                   </tr>

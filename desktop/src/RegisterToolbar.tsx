@@ -10,6 +10,7 @@ import { keyLabel } from "./platform";
 import type { Budget } from "./types";
 import type { LineQuery } from "./reports/TransactionsDialog";
 import { formatCount, msg, t, tc, tn } from "./i18n";
+import { useOneLine } from "./ui/oneLine";
 import { PrivateAmountInput } from "./ui/privacy";
 
 export type Filters = {
@@ -159,8 +160,9 @@ export function RegisterToolbar({
           : flagTerm.value;
   const { readOnly, canManage } = useBudgetAccess();
   const chips = terms.filter((t) => t.field !== "text").length;
+  const line = useOneLine(4);
   return (
-    <div className="register-toolbar">
+    <div className="register-toolbar" ref={line}>
       {!readOnly && <button className="primary add-button" data-tour="transactions-add" disabled={!canAdd} onClick={onAdd}>
         <Plus size={15} aria-hidden /> <span className="toolbar-label">{t("Add transaction")}</span>
       </button>}

@@ -2,7 +2,7 @@ import type { SubcategorySelector } from "../categories";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { money, plusMoney } from "../format";
 import { ltr, t, tn } from "../i18n";
-import { tableWidth, textWidth, useColumns } from "../ui/columns";
+import { textWidth, useColumns } from "../ui/columns";
 import { Bar } from "../ui/page";
 import type { Budget } from "../types";
 import type { RegisterFilter } from "../Register";
@@ -313,12 +313,14 @@ export function SectionRow({ title, columns }: { title: string; columns: number 
 export const headingWidth = (text: string) => Math.ceil(textWidth(text.toUpperCase(), 11, 600) + text.length * 0.44 + 26);
 
 /**
- * Fixed widths for a report table: a label column, value columns sharing one width, and spare
- * room. `value` is the least a value column is wide, for headings longer than the amounts. With
- * `grow`, that value column (0 the first) takes the spare room instead, never narrower than the
- * others: a text column whose rows say more than a name (the Forecast's payee and its notes).
+ * Widths for a report table: a label column, and value columns that share the rest of the panel
+ * evenly, so a table of any number of columns reaches both of its edges. `label` and `value` are
+ * the least they are wide, where the panel is too narrow and the table scrolls: `value` for headings
+ * longer than the amounts. The first `words` value columns hold words, not amounts (the Forecast's
+ * payee, account and category): the amounts then keep to their width, and the words have the rest,
+ * most of it the first's, whose rows say more than a name.
  */
-export function useReportColumns(id: string, values: number, label = 170, value = 112, grow?: number) {
+export function useReportColumns(id: string, values: number, label = 170, value = 112, words = 0) {
   const group = useRef<HTMLTableColElement>(null);
   const [contentWidth, setContentWidth] = useState(value);
   useLayoutEffect(() => {
@@ -351,13 +353,20 @@ export function useReportColumns(id: string, values: number, label = 170, value 
     if (next !== contentWidth) setContentWidth(next);
   });
   const columns = useColumns(`report-${id}`, { label, value: contentWidth }, { value: contentWidth });
-  const widths: (number | null)[] = [columns.widths.label, ...Array<number>(values).fill(columns.widths.value)];
-  if (grow === undefined) widths.push(null);
-  else widths[grow + 1] = null;
+  const { label: first, value: each } = columns.widths;
+  // A percentage inside max() counts for nothing on a column, so the panel's width is `.report-table`'s cqi.
+  const spare = `(100cqi - ${first + (values - words) * each}px)`;
+  const widths: (number | string | undefined)[] = words
+    ? [first, undefined,
+        ...Array<string>(words - 1).fill(`max(${each}px, min(160px, ${spare} / ${words + 1}), ${spare} / ${words + 2})`),
+        ...Array<number>(values - words).fill(each)]
+    // The label is half as wide again as a value, until it is dragged to a width of its own.
+    : [first === label ? `max(${first}px, min(100cqi - ${values * each}px, ${(150 / (values + 1.5)).toFixed(2)}cqi))` : first,
+        ...Array<undefined>(values).fill(undefined)];
   return {
     grip: columns.grip,
-    cols: <colgroup ref={group}>{widths.map((width, index) => <col key={index} style={width === null ? undefined : { width }} />)}</colgroup>,
-    style: { minWidth: tableWidth(widths) + (grow === undefined ? 0 : columns.widths.value) },
+    cols: <colgroup ref={group}>{widths.map((width, index) => <col key={index} style={{ width }} />)}</colgroup>,
+    style: { minWidth: first + values * each },
   };
 }
 

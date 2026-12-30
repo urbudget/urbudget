@@ -507,3 +507,22 @@ it("draws a line in its second colour under zero, and survives losing the point 
   rerender(chart(days.slice(0, 2), [-50, 20]));
   expect(screen.queryByRole("status")).toBeNull();
 });
+
+it("writes one figure where two lines end together, and one each where they don't", () => {
+  const chart = (known: number) => (
+    <LinesChart
+      keys={["2026-11", "2026-12"]}
+      series={[
+        { key: "forecast", label: "Forecast", color: "blue", values: [100, 80] },
+        { key: "known", label: "Only what's scheduled", color: "orange", values: [100, known], dashed: true },
+      ]}
+      label="Forecast"
+      format={(v) => String(v)}
+    />
+  );
+  const { container, rerender } = render(chart(80));
+  const labels = () => [...container.querySelectorAll(".chart-end-label")].map((label) => label.textContent);
+  expect(labels()).toEqual(["80"]);
+  rerender(chart(90));
+  expect(labels()).toEqual(["90", "80"]);
+});

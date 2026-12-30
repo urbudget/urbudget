@@ -821,7 +821,7 @@ private fun LinesChartView(model: LinesModel, legend: List<LegendItem>, modifier
                 val split = if (partial > 0) partial else count
                 val picked = selected.takeIf { it in 0 until count } ?: -1
                 val lasts = m.series.map { s -> s.values.indexOfLast { it != null } }
-                val endLayouts = if (picked >= 0) emptyList() else m.series.indices.map { k -> m.endLabels.getOrNull(k)?.let { measurer.measure(it, palette.note) } }
+                val endLayouts = if (picked >= 0) emptyList() else m.endFigures.map { text -> text?.let { measurer.measure(it, palette.note) } }
                 val xFrame = plotFrame(size, axis, 0.0, 1.0)
                 val labels = xLabels(m.xTicks, x, measurer, palette, picked)
                 val stroke = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)

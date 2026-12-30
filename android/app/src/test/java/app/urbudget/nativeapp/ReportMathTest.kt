@@ -1006,6 +1006,17 @@ class ReportMathTest {
         assertEquals(emptyList<Int>(), foldRows(emptyList<Int>(), open = false))
     }
 
+    @Test fun linesThatEndTogetherShareOneFigure() {
+        fun ends(known: List<Double?>) = linesModel("Forecast", listOf("2026-11", "2026-12"),
+            listOf(LineSeries("forecast", "Forecast", 0, listOf(100.0, 80.0)), LineSeries("known", "Only what's scheduled", 1, known, dashed = true)),
+            format = { it.toInt().toString() }, axis = { it.toString() }, unit = null)
+        assertEquals(listOf("80", null), ends(listOf(100.0, 80.0)).endFigures)
+        assertEquals(listOf("80", "90"), ends(listOf(100.0, 90.0)).endFigures)
+        // The same figure a month apart is written at both ends, and the line left when the other is hidden keeps its own.
+        assertEquals(listOf("80", "80"), ends(listOf(80.0, null)).endFigures)
+        assertEquals(listOf("80"), ends(listOf(100.0, 80.0)).without(setOf("Forecast")).endFigures)
+    }
+
     @Test fun chartAccountsTakeTheFirstFreeSlot() {
         val ctx = parseReportBudget(budget(accounts = (1..9).map { account("a$it", "A$it", "cash") }), today)
         val balances = (1..9).associate { "a$it" to it * 100L }

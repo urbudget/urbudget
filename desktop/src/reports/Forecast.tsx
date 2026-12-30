@@ -369,7 +369,7 @@ export function Forecast({
   }, [point.selected]);
   // The payee takes the spare width: its rows also say what a row is, offer Open plan and warn
   // when a payment is due (A6-F4).
-  const table = useReportColumns("forecast", 5, 130, 112, 0);
+  const table = useReportColumns("forecast", 5, 130, 112, 3);
   const rangeControl = <Tabs<"3" | "6" | "12">
     label={t("How far ahead")} value={ahead} onChange={setAhead}
     tabs={[
@@ -573,6 +573,10 @@ export function Forecast({
                     : p?.kind === "loan" ? name(p.loanAccountId ?? "") : p?.categoryId ? category(p.categoryId) : t("Income");
                   const kind = e ? (e.expected ? t("expected") : !e.scheduleId ? t("entered") : undefined)
                     : p?.kind === "loan" ? t("planned loan payment") : p?.categoryId ? t("target") : t("expected");
+                  const account = e ? name(e.accountId) : "";
+                  const categoryId = e ? e.categoryId : p?.categoryId;
+                  const goesTo = e?.peerId ? t("Transfer: {account}", { account: name(e.peerId) }) : categoryId ? category(categoryId)
+                    : e?.needsCategory ? t(NEEDS_CATEGORY) : t("Unassigned");
                   const due = (e?.dueDate ?? p?.dueDate) ? dueLabel(e?.dueDate ?? p!.dueDate!, e?.count ?? p?.count ?? 1) : undefined;
                   return (
                     <tr data-picked={point.selected === r.date} key={`${r.date}-${e ? `${e.scheduleId}-${e.accountId}` : `plan-${p?.categoryId ?? "income"}`}-${index}`}>
@@ -586,9 +590,8 @@ export function Forecast({
                         )}
                         {due && <span className="warning-text">{` · ${due}`}</span>}
                       </td>
-                      <td>{e ? name(e.accountId) : ""}</td>
-                      <td>{e ? (e.peerId ? t("Transfer: {account}", { account: name(e.peerId) }) : e.categoryId ? category(e.categoryId)
-                        : e.needsCategory ? t(NEEDS_CATEGORY) : t("Unassigned")) : p?.categoryId ? category(p.categoryId) : t("Unassigned")}</td>
+                      <td title={account}>{account}</td>
+                      <td title={goesTo}>{goesTo}</td>
                       <td className={`num${r.amount < 0 ? "" : " positive"}`}>{money(r.amount)}</td>
                       <td className={`num${r.balance < 0 ? " negative" : ""}`}>
                         {money(r.balance)}

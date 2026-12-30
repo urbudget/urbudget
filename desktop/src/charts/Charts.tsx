@@ -514,13 +514,13 @@ function LinesChartView({
   const step = plot.w / Math.max(1, keys.length - 1);
   const x = (i: number) => PAD.left + (keys.length === 1 ? plot.w / 2 : step * i);
   const lastOf = (s: LineSeries) => s.values.reduce<number>((n, v, i) => (v === null ? n : i), -1);
-  // End labels for up to four lines, nudged apart so they never overlap.
-  const ends = series
-    .map((s) => ({ s, i: lastOf(s) }))
-    .filter((e) => e.i >= 0)
-    .map((e) => ({ ...e, y: y(e.s.values[e.i]!) - 10 }))
-    .sort((a, b) => a.y - b.y);
-  for (let k = 1; k < ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k - 1].y + 14);
+  const ends = series.map((s) => ({ s, i: lastOf(s) })).filter((e) => e.i >= 0);
+  // End labels for up to four lines, nudged apart so they never overlap. Lines that meet share one.
+  const endLabels = (labelEnds && series.length <= 4 ? ends : [])
+    .map((e) => ({ key: e.s.key, i: e.i, text: format(e.s.values[e.i]!), y: y(e.s.values[e.i]!) - 10 }))
+    .sort((a, b) => a.y - b.y)
+    .filter((e, k, all) => all.findIndex((o) => o.i === e.i && o.text === e.text) === k);
+  for (let k = 1; k < endLabels.length; k++) endLabels[k].y = Math.max(endLabels[k].y, endLabels[k - 1].y + 14);
   const rows = (i: number): TooltipRow[] =>
     series
       .filter((s) => s.values[i] !== null && s.values[i] !== undefined)
@@ -667,14 +667,12 @@ function LinesChartView({
             ),
           )}
         {ends.map((e) => (
-          <g key={e.s.key}>
-            <circle cx={x(e.i)} cy={y(e.s.values[e.i]!)} r={4} fill={colourAt(e.s, e.s.values[e.i]!)} className="chart-dot" />
-            {labelEnds && series.length <= 4 && (
-              <text className="chart-end-label" x={x(e.i) - 8} y={e.y} textAnchor="end">
-                {format(e.s.values[e.i]!)}
-              </text>
-            )}
-          </g>
+          <circle key={e.s.key} cx={x(e.i)} cy={y(e.s.values[e.i]!)} r={4} fill={colourAt(e.s, e.s.values[e.i]!)} className="chart-dot" />
+        ))}
+        {endLabels.map((e) => (
+          <text key={e.key} className="chart-end-label" x={x(e.i) - 8} y={e.y} textAnchor="end">
+            {e.text}
+          </text>
         ))}
       </svg>
       {hover !== null && rows(hover).length > 0 && (
