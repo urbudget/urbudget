@@ -234,19 +234,18 @@ internal data class Pace(val assigned: Long, val spent: Long, val even: Long) {
 /** A day of the bill calendar. */
 internal data class CalendarDay(val date: LocalDate, val before: Boolean, val today: Boolean, val payment: Boolean, val short: Boolean, val income: Boolean)
 
-/** The keypad widget's amount: digits that come in from the right as cents, as on the app's own keypad (1, 2, 5, 0 makes 12.50), nine at most. */
+/** Keep drafts and editor links in hundredths across updates. Nine typed whole
+ * digits need two more storage digits. Reading a draft never rescales it. */
 internal object KeypadText {
-    const val MOST = 9
+    const val MOST = 11
     const val DELETE = "delete"
 
     fun digits(text: String): String = text.filter { it in '0'..'9' }.trimStart('0').take(MOST)
 
-    /** The text after a key: a digit, "00" or [DELETE]. Digits past the ninth are dropped. */
-    fun press(key: String, text: String): String {
+    fun press(key: String, text: String, currency: String = ""): String {
         val now = digits(text)
-        if (key == DELETE) return now.dropLast(1)
-        val added = digits(now + key.filter { it in '0'..'9' })
-        return if (added.length >= now.length) added else now
+        val next = Money.keypadAmount(cents(now), if (key == DELETE) "⌫" else key, currency, widget = true) ?: return now
+        return if (next == 0L) "" else next.toString()
     }
 
     fun cents(text: String): Long = digits(text).toLongOrNull() ?: 0L

@@ -326,10 +326,13 @@ export const errorText = (e: unknown) =>
  * in a budget whose decimal mark is a comma. No grouping, so evaluateAmount reads it back as the
  * same amount whatever the budget's format.
  */
-export const editableAmount = (cents: number) =>
-  cents % 100 === 0 && usesWholeUnits(active.currency)
-    ? String(cents / 100)
-    : (cents / 100).toFixed(2).replace(".", active.number.decimal);
+export const editableAmount = (cents: number) => editableDecimal((cents / 100).toFixed(2));
+
+/** Engine forms also supply money as decimal strings. Keep blank fields and genuine fractions intact. */
+export const editableDecimal = (plain: string) => {
+  const amount = usesWholeUnits(active.currency) ? plain.replace(/\.00$/, "") : plain;
+  return amount.replace(".", active.number.decimal);
+};
 
 /** The register's flow entry: a plain +amount in Outflow or -amount in Inflow moves to the other field. */
 export function flowAmountChange(field: "outflow" | "inflow", text: string): {

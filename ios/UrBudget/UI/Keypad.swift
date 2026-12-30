@@ -14,7 +14,7 @@ final class PadState {
 
     func press(_ key: String) {
         let digit = !key.isEmpty && key.allSatisfy(\.isNumber)
-        text = fresh && digit ? AmountPad.press("", key) : AmountPad.press(text, key)
+        text = AmountPad.press(fresh && digit ? "" : text, key, currency: Money.format.currency)
         fresh = false
     }
 

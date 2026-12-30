@@ -568,7 +568,21 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertEqual(context.weekdayInitials(firstWeekday: 2).first, "M")
     }
 
-    /// Digits come in from the right as cents, as on the app's own keypad.
+    func testWidgetUsesBudgetCurrencyAndPreservesOldDrafts() {
+        var text = ""
+        for key in ["1", "2", "0", "0", "5", "6", "00"] { text = KeypadText.press(key, on: text, currency: "VND") }
+        XCTAssertEqual(KeypadText.cents(text), 1_200_560_000)
+        XCTAssertEqual(WidgetRoute(WidgetLink.new(amount: KeypadText.cents(text))),
+                       .new(payee: "", category: "", account: "", amount: 1_200_560_000))
+        XCTAssertEqual(KeypadText.press("delete", on: text, currency: "VND"), "120056000")
+        XCTAssertEqual(KeypadText.press("00", on: text, currency: "VND"), text)
+        XCTAssertEqual(KeypadText.cents("12005600"), 12_005_600)
+        XCTAssertEqual(KeypadText.press("1", on: "12005600", currency: "VND"), "120056100")
+        XCTAssertEqual(KeypadText.cents("1250"), 1250)
+        XCTAssertEqual(KeypadText.press("2", on: "", currency: "USD"), "2")
+    }
+
+    /// Currencies with cents still use the original keypad.
     func testKeypadTypesCents() {
         var text = ""
         for key in ["1", "2", "5", "0"] { text = KeypadText.press(key, on: text) }

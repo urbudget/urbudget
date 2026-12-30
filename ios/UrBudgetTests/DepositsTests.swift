@@ -4,6 +4,14 @@ import XCTest
 /// Savings and certificates on the iPhone: the words their cards and pages use, what needs an
 /// answer, and the report's figures, from what the engine really says about a small budget.
 final class DepositsTests: XCTestCase {
+    func testWholeAmountFieldsKeepFractionsAndRates() {
+        defer { Money.configure(budget: ["currency": "SAR"]) }
+        Money.configure(budget: ["currency": "VND", "numberFormat": ["decimal": ",", "group": "."]])
+        XCTAssertEqual(Deposits.shown(["kind": "money"], "120056.00"), "120056")
+        XCTAssertEqual(Deposits.shown(["kind": "money"], "120056.50"), "120056,50")
+        XCTAssertEqual(Deposits.shown(["kind": "percent"], "5.00"), "5,00")
+        XCTAssertEqual(Deposits.plain("120056"), "120056.00")
+    }
     /// Checking and savings, with one certificate at a bank: 2,500.00 at 4.50% through October.
     private func budget(plan: String = "redeem", interval: Int64 = 0, extra: [JSON] = []) -> JSON {
         var budget = AccountsReadFixture.budget([

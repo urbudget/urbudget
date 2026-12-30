@@ -7,6 +7,20 @@ enum CurrencyText {
         "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF",
     ]
 
+    /// A digit, double zero or backspace on either keypad. The buffer always holds
+    /// hundredths. An existing fractional operand (a calculation or an older draft)
+    /// keeps its original precision. A key must fit in full.
+    static func keypadAmount(_ amount: Int64, key: String, currency: String, widget: Bool = false) -> Int64? {
+        let unit: Int64 = wholeCurrencies.contains(currency) && amount % 100 == 0 ? 100 : 1
+        let digits = amount / unit
+        if key == "⌫" { return digits / 10 * unit }
+        guard key == "00" || (key.count == 1 && ("0"..."9").contains(key)), let digit = Int64(key) else { return nil }
+        let shift: Int64 = key == "00" ? 100 : 10
+        let limit: Int64 = widget ? 1_000_000_000 : 1_000_000_000_000 / unit
+        guard digits.magnitude < limit / shift else { return nil }
+        return (digits * shift + (amount < 0 ? -digit : digit)) * unit
+    }
+
     /// The space between an amount and its code or symbol ("107.06 SAR"), and a space used to
     /// group thousands ("1 234,56"): a no-break space, so a line never breaks inside an amount.
     static let space = "\u{00A0}"

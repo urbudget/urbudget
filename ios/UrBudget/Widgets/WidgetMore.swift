@@ -1136,7 +1136,7 @@ struct KeypadWidgetView: View {
                     ForEach(Self.keys, id: \.self) { row in
                         GridRow {
                             ForEach(row, id: \.self) { key in
-                                Button(intent: KeypadKeyIntent(key: key)) { face(key) }.buttonStyle(.plain)
+                                Button(intent: KeypadKeyIntent(key: key, currency: c.file.format.currency)) { face(key) }.buttonStyle(.plain)
                             }
                         }
                     }

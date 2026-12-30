@@ -48,7 +48,8 @@ internal class PadState(initialCents: Long?) {
     var text by mutableStateOf(initialCents?.let(AmountPad::show).orEmpty())
     var fresh by mutableStateOf(initialCents != null)
     fun press(key: String) {
-        text = if (fresh && key.length == 1 && key[0].isDigit()) AmountPad.press("", key) else AmountPad.press(text, key)
+        val digit = key == "00" || (key.length == 1 && key[0].isDigit())
+        text = AmountPad.press(if (fresh && digit) "" else text, key, Money.currency)
         fresh = false
     }
     fun set(cents: Long) { text = AmountPad.show(cents); fresh = true }

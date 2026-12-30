@@ -22,6 +22,23 @@ it.each([{ text: "12,34", cents: 1234 }, { text: "1.234,56", cents: 123456 }])("
   expect(parseMoney("1,234.56")).toBe(123456);
 });
 
+it("accepts whole VND digits in a new transaction without adding or dropping zeros", async () => {
+  const budget = { ...demoBudget(), currency: "VND" };
+  configureFormat({ currency: "VND", numberFormat: { decimal: ",", group: "." } });
+  const save = vi.fn();
+  render(<TransactionForm budget={budget} close={() => {}} save={save} />);
+  fireEvent.click(screen.getByRole("button", { name: /Inflow/ }));
+  const input = screen.getByLabelText("Amount (VND)");
+  let prefix = "";
+  for (const digit of "12005600") {
+    prefix += digit;
+    fireEvent.change(input, { target: { value: prefix } });
+    expect(input).toHaveProperty("value", prefix);
+  }
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add transaction" })));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ amount: 1_200_560_000 }));
+});
+
 it("reopens a VND transaction with a whole total and preserves its fractional splits", async () => {
   const b = demoBudget();
   b.currency = "VND";

@@ -62,14 +62,41 @@ final class MoneyTests: XCTestCase {
         }
         let pad = PadState(2_500_000)
         for key in ["+", "1", "5", "0"] { pad.press(key) }
-        XCTAssertEqual(pad.display, "25000 + 1,50")
-        XCTAssertEqual(pad.cents, 2_500_150)
+        XCTAssertEqual(pad.display, "25000 + 150")
+        XCTAssertEqual(pad.cents, 2_515_000)
         Money.configure(budget: ["currency": "USD", "numberFormat": ["symbol": "none"]])
         XCTAssertEqual(money(123_400, "JPY"), "1,234")
         XCTAssertEqual(money(-100, "KRW"), "-1")
         XCTAssertEqual(money(123_400, "USD"), "1,234.00")
         XCTAssertEqual(Money.editable(123_400), "1234.00")
         XCTAssertEqual(money(Int64.min, "VND"), "-92,233,720,368,547,758.08")
+    }
+
+    func testWholeUnitEntryMatchesTextFieldsAndBackspace() throws {
+        defer { Money.configure(budget: ["currency": "SAR"]) }
+        for code in CurrencyText.wholeCurrencies {
+            Money.configure(budget: ["currency": .string(code)])
+            let pad = PadState(1250)
+            XCTAssertEqual(pad.cents, 1250)
+            var prefix = ""
+            for digit in "12005600" {
+                prefix.append(digit)
+                pad.press(String(digit))
+                XCTAssertEqual(pad.cents, try Money.parse(prefix), code)
+                XCTAssertEqual(pad.display, prefix)
+            }
+            for _ in 0..<2 { pad.press("⌫") }
+            XCTAssertEqual(pad.cents, 12_005_600)
+            pad.press("00")
+            XCTAssertEqual(pad.cents, 1_200_560_000)
+            pad.set(1250)
+            for key in ["+", "2", "×", "3", "="] { pad.press(key) }
+            XCTAssertEqual(pad.cents, 1850)
+            for key in ["+", "1", "÷", "4", "="] { pad.press(key) }
+            XCTAssertEqual(pad.cents, 1875)
+        }
+        XCTAssertEqual(AmountPad.press("123456789.00", "00", currency: "VND"), "123456789.00")
+        XCTAssertEqual(AmountPad.press("1234567890.00", "5", currency: "VND"), "1234567890.00")
     }
 
     func testFormatsAndParsesInTheBudgetsFormat() throws {

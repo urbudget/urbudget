@@ -45,7 +45,10 @@ The apps and home screen widgets omit the decimal mark and both zeros on whole b
 in the 16 currencies listed in `investment_stats::NO_DECIMALS`, including VND, JPY and KRW.
 For example, a VND budget with dot grouping and a trailing symbol shows `25.000 ₫`.
 If a split or calculation produces a fraction, the full amount stays visible as `25.000,50 ₫`.
-The keypad, stored hundredths, imports and exports keep their existing scale.
+For these currencies, typing `120056` in a desktop or mobile field, on a phone keypad or on
+a keypad widget enters 120,056 whole units. Other currencies keep the phone keypad's
+hundredths-first entry. Rates keep their precision. Amounts in storage, drafts, widget links,
+imports and exports keep their existing scale.
 
 Where the catalogs are:
 

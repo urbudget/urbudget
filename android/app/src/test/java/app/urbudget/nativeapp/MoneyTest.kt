@@ -41,6 +41,32 @@ class MoneyTest {
         assertEquals("25000.00 + 1.50", Money.expression("25000.00 + 1.50"))
     }
 
+    @Test fun wholeUnitEntryMatchesTextFieldsAndBackspace() {
+        for (code in "BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX VND VUV XAF XOF XPF".split(" ")) {
+            Money.configure(JSONObject().put("currency", code))
+            val pad = app.urbudget.nativeapp.ui.PadState(1250L)
+            assertEquals(1250L, pad.cents)
+            var prefix = ""
+            for (digit in "12005600") {
+                prefix += digit
+                pad.press(digit.toString())
+                assertEquals(code, Money.parse(prefix), pad.cents)
+                assertEquals(prefix, pad.display())
+            }
+            repeat(2) { pad.press("⌫") }
+            assertEquals(12_005_600L, pad.cents)
+            pad.press("00")
+            assertEquals(1_200_560_000L, pad.cents)
+            pad.set(1250)
+            listOf("+", "2", "×", "3", "=").forEach(pad::press)
+            assertEquals(1850L, pad.cents)
+            listOf("+", "1", "÷", "4", "=").forEach(pad::press)
+            assertEquals(1875L, pad.cents)
+        }
+        assertEquals("123456789.00", AmountPad.press("123456789.00", "00", "VND"))
+        assertEquals("1234567890.00", AmountPad.press("1234567890.00", "5", "VND"))
+    }
+
     @Test fun desktopNumberPreferencesRoundTripWithoutAmbiguousSeparators() {
         Money.configure(JSONObject().put("currency", "EUR").put("dateFormat", "dmy").put("numberFormat", JSONObject().put("decimal", ",").put("group", ".").put("symbol", "after")))
         assertEquals(-123456L, Money.parse("-1.234,56"))

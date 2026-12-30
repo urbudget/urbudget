@@ -27,7 +27,7 @@ private let frequencies: [(id: String, label: String)] = [
 ]
 
 /// Adding or editing a transaction takes the whole screen, as YNAB's app does: Outflow or Inflow, the
-/// amount large on the keypad (digits fill in as cents and it does sums), then the payee, category,
+/// amount large on the currency-aware keypad, then the payee, category,
 /// account and date, and the rest below.
 struct TransactionEditor: View {
     @Environment(BudgetStore.self) private var store

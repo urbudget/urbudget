@@ -426,7 +426,11 @@ internal class DepositDraft private constructor(val ask: DepositAsk, val form: J
         fun start(form: JSONObject) = form.rows("fields").associate { it.text("name") to shown(it, it.text("value")) }
 
         /** An amount or a rate as the budget writes it; the engine's are plain decimals ("1234.56"). */
-        fun shown(field: JSONObject?, value: String) = if (field?.text("kind") in setOf("money", "percent")) value.replace(".", Money.decimalMark()) else value
+        fun shown(field: JSONObject?, value: String) = when (field?.text("kind")) {
+            "money" -> (if (Money.usesWholeUnits(Money.currency)) value.removeSuffix(".00") else value).replace(".", Money.decimalMark())
+            "percent" -> value.replace(".", Money.decimalMark())
+            else -> value
+        }
 
         /** Back to a plain decimal. What can't be read as an amount goes as it was typed, for the engine to say so. */
         fun plain(value: String) = runCatching { java.math.BigDecimal.valueOf(Money.parse(value), 2).toPlainString() }.getOrDefault(value)

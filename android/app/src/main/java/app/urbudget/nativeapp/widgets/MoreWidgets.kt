@@ -674,7 +674,9 @@ internal class KeypadWidget : MoreWidget(needsMore = false) {
     @Composable
     private fun Key(s: WidgetScope, key: String, modifier: GlanceModifier) {
         Box(modifier.cornerRadius(12.dp).background(s.colors.surface2)
-            .clickable(actionRunCallback<KeypadKeyAction>(actionParametersOf(KeypadKeyAction.Key to key))), contentAlignment = Alignment.Center) {
+            .clickable(actionRunCallback<KeypadKeyAction>(actionParametersOf(
+                KeypadKeyAction.Key to key, KeypadKeyAction.Currency to s.data.format.currency
+            ))), contentAlignment = Alignment.Center) {
             if (key == KeypadText.DELETE) Icon(R.drawable.widget_ic_backspace, s.colors.text, 22.dp) else Words(key, s.colors.text, 21.sp, FontWeight.Medium)
         }
     }
@@ -684,8 +686,13 @@ internal class KeypadWidget : MoreWidget(needsMore = false) {
         private val lock = Any()
 
         /** A key was pressed: what's kept changes, and every keypad draws it. */
-        suspend fun press(context: Context, key: String) {
-            synchronized(lock) { WidgetPrefs(context).apply { keypad = KeypadText.press(key, keypad) } }
+        suspend fun press(context: Context, key: String, currency: String?) {
+            synchronized(lock) {
+                val prefs = WidgetPrefs(context)
+                // A widget still drawn by the previous build supplied only the key.
+                val code = currency ?: prefs.format?.currency.orEmpty()
+                prefs.keypad = KeypadText.press(key, prefs.keypad, code)
+            }
             WidgetTicks.bump()
             UrWidgets.redraw(context, KeypadReceiver::class)
         }
@@ -707,11 +714,12 @@ internal class KeypadWidget : MoreWidget(needsMore = false) {
 /** A key of the keypad widget; it runs in the app's process. */
 class KeypadKeyAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        KeypadWidget.press(context, parameters[Key] ?: return)
+        KeypadWidget.press(context, parameters[Key] ?: return, parameters[Currency])
     }
 
     companion object {
         val Key = ActionParameters.Key<String>("key")
+        val Currency = ActionParameters.Key<String>("currency")
     }
 }
 

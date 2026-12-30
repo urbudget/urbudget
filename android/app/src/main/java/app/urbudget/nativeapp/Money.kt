@@ -24,6 +24,21 @@ object Money {
     private val wholeCurrencies = setOf("BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW",
         "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF")
     fun usesWholeUnits(currency: String) = currency in wholeCurrencies
+    val currency: String get() = settings.currency
+
+    /** Both keypads keep hundredths in storage. Edit an existing fractional operand
+     * (a calculation or an older draft) without discarding its precision. */
+    internal fun keypadAmount(amount: Long, key: String, currency: String, widget: Boolean = false): Long? {
+        val unit = if (usesWholeUnits(currency) && amount % 100L == 0L) 100L else 1L
+        val digits = amount / unit
+        if (key == "⌫") return digits / 10 * unit
+        if (key != "00" && (key.length != 1 || key[0] !in '0'..'9')) return null
+        val shift = if (key == "00") 100L else 10L
+        val limit = if (widget) 1_000_000_000L else 1_000_000_000_000L / unit
+        if (digits <= -limit / shift || digits >= limit / shift) return null
+        val digit = key.toLong()
+        return (digits * shift + if (amount < 0) -digit else digit) * unit
+    }
 
     data class Format(val decimal: String = ".", val group: String = ",", val symbol: String = "after", val currency: String = "SAR") {
         private val grouped = if (group.isNotEmpty() && group != decimal) "|[0-9]{1,3}(?:${Regex.escape(group)}[0-9]{3})+" else ""

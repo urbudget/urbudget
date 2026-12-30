@@ -202,11 +202,19 @@ struct KeypadKeyIntent: AppIntent {
 
     init() {}
 
-    init(key: String) { self.key = key }
+    @Parameter(title: LocalizedStringResource("Currency"))
+    var currency: String?
+
+    init(key: String, currency: String) {
+        self.key = key
+        self.currency = currency
+    }
 
     func perform() async throws -> some IntentResult {
         let defaults = WidgetGroup.defaults
-        defaults.set(KeypadText.press(key, on: defaults.string(forKey: WidgetPrefs.Key.keypad) ?? ""), forKey: WidgetPrefs.Key.keypad)
+        let code = currency ?? WidgetGroup.read()?.format.currency ?? ""
+        defaults.set(KeypadText.press(key, on: defaults.string(forKey: WidgetPrefs.Key.keypad) ?? "", currency: code),
+                     forKey: WidgetPrefs.Key.keypad)
         return .result()
     }
 }

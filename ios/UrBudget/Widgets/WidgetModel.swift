@@ -332,10 +332,10 @@ struct WidgetPrefs: Equatable {
     }
 }
 
-/// The keypad widget's amount: digits that come in from the right as cents, as on the app's own
-/// keypad (1, 2, 5, 0 makes 12.50), nine at most.
+/// Keep drafts and editor links in hundredths across updates. Nine typed whole
+/// digits need two more storage digits. Reading a draft never rescales it.
 enum KeypadText {
-    static let most = 9
+    static let most = 11
 
     static func digits(_ text: String) -> String {
         let plain = String(text.filter { ("0"..."9").contains($0) }.drop { $0 == "0" })
@@ -343,12 +343,11 @@ enum KeypadText {
     }
 
     /// The text after a key: a digit, "00", or "delete".
-    static func press(_ key: String, on text: String) -> String {
+    static func press(_ key: String, on text: String, currency: String = "") -> String {
         let now = digits(text)
-        if key == "delete" { return String(now.dropLast()) }
-        // A key that wouldn't fit whole does nothing, so "00" never adds half of itself.
-        let joined = String((now + key.filter { ("0"..."9").contains($0) }).drop { $0 == "0" })
-        return joined.count > most ? now : joined
+        guard let next = CurrencyText.keypadAmount(cents(now), key: key == "delete" ? "⌫" : key,
+                                                  currency: currency, widget: true) else { return now }
+        return next == 0 ? "" : String(next)
     }
 
     static func cents(_ text: String) -> Int64 { Int64(digits(text)) ?? 0 }

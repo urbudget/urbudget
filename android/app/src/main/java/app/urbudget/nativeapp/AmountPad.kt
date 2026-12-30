@@ -4,8 +4,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 /**
- * The phone keypad's arithmetic, as desktop/src/AmountPad.tsx does it and YNAB's keypad works:
- * digits come in from the right as cents (1, 2, 3, 4 makes 12.34), an operator starts the next
+ * Digits enter units for whole-unit currencies and hundredths otherwise. An operator starts the next
  * amount (a second one replaces the first), ⌫ takes back the last digit or operator, and = works
  * the sum out. Text is canonical ("12.34 + 5.00"); the screen swaps in the budget's decimal mark.
  */
@@ -60,29 +59,20 @@ object AmountPad {
     }
 
     /** The keypad's text after a key: a digit, an operator, "⌫" or "=". */
-    fun press(text: String, key: String): String {
+    fun press(text: String, key: String, currency: String = ""): String {
         val list = tokens(text)
         val last = list.lastOrNull()
-        if (key.length == 1 && key[0].isDigit()) {
-            if (last == null || isOp(last)) return (list + show(key.toLong())).joinToString(" ")
-            val current = cents(last) ?: 0L
-            // Twelve digits is already more than a budget holds; Money.parse rejects the rest.
-            if (Math.abs(current) >= 100_000_000_000L) return text
-            val sign = if (current < 0) -1 else 1
-            return (list.dropLast(1) + show(current * 10 + sign * key.toLong())).joinToString(" ")
-        }
         if (isOp(key)) {
             if (last == null) return text
             return (if (isOp(last)) list.dropLast(1) + key else list + key).joinToString(" ")
         }
-        if (key == "⌫") {
-            if (last == null) return text
-            if (isOp(last)) return list.dropLast(1).joinToString(" ")
-            val shorter = (cents(last) ?: 0L) / 10
-            return (if (shorter != 0L) list.dropLast(1) + show(shorter) else list.dropLast(1)).joinToString(" ")
-        }
         if (key == "=") return value(text)?.let(::show) ?: text
-        return text
+        val hasAmount = last != null && !isOp(last)
+        if (!hasAmount && key == "⌫") return list.dropLast(1).joinToString(" ")
+        val current = if (hasAmount) cents(list.last()) ?: return text else 0L
+        val next = Money.keypadAmount(current, key, currency) ?: return text
+        val prefix = if (hasAmount) list.dropLast(1) else list
+        return (if (next == 0L && key == "⌫") prefix else prefix + show(next)).joinToString(" ")
     }
 
     /** Whether the text is a sum still to be worked out. */

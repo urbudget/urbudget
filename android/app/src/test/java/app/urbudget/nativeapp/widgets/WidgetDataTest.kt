@@ -654,6 +654,19 @@ class WidgetDataTest {
         assertNull(UsualAddAction.parameters(usual.copy(subcategoryId = null))[UsualAddAction.Subcategory])
     }
 
+    @Test fun widgetUsesBudgetCurrencyAndPreservesOldDrafts() {
+        val text = listOf("1", "2", "0", "0", "5", "6", "00").fold("") { s, key -> KeypadText.press(key, s, "VND") }
+        assertEquals(1_200_560_000L, KeypadText.cents(text))
+        val link = AppLink.NewTransaction(amount = KeypadText.cents(text))
+        assertEquals(link, AppLink.parse(link.uri()))
+        assertEquals("120056000", KeypadText.press(KeypadText.DELETE, text, "VND"))
+        assertEquals(text, KeypadText.press("00", text, "VND"))
+        assertEquals(12_005_600L, KeypadText.cents("12005600"))
+        assertEquals("120056100", KeypadText.press("1", "12005600", "VND"))
+        assertEquals(1250L, KeypadText.cents("1250"))
+        assertEquals("2", KeypadText.press("2", "", "USD"))
+    }
+
     @Test fun theKeypadsDigitsComeInFromTheRightAsCents() {
         var text = ""
         listOf("1", "2", "5", "0").forEach { text = KeypadText.press(it, text) }
@@ -666,9 +679,9 @@ class WidgetDataTest {
         assertEquals("", KeypadText.press("00", ""))
         assertEquals("", KeypadText.press(KeypadText.DELETE, ""))
         assertEquals(0, KeypadText.cents(""))
-        // Nine digits at most: a tenth is dropped, and 00 on eight adds the one that fits.
+        // Nine digits at most. A double zero must fit in full.
         assertEquals("123456789", KeypadText.press("5", "123456789"))
-        assertEquals("123456780", KeypadText.press("00", "12345678"))
+        assertEquals("12345678", KeypadText.press("00", "12345678"))
         // What's kept is only ever digits.
         assertEquals("12", KeypadText.digits("0a1b2"))
         assertEquals("", KeypadText.press("x", ""))

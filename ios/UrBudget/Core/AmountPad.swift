@@ -1,7 +1,7 @@
 import Foundation
 
-/// The keypad's arithmetic, as desktop/src/AmountPad.tsx does it and YNAB's keypad works: digits
-/// come in from the right as cents (1, 2, 3, 4 makes 12.34), an operator starts the next amount
+/// Digits enter units for whole-unit currencies and hundredths otherwise.
+/// An operator starts the next amount
 /// (a second one replaces the first), ⌫ takes back the last digit or operator, and = works the sum
 /// out. Text is canonical ("12.34 + 5.00"); the screen swaps in the budget's decimal mark.
 enum AmountPad {
@@ -84,34 +84,26 @@ enum AmountPad {
     }
 
     /// The keypad's text after a key: a digit, "00", an operator, "⌫" or "=".
-    static func press(_ text: String, _ key: String) -> String {
-        // Two zeros at once, for whole amounts when digits come in as cents (5 00 00 is 500.00).
-        if key == "00" { return press(press(text, "0"), "0") }
+    static func press(_ text: String, _ key: String, currency: String = "") -> String {
         var list = tokens(text)
         let last = list.last
-        if key.count == 1, let digit = Int64(key) {
-            guard let last, !isOperator(last) else { return (list + [show(digit)]).joined(separator: " ") }
-            let current = cents(last) ?? 0
-            // Twelve digits is already more than a budget holds; Money.parse rejects the rest.
-            if current.magnitude >= 100_000_000_000 { return text }
-            let sign: Int64 = current < 0 ? -1 : 1
-            list.removeLast()
-            return (list + [show(current * 10 + sign * digit)]).joined(separator: " ")
-        }
         if isOperator(key) {
             guard let last else { return text }
             if isOperator(last) { list.removeLast() }
             return (list + [key]).joined(separator: " ")
         }
-        if key == "⌫" {
-            guard let last else { return text }
-            list.removeLast()
-            if isOperator(last) { return list.joined(separator: " ") }
-            let shorter = (cents(last) ?? 0) / 10
-            return (shorter != 0 ? list + [show(shorter)] : list).joined(separator: " ")
-        }
         if key == "=" { return value(text).map(show) ?? text }
-        return text
+        var current: Int64 = 0
+        if let last, !isOperator(last) {
+            guard let parsed = cents(last) else { return text }
+            current = parsed
+            list.removeLast()
+        } else if key == "⌫" {
+            return list.dropLast().joined(separator: " ")
+        }
+        guard let next = CurrencyText.keypadAmount(current, key: key, currency: currency) else { return text }
+        if next != 0 || key != "⌫" { list.append(show(next)) }
+        return list.joined(separator: " ")
     }
 
     /// Whether the text is a sum still to be worked out.

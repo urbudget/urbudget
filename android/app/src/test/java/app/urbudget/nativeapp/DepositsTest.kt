@@ -256,6 +256,19 @@ class DepositsTest {
         assertTrue(sent.getJSONObject("revisions").length() >= 0)
     }
 
+    @Test fun wholeAmountsKeepTheirValueAndRatesKeepTheirDecimals() {
+        Money.configure(JSONObject().put("currency", "VND").put("numberFormat", JSONObject().put("decimal", ",").put("group", ".")))
+        val renewal = draft("renewAll", "renewAll", "t42")
+        assertEquals("170", renewal.value("profit"))
+        assertEquals("170.00", renewal.args().getString("profit"))
+        val form = JSONObject().put("fields", JSONArray()
+            .put(JSONObject().put("name", "profit").put("kind", "money").put("value", "170.50"))
+            .put(JSONObject().put("name", "rate").put("kind", "percent").put("value", "5.00")))
+        val draft = DepositDraft(DepositAsk.savings("configure"), form)
+        assertEquals("170,50", draft.value("profit"))
+        assertEquals("5,00", draft.value("rate"))
+    }
+
     @Test fun amountsAreTypedWithTheBudgetsOwnDecimalMark() {
         Money.configure(JSONObject().put("currency", "EUR").put("dateFormat", "iso").put("numberFormat", JSONObject().put("decimal", ",").put("group", ".").put("symbol", "none")))
         val renewal = draft("renewAll", "renewAll", "t42")

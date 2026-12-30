@@ -181,7 +181,13 @@ enum Deposits {
 
     /// An amount or a rate as the budget writes it; the engine's are plain decimals ("1234.56").
     static func shown(_ field: JSON, _ value: String) -> String {
-        ["money", "percent"].contains(field.text("kind")) ? value.replacingOccurrences(of: ".", with: Money.decimalMark()) : value
+        let kind = field.text("kind")
+        guard kind == "money" || kind == "percent" else { return value }
+        let format = Money.format
+        if kind == "money", CurrencyText.wholeCurrencies.contains(format.currency), value.hasSuffix(".00") {
+            return String(value.dropLast(3))
+        }
+        return value.replacingOccurrences(of: ".", with: format.decimal)
     }
 
     /// Back to a plain decimal. What can't be read as an amount goes as it was typed, for the

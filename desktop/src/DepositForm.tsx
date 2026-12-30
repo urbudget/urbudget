@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { engineRead } from "./bridge";
 import type { FormRequest } from "./deposits";
-import { activeFormat, errorText, evaluateAmount, formatDate, money } from "./format";
+import { activeFormat, editableDecimal, errorText, evaluateAmount, formatDate, money } from "./format";
 import { Modal } from "./forms";
 import { CancelButton, Unsaved } from "./Unsaved";
 import { t, tc, useLanguage } from "./i18n";
@@ -40,7 +40,8 @@ type Form = {
 };
 /** An amount or a rate as the budget writes it; the engine's are plain decimals ("1234.56"). */
 const shown = (field: Field | undefined, value: string) =>
-  field?.kind === "money" || field?.kind === "percent" ? value.replace(".", activeFormat().number.decimal) : value;
+  field?.kind === "money" ? editableDecimal(value) :
+  field?.kind === "percent" ? value.replace(".", activeFormat().number.decimal) : value;
 const valuesOf = (form: Form): Values => Object.fromEntries(form.fields.map((f) => [f.name, shown(f, f.value)]));
 /** A typed amount in cents; null for one that can't be read. */
 const typed = (value: string | undefined) => {

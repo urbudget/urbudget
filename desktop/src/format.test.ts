@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { activeFormat, configureFormat, editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
+import { activeFormat, configureFormat, editableAmount, editableDecimal, errorText, evaluateAmount, formatDate, money } from "./format";
 import { EngineError } from "./engineCall";
 import { orderedGroups } from "./categories";
 import { rangeFor } from "./ui/DatePickers";
@@ -27,6 +27,16 @@ it("hides only empty fractions in whole-unit currencies and keeps exact editable
 });
 
 describe("amounts people type", () => {
+  it.each("BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX VND VUV XAF XOF XPF".split(" "))(
+    "uses whole digits in %s fields and preserves fractions", (currency) => {
+      configureFormat({ currency, numberFormat: { decimal: ",", group: "." } });
+      expect(evaluateAmount("12005600")).toBe(1_200_560_000);
+      expect(evaluateAmount("120.056 + 2 * 3")).toBe(12_006_200);
+      expect(editableDecimal("120056.00")).toBe("120056");
+      expect(editableDecimal("120056.50")).toBe("120056,50");
+      expect(editableAmount(evaluateAmount("5/2"))).toBe("2,50");
+    },
+  );
   it("accepts plain amounts with grouping", () => {
     expect(evaluateAmount("1,234.56")).toBe(123456);
     expect(evaluateAmount("-20")).toBe(-2000);
