@@ -16,7 +16,10 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createRequire } from 'node:module';
+import { createInterface } from 'node:readline';
+import { json } from 'node:stream/consumers';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LANGUAGES } from './captions.mjs';
 import { launchChrome } from './chrome.mjs';
@@ -47,7 +50,7 @@ window.__TAURI_INTERNALS__ = {
   unregisterCallback(id) { delete callbacks[id]; },
   runCallback(id, value) { callbacks[id]?.(value); },
   async invoke(command, args = {}) {
-    if (command === "engine_call") return (await fetch("/__engine", { method: "POST", body: JSON.stringify(args) })).json();
+    if (command === "engine_call") return (await fetch("/__engine", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(args) })).json();
     if (command === "plugin:app|version") return "1.0.0";
     if (command === "plugin:event|listen") return 1;
     if (command === "secret_store") return "Credential Manager";
@@ -71,24 +74,56 @@ if (!args.includes('--site')) {
 }
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json', '.wasm': 'application/wasm' };
 
-/** One language's site: the built page, and its engine calls passed to that language's host. */
-async function serve(enginePort) {
-  const server = http.createServer((req, res) => {
+/** The host owns one temporary library. Calls and replies share a private pipe in request order. */
+async function openHost(folder) {
+  const host = spawn(hostBinary, [folder], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const closed = new Promise((resolve) => host.once('close', resolve));
+  const replies = createInterface({ input: host.stdout })[Symbol.asyncIterator]();
+  // If the host exits mid-call, stdout closes too. Report it to the waiting caller.
+  host.stdin.on('error', () => host.kill());
+  await once(host, 'spawn');
+  let tail = Promise.resolve();
+  return {
+    call(args) {
+      tail = tail.then(async () => {
+        host.stdin.write(JSON.stringify(args) + '\n');
+        const line = await replies.next();
+        if (line.done) throw new Error('The capture engine stopped. Rebuild the page_host example.');
+        return JSON.parse(line.value);
+      });
+      return tail;
+    },
+    async close() { host.stdin.end(); await closed; },
+  };
+}
+
+/** One language's site. Only the capture page can ask its host to run an engine call. */
+async function serve(host) {
+  const server = http.createServer(async (req, res) => {
+    const address = '127.0.0.1:' + server.address().port;
+    if (req.headers.host !== address) { res.writeHead(403); res.end(); return; }
     if (req.url === '/__engine') {
-      const up = http.request({ host: '127.0.0.1', port: enginePort, method: 'POST', headers: req.headers, agent: false }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
-      up.on('error', () => { res.writeHead(502); res.end(); });
-      req.pipe(up);
+      if (req.method !== 'POST' || req.headers.origin !== 'http://' + address || req.headers['content-type'] !== 'application/json') {
+        res.writeHead(403); res.end(); return;
+      }
+      try {
+        const reply = await host.call(await json(req));
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(reply));
+      } catch { res.writeHead(502); res.end(); }
       return;
     }
-    const file = path.join(site, req.url === '/' ? 'index.html' : decodeURIComponent(req.url.split('?')[0]));
-    if (!file.startsWith(site) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
+    let file;
+    try { file = path.join(site, req.url === '/' ? 'index.html' : decodeURIComponent(req.url.split('?')[0])); }
+    catch { res.writeHead(400); res.end(); return; }
+    if (!file.startsWith(site + path.sep) || file.includes('\0') || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
     fs.createReadStream(file).pipe(res);
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   return server;
 }
-const freePort = () => new Promise((resolve) => { const s = http.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 // ---------- What each slide does ----------
 
@@ -130,15 +165,14 @@ const GLYPHS = `(() => { const style = document.createElement("style"); style.te
 
 async function captureLanguage(tab, lang) {
   const folder = path.join(work, `library-${lang}`);
-  const enginePort = await freePort();
-  const host = spawn(hostBinary, [folder, String(enginePort)], { stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise((resolve, reject) => { host.stdout.once('data', resolve); host.once('exit', () => reject(new Error('the engine host stopped'))); });
-  const server = await serve(enginePort);
-  const origin = `http://127.0.0.1:${server.address().port}`;
+  const host = await openHost(folder);
+  let server;
   try {
+    server = await serve(host);
+    const origin = `http://127.0.0.1:${server.address().port}`;
     const { budget, csv } = buildLocalizedIosSeed(lang);
     const engine = async (method, params) => {
-      const reply = await (await fetch(`${origin}/__engine`, { method: 'POST', body: JSON.stringify({ method, params }) })).json();
+      const reply = await host.call({ method, params });
       if (reply.error) throw new Error(`${method}: ${reply.error.message}`);
       return reply.ok;
     };
@@ -162,9 +196,9 @@ async function captureLanguage(tab, lang) {
     }
     console.log(`OK desktop ${lang}`);
   } finally {
-    server.closeAllConnections();
-    server.close();
-    host.kill();
+    server?.close();
+    server?.closeAllConnections();
+    await host.close();
   }
 }
 
