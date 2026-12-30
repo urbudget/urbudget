@@ -4569,4 +4569,6 @@
     <string name="bank_reverse_signs">Les achats arrivent en entrées d\'argent</string>
     <string name="category_usage_savings_goals">Objectifs d\'épargne</string>
     <string name="account_type_term_deposit_one">Dépôt à terme</string>
+    <string name="section_accrued_income">Revenus courus</string>
+    <string name="section_broker_cash">Liquidités chez le courtier</string>
 </resources>

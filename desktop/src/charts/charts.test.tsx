@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { compactApart, compactMoney, compactMoneyBy, heatLevels, niceTicks, spanTicks, squarify } from "./scale";
+import { compactMoney, compactMoneyBy, heatLevels, niceTicks, shortApart, shortMoney, spanTicks, squarify } from "./scale";
 import { ColumnChart, Donut, LinesChart } from "./Charts";
 import { money, shiftDate } from "../format";
 import { today } from "../types";
@@ -92,12 +92,20 @@ it("ticks are round, include zero and cover the data", () => {
   expect(compactMoney(-1_234_500_000)).toBe("-12M");
 });
 
-it("rounds a short amount half away from zero, the same for spending and income, and says enough to tell two apart", () => {
+it("rounds an axis label half away from zero, the same for spending and income", () => {
   // 1,950.00 is 2K whichever its sign; 999.95 rounds up to 1K, and 9,999.50 to 10K, not 1000 or 10.0K.
   expect([195_000, -195_000, 95_000, 99_995, 999_950, -50, -40].map((c) => compactMoney(c))).toEqual(["2K", "-2K", "950", "1K", "10K", "-1", "0"]);
-  expect(compactApart(2_180_000, 2_200_000)).toBe("21.8K");
-  expect(compactApart(2_200_000, 2_180_000)).toBe("22K");
-  expect(compactApart(2_215_000, 2_195_000)).toBe("22.2K");
+});
+
+it("writes a short amount in whole units up to 99,999, then to a tenth of a thousand or a hundredth of a million", () => {
+  expect([126_140, 126_150, -126_140, 0, 95_000, 9_999_900].map(shortMoney)).toEqual(["1,261", "1,262", "-1,261", "0", "950", "99,999"]);
+  expect([9_999_950, 12_610_000, 12_600_000, 99_994_900, 99_995_000, 126_000_000, -1_234_567_800].map(shortMoney)).toEqual(["100K", "126.1K", "126K", "999.9K", "1M", "1.26M", "-12.35M"]);
+  // Less than one is written out: not 0, which it isn't.
+  expect([40, -40, 99].map(shortMoney)).toEqual(["0.40", "-0.40", "0.99"]);
+  // Changed by less than that shows, it's written in full.
+  expect(shortApart(126_140, 126_100)).toBe("1,261.40");
+  expect(shortApart(126_140, 130_000)).toBe("1,261");
+  expect(shortApart(126_140, 126_140)).toBe("1,261");
 });
 
 it("stacks columns and shows every series with the total on focus", () => {
@@ -125,14 +133,13 @@ it("breaks spending down by group, then by category, then opens the register", a
   const b = demoBudget();
   const [rent, groceries] = [b.categories.find((c) => c.id === "rent")!, b.categories.find((c) => c.id === "groceries")!];
   const categories = { [rent.id]: 2000, [groceries.id]: 1000 };
-  mocked.read.mockResolvedValue(
-    reportData({
-      months: [{ ...MONTH, month: "2026-10", spending: 3000, netIncome: -3000, categories, groups: { Essentials: 3000 } }],
-      categories,
-      spending: 3000,
-      groups: { Essentials: 3000 },
-    }),
-  );
+  const data = reportData({
+    months: [{ ...MONTH, month: "2026-10", spending: 3000, netIncome: -3000, categories, groups: { Essentials: 3000 } }],
+    categories,
+    spending: 3000,
+    groups: { Essentials: 3000 },
+  });
+  mocked.read.mockImplementation(async (_b: unknown, method: string) => (method === "reportDrill" ? drillOf([]) : data));
   const onInspect = vi.fn();
   render(<Reports budget={b} budgetId="test" month="2026-10" onInspect={onInspect} />);
   const groups = await screen.findByRole("list", { name: "Spending by Group" });
@@ -141,7 +148,7 @@ it("breaks spending down by group, then by category, then opens the register", a
   const inGroup = screen.getByRole("list", { name: `Spending in ${rent.group}` });
   fireEvent.click(within(inGroup).getByRole("button", { name: new RegExp(`^${rent.name}`) }));
   // A category lists its transactions first; the register is one more click away.
-  const dialog = screen.getByRole("dialog", { name: rent.name });
+  const dialog = await screen.findByRole("dialog", { name: rent.name });
   fireEvent.click(within(dialog).getByRole("button", { name: /Open in register/ }));
   // The register opens with a way back to this list, named for it; the list stays open under it.
   expect(onInspect).toHaveBeenCalledWith(
@@ -256,7 +263,7 @@ it("opens a payee's transactions from the payee treemap", async () => {
   fireEvent.focus(first);
   expect(within(map.parentElement!).getByRole("status").textContent).toContain("75.0% of spending");
   fireEvent.click(first);
-  const dialog = screen.getByRole("dialog", { name: "Lulu" });
+  const dialog = await screen.findByRole("dialog", { name: "Lulu" });
   expect(await within(dialog).findByRole("table", { name: "Lulu transactions" })).toBeTruthy();
   expect(mocked.read).toHaveBeenCalledWith(expect.anything(), "reportDrill", expect.objectContaining({ dimension: "payee", key: "Lulu" }), expect.anything());
   fireEvent.click(within(dialog).getByRole("button", { name: /Open in register/ }));
@@ -434,7 +441,8 @@ it("maps the top payees and points to the rest in the table", async () => {
   const payees = Object.fromEntries(
     Array.from({ length: 30 }, (_, i) => [`Payee ${i + 1}`, { amount: i < 10 ? 10_000 : 100, count: 1, average: i < 10 ? 10_000 : 100 }]),
   );
-  mocked.read.mockResolvedValue(reportData({ payees, spending: 102_000, payeeSpending: 102_000 }));
+  const data = reportData({ payees, spending: 102_000, payeeSpending: 102_000 });
+  mocked.read.mockImplementation(async (_b: unknown, method: string) => (method === "reportDrill" ? drillOf([]) : data));
   sessionStorage.setItem("lb:reports:place", "payees");
   render(<Reports budget={demoBudget()} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
   const map = await screen.findByRole("list", { name: "Spending by Payee" });
@@ -451,7 +459,7 @@ it("maps the top payees and points to the rest in the table", async () => {
   expect(within(table).getAllByRole("row").length).toBeLessThan(31);
   fireEvent.scroll(screen.getByRole("region", { name: "Payee spending rows" }), { target: { scrollTop: 30 * 36 } });
   fireEvent.click(within(table).getByRole("button", { name: "Payee 30" }));
-  expect(screen.getByRole("dialog", { name: "Payee 30" })).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "Payee 30" })).toBeTruthy();
 });
 
 it("fits an axis to values far from zero, and labels its steps so they differ", () => {

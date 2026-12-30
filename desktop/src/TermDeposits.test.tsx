@@ -1,10 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { applySteps, engineRead, engineReadNow } from "./testEngine";
 import { today, type Budget } from "./types";
 import { step } from "./steps";
 import type { Transform } from "./useBudget";
-import { certificateStanding, type Certificate } from "./deposits";
+import { certificateStanding, warmDepositAccounts, type Certificate } from "./deposits";
 import { Liquidity, LockedStat } from "./Liquidity";
 import { SavingsDeposits } from "./reports/SavingsDeposits";
 import { DepositAccount } from "./TermDeposits";
@@ -246,4 +246,23 @@ it("shows the balance history of an older savings account without claiming zero 
   expect(screen.queryByText("Net Earnings")).toBeNull();
   expect(screen.queryByText("Yield")).toBeNull();
   expect(screen.queryByText("Interest")).toBeNull();
+});
+
+it("opens a savings account on the page's own layout, at once when it was worked out ahead", async () => {
+  const savings: Budget = { ...sample, accounts: [{ ...sample.accounts[0], accountType: "savings", onBudget: true }] };
+  const cold = render(<DepositAccount budget={{ ...savings }} accountId="Funding" savings transform={vi.fn()} />);
+  const room = document.querySelector(".deposits-page[aria-hidden]")!;
+  expect(room.querySelectorAll(".loan-prompt")).toHaveLength(2);
+  expect(room.querySelector("button")).toBeNull();
+  expect(await screen.findByText("How much does this account earn?")).toBeTruthy();
+  expect(document.querySelector(".deposits-page[aria-hidden]")).toBeNull();
+  expect(document.querySelectorAll(".loan-prompt")).toHaveLength(2);
+  cold.unmount();
+  const ready = { ...savings };
+  const stops = warmDepositAccounts(ready, { after: 0 });
+  expect(stops).toHaveLength(1);
+  await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+  render(<DepositAccount budget={ready} accountId="Funding" savings transform={vi.fn()} />);
+  expect(screen.getByText("How much does this account earn?")).toBeTruthy();
+  stops.forEach((stop) => stop());
 });

@@ -469,6 +469,8 @@ private val KindSections = listOf("Stocks", "Funds", "Bonds", "Options", "Future
 /** A balance sheet section's name in the interface's language, by the engine's key for it. */
 fun sectionLabel(section: String): String = when (section) {
     "cash" -> Words[R.string.section_cash_bank]
+    "brokerCash" -> Words[R.string.section_broker_cash]
+    "accruedIncome" -> Words[R.string.section_accrued_income]
     in KindSections -> HoldingsPage.kindName(section)
     OTHER_INVESTMENTS -> Words[R.string.section_other_investments]
     "property" -> Words[R.string.section_property]
@@ -2021,7 +2023,10 @@ fun balanceSheetView(sheet: BalanceSheetData, ctx: ReportBudget, today: LocalDat
         return listOfNotNull(currencies, subtitle(l.start, l.end, of, owed)).joinToString("\n")
     }
     val notes = buildList {
-        if (sheet.startUnknown.isNotEmpty()) add(Words[R.string.report_sheet_start_unknown, accountNames(sheet.startUnknown, ctx)])
+        // With what each was worth then: the totals have it, and no line by type does.
+        if (sheet.startUnknown.isNotEmpty()) add(Words[R.string.report_sheet_start_unknown, sheet.startUnknown.joinToString(Words[R.string.list_separator]) { id ->
+            Money.own(ctx.accountName(id)) + (sheet.accountStarts[id]?.let { " (${ctx.money(it)})" } ?: "")
+        }])
         if (sheet.unsplit.isNotEmpty()) add(Words[R.string.report_sheet_unsplit, accountNames(sheet.unsplit, ctx)])
         // Where a source started or stopped telling funds from stocks, their starts aren't shown apart: what they did together is.
         sheet.stocksAndFunds?.takeIf { it != 0L }?.let { change ->

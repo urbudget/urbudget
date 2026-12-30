@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import { api } from "./bridge";
@@ -7,7 +7,7 @@ import { Modal } from "./forms";
 import { money, monthOnly, shiftMonth } from "./format";
 import type { Budget } from "./types";
 import { getLanguage, msg, t, tn } from "./i18n";
-import { PageProgress, Reveal, SlowSpinner, useOpenWhenReady, usePageData } from "./ui";
+import { PageProgress, Reveal, SlowSpinner, useMeanwhile, useOpenWhenReady, usePageData, warmPage } from "./ui";
 import { useSelectionLimit, type AutoAssignEffect, type AutoAssignPreview, type UnderfundedPreview } from "./quickAssignLimit";
 import { MASK } from "./privacy";
 import { RevealButton, useMasked, useReveal } from "./ui/privacy";
@@ -79,17 +79,24 @@ type Preview = Record<string, AutoAssignEffect | null>;
  * What each quick-assign option would do, the engine's figures in one call (`autoAssignOptions`;
  * ui/page.tsx keeps it, per month and selection): `preview` is null while it works. `shown` is what
  * to show meanwhile: after an edit, the same categories' last figures, rather than every option
- * blanking at each change; never another selection's or month's.
+ * blanking at each change. As categories are ticked one by one, the last selection's hold until
+ * the next are in (its options can't be opened: `held`), dimmed once that's slow; never another
+ * month's.
  */
-function useAutoAssignPreview(budget: Budget, month: string, ids: string[], limit: boolean, asOfDate: string) {
+function useAutoAssignPreview(budget: Budget, month: string, ids: string[], limit: boolean, asOfDate: string, all: boolean) {
   const asOfMonth = asOfDate.slice(0, 7);
-  const page = usePageData<Preview>(
-    "quickAssign",
-    [month, asOfDate, limit, ids],
-    (signal) => api.autoAssignOptions(budget, month, ids, limit, { asOfMonth, asOfDate, signal }),
-    [budget],
-  );
-  return { preview: page.current ? page.data! : null, shown: page.data ?? null, slow: page.slow, error: !!page.error, retry: page.reload };
+  const read = (month: string) =>
+    ["quickAssign", [month, asOfDate, limit, ids], (signal: AbortSignal) => api.autoAssignOptions(budget, month, ids, limit, { asOfMonth, asOfDate, signal }), [budget]] as const;
+  const page = usePageData<Preview>(...read(month));
+  // Once the month's is in, the months either side are worked out ahead, for This month's panel to
+  // come with the rest of the page.
+  useEffect(() => {
+    if (!all || !page.current) return;
+    const stops = [-1, 1].map((step) => warmPage<Preview>(...read(shiftMonth(month, step))));
+    return () => stops.forEach((stop) => stop());
+  }, [all, page.current, budget, month, asOfDate, limit, ids.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMeanwhile(page, month) ?? null;
+  return { preview: page.current ? page.data! : null, shown, slow: page.slow, error: !!page.error, retry: page.reload };
 }
 
 /** "+1,234.56" or "−1,234.56", with a real minus sign; while amounts are hidden, the mask alone (the sign is hidden too). */
@@ -122,7 +129,7 @@ export function useQuickAssign({ budget, budgetId = "", month, ids, all, readyTo
   // A selection's Underfunded can be limited to the money there is; every category's always is.
   const selection = useSelectionLimit(budgetId, `${month}\n${ids.join(",")}`);
   const limit = all || selection.limit;
-  const { preview, shown, slow, error, retry } = useAutoAssignPreview(budget, month, ids, limit, asOfDate);
+  const { preview, shown, slow, error, retry } = useAutoAssignPreview(budget, month, ids, limit, asOfDate, all);
   // The option open, and the title of the button that opened it when that isn't the option's own
   // name (This month's Fund targets and Return to Unassigned).
   const [opened, setOpened] = useState<{ mode: string; title?: string } | null>(null);

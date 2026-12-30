@@ -5,11 +5,11 @@ import { LinesChart, BarList, ColumnChart, Donut, Legend, type Series } from "..
 import { formatDate, money, monthName, percent } from "../format";
 import { holdingLine, kindName, ownAmount, sourceName } from "../holdings";
 import { lackOf, staleHoldings } from "../Investments";
-import { Held, PageProgress, Placeholder, Tabs, useChanged, useKeptRoom } from "../ui";
+import { Held, PageProgress, Steady, Tabs } from "../ui";
 import { formatCount, list, ltr, msg, t, tn } from "../i18n";
 import { today, type Budget, type Portfolio, type PortfolioAccount } from "../types";
 import { usePortfolio } from "./portfolio";
-import { OTHER, Panel, ReportTable, SERIES, Tiles, fmt, headingWidth, ranked, signed, sum, useReportColumns } from "./shared";
+import { OTHER, Panel, ReportRoom, ReportTable, SERIES, Tiles, fmt, headingWidth, ranked, signed, sum, useReportColumns } from "./shared";
 
 /** The three reports on investments: how they did, what they hold, and what they earned and cost. */
 export type InvestmentsReport = "performance" | "allocation" | "earnings";
@@ -49,26 +49,22 @@ export function Investing({
   onOpenAccount?: OpenAccount;
 }) {
   const { data, current, slow, error, retry } = usePortfolio(budget, filter);
-  // Other months' or accounts' holdings can't stand in while these are read: their room is kept.
-  const room = useKeptRoom<HTMLDivElement>(!data && !error);
-  if (!data)
-    return (
-      <div className="report-body" ref={room.ref} style={room.style}>
-        {error ? (
+  const body = data && { portfolio: data, budget, onOpenAccount };
+  return (
+    <Steady waiting={!data && !error} of={report} room={<ReportRoom view={report} />}>
+    {!body ? (
+      <div className="report-body">
+        {error && (
           <p className="form-error" role="alert">
             {error}{" "}
             <button className="link-button" onClick={retry}>
               {t("Retry report")}
             </button>
           </p>
-        ) : (
-          <Placeholder />
         )}
       </div>
-    );
-  const body = { portfolio: data, budget, onOpenAccount };
-  return (
-    <div className="report-body" key={report} ref={room.ref}>
+    ) : (
+    <div className="report-body" key={report}>
       <PageProgress active={slow} />
       {/* Reading them again failed: the last figures stay, held, and it says so over them. */}
       {error && (
@@ -84,6 +80,8 @@ export function Investing({
         {report === "performance" ? <Performance {...body} /> : report === "allocation" ? <Allocation {...body} /> : <Earnings {...body} />}
       </Held>
     </div>
+    )}
+    </Steady>
   );
 }
 
@@ -118,8 +116,6 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
   const months = p.months.map((m) => m.month);
   const [showBaseline, setShowBaseline] = useState(true);
   const [measure, setMeasure] = useState<"value" | "gain" | "rate">("value");
-  // Switching what the chart shows crossfades it; the first view comes in as the page does.
-  const swapped = useChanged(measure);
   const point = usePoint(months, initialMonth, JSON.stringify(p.accounts.map(a => a.accountId)));
   const m = p.months[point.index];
   const accounts = m?.split ? p.accounts.flatMap(a => {
@@ -176,7 +172,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
         tabs={[{id:"value", label:t("Value")},{id:"gain", label:t("Gain")},{id:"rate", label:t("Return")}]} />}>
         {/* Over the chart, as on the other reports. */}
         <PointControls point={point}>{m && <>{t("Cumulative")} · {t("Gain")} {signed(m.cumulativeGain)} · {t("Return")} {rate(m.rate ?? null)}</>}</PointControls>
-        <div key={measure} className={swapped ? "chart-swap" : undefined}>
+        <div key={measure}>
         {measure === "value" ? <><ColumnChart
           selection={point}
           months={months}

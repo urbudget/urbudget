@@ -12,6 +12,7 @@ import { ReviewDeclined } from "./EditReview";
 import { subcategoryIndex, subcategoryName, type SubcategoryIndex, type SubcategorySelector } from "./categories";
 import { errorText, money, monthName } from "./format";
 import { rowName } from "./reports/subcategoryBreakdown";
+import { useMeanwhile } from "./ui";
 import { startEdge } from "./ui/Popover";
 import { useAmountsHidden } from "./ui/privacy";
 import { t } from "./i18n";
@@ -120,7 +121,8 @@ export function SubcategoryRows({
 }: SubcategoryRowsProps) {
   useAmountsHidden();
   const spending = useMonthSpending(budget, open ? month : null);
-  const spent = spending.data?.categories[category.id];
+  // The last month's rows stay until this one's are in, rather than folding up and opening again.
+  const spent = useMeanwhile(spending)?.categories[category.id];
   const index = subcategoryIndex(budget);
   const rows = open ? budgetSubcategoryRows(index, category.id, spent) : [];
   // Add subcategory waits for the rows it ends (or a read that failed), so they don't arrive above it.

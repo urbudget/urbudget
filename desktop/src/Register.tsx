@@ -19,7 +19,8 @@ import { api } from "./bridge";
 import { enterDueStep, schedulesStep, step, transactionStep, workflow, type Step } from "./steps";
 import type { Transform } from "./useBudget";
 import { errorText, exactMoney, formatDate, money, tone } from "./format";
-import { Menu, SlowSpinner, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
+import { Menu, SLOW_MS, SlowSpinner, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
+import { useLasted } from "./useSteady";
 import { useLearnPayee } from "./useLearnPayee";
 import { useCategoryCreator } from "./NewCategory";
 import { textWidth, useColumns } from "./ui/columns";
@@ -54,7 +55,7 @@ import {
 } from "./TransactionRow";
 import { FlagNamesDialog } from "./FlagNames";
 import { ScheduleDialog, type ScheduleStart } from "./forms";
-import { RepeatingPayments } from "./Repeating";
+import { RepeatingPayments, useRepeatingReady } from "./Repeating";
 import { SchedulesModal, useScheduledFigures } from "./SchedulesModal";
 import { withoutHint } from "./payeeChoice";
 import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
@@ -710,7 +711,7 @@ export function Register({
   }, [readOnly]);
   const [editLines, setEditLines] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
-  const pinned = usePinned();
+  const pinned = usePinned(accountId);
   const rowsStart = useRef<HTMLDivElement>(null);
   const [rowsTop, setRowsTop] = useState(HEAD);
   const [scrollTop, setScrollTop] = useState(0);
@@ -778,7 +779,8 @@ export function Register({
     [filters.text, filters.terms, from, to],
   );
   // Today as of this render, so spending posted after midnight needs a category straight away.
-  const match = useRegisterMatch(budget, accountId, matcherQuery, today());
+  // Filters it opened with, rather than ones typed over the rows on screen (`reset`).
+  const match = useRegisterMatch(budget, accountId, matcherQuery, today(), filters === reset.current);
   const stale = match.state === "stale" || match.state === "loading" || !match.current;
   // Another list of rows (another query's matches) starts at the top with nothing selected.
   useLayoutEffect(() => {
@@ -887,6 +889,9 @@ export function Register({
   // until they're in.
   const reportScope = useReportTransactionIds(budget, filters.reportQuery, from, to);
   const reportIds = filters.reportQuery ? (reportScope ?? NO_REPORT_IDS) : null;
+  // What it opened on is still being found: said once that's slow, and never as "none match".
+  const finding = match.state === "loading" || (!!filters.reportQuery && !reportScope);
+  const slowFinding = useLasted(finding, SLOW_MS);
   // Each row's place in the matcher's answers, worked out once per prepare rather than looked up
   // by id on every keystroke (placesOf keeps them while the search is empty).
   const places = useMemo(() => (match.places ? placesOf(entries, match.places) : null), [entries, match.places]);
@@ -1025,6 +1030,7 @@ export function Register({
   // The heading's figures, the engine's: what's due in the next 30 days for this register's
   // account(s), every occurrence. Shown only while no search narrows the schedules listed.
   const scheduled = useScheduledFigures(budget, accountId);
+  const repeating = useRepeatingReady(budget, schedulesOpen && !readOnly);
   const dueSoon = matchingUpcoming.length === upcoming.length ? { in: scheduled?.comingIn ?? 0, out: scheduled?.goingOut ?? 0 } : { in: 0, out: 0 };
   // An account's register starts from its opening balance, so that's listed too (as YNAB's
   // "Starting Balance"), oldest, when the list is in date order and nothing is filtered out.
@@ -1695,7 +1701,8 @@ export function Register({
           earliest={earliest}
           count={ids.length}
           receivingRows={receivingRows}
-          pending={stale}
+          pending={stale || finding}
+          unknown={finding}
           // Search's list and what it said about it go together.
           scope={scope ? { onClear: () => (setScope(null), setNotice(null)) } : undefined}
           exportable={!stale}
@@ -2131,9 +2138,9 @@ export function Register({
               </div>
             </div>
           ) : (
-            !items.length && (
+            !items.length && (!finding || slowFinding) && (
               <div className="register-empty">
-                {match.state === "loading" ? (
+                {finding ? (
                   <SlowSpinner>{t("Finding matching transactions…")}</SlowSpinner>
                 ) : (
                   <h3>{t("No transactions match these filters.")}</h3>
@@ -2153,6 +2160,7 @@ export function Register({
           title={all ? t("Scheduled transactions") : t("Scheduled · {account}", { account: accountNames.get(accountId) ?? "" })}
           items={upcoming}
           figures={scheduled}
+          ready={!!scheduled && (readOnly || repeating)}
           showAccount={all}
           close={() => setSchedulesOpen(false)}
           onEdit={onEditSchedule}

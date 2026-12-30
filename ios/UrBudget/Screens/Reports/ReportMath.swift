@@ -609,6 +609,8 @@ enum ReportMath {
     /// The balance sheet's sections, named in the app's language.
     enum SheetSection {
         static let cash = String(localized: "Cash and bank")
+        static let brokerCash = String(localized: "Cash at brokers")
+        static let accruedIncome = String(localized: "Accrued income")
         /// Holdings no source gave a kind for, and an investment account nothing breaks down.
         static let otherInvestments = String(localized: "Other investments")
         static let property = String(localized: "reports.section.property", defaultValue: "Property", comment: "Balance sheet section: houses and land.")
@@ -627,7 +629,7 @@ enum ReportMath {
     /// The names of the engine's balance sheet sections (`balanceSheet`), by its keys; a kind of
     /// holding is named as the Holdings page names it.
     private static let sheetSectionNames: [String: String] = [
-        "cash": SheetSection.cash, otherInvestmentsKey: SheetSection.otherInvestments, "property": SheetSection.property,
+        "cash": SheetSection.cash, "brokerCash": SheetSection.brokerCash, "accruedIncome": SheetSection.accruedIncome, otherInvestmentsKey: SheetSection.otherInvestments, "property": SheetSection.property,
         "vehicles": SheetSection.vehicles, "receivables": SheetSection.receivables, "otherAssets": SheetSection.otherAssets, "termDeposits": String(localized: "Term deposits"),
         "inCredit": SheetSection.inCredit, "creditCards": SheetSection.creditCards, "linesOfCredit": SheetSection.linesOfCredit,
         "mortgages": SheetSection.mortgages, "loans": SheetSection.loans, "otherDebts": SheetSection.otherDebts, "overdrawn": SheetSection.overdrawn,

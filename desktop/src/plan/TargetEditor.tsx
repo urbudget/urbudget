@@ -4,6 +4,9 @@
 // it does to the category's Available. Its kind and dates open under the amount, the Budget page's
 // own fields. Enter or a click elsewhere keeps it among the changes not applied yet; Escape takes
 // it back. Snooze, for the month or months open, is kept among them at once.
+//
+// It holds still while an amount is typed: everything that answers it has its place from the start,
+// and the panel keeps where it opened (Popover's `hold`).
 import { ChartNoAxesColumn, ChevronDown, Repeat, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { editableAmount, errorText, evaluateAmount, monthName, monthOnly, shiftMonth } from "../format";
@@ -16,8 +19,7 @@ import { ordinaryTarget, versionIn } from "../targetChanges";
 import type { Budget, Category } from "../types";
 import { Popover, usePageData } from "../ui";
 import { useMoney } from "../ui/privacy";
-import { Tick } from "./Tick";
-import { AmountStepper, Outcome, QuickAmounts, coverWords, tenPercent } from "./EditorParts";
+import { AmountStepper, Line, QuickAmounts, ShortNote, coverWords, outcome, tenPercent } from "./EditorParts";
 import { cellState, cellWords, draftSteps, monthly, monthsBetween, notPlanned, ownsTarget, raise, rowOf, setTarget, targetStart, type Draft, type Plan, type Span } from "./model";
 import { usualTarget } from "./Recent";
 
@@ -33,6 +35,9 @@ export function editable(category: Category, span: Span, current: string, plan: 
   return span.from === span.through || monthly(plan, category.id, span.from);
 }
 
+/** What a shortfall's note takes, two lines of it: it can show as an amount is typed. */
+const NOTE_ROOM = 68;
+
 export function TargetEditor({
   budget,
   category,
@@ -43,7 +48,6 @@ export function TargetEditor({
   current,
   before,
   plan,
-  working,
   onTrial,
   onKeep,
   onCancel,
@@ -60,11 +64,9 @@ export function TargetEditor({
   /** What was typed on the square to open it: the amount starts with it. */
   typed?: string;
   current: string;
-  /** The plan when the editor opened, and the plan shown now: with what's typed in it once it's worked out. */
+  /** The plan when the editor opened, and the plan shown now: with what's typed in it once it's worked out, the last one until then. */
   before: Plan;
   plan: Plan;
-  /** What's typed is being worked out. */
-  working: boolean;
   onTrial: (drafts: Draft[] | null) => void;
   /** Keeps `drafts` among the changes not applied yet: none, and nothing is. */
   onKeep: (drafts: Draft[]) => void;
@@ -197,14 +199,20 @@ export function TargetEditor({
         ...tenPercent(base),
       ]
     : [];
-  // A later month it would end short, and the raise that covers it: offered until something's typed.
-  const short = !drafts && !pending && !first ? before.shortfalls.find((s) => s.categoryId === category.id && s.perMonth > 0) : undefined;
+  // Where its Available ends up in the plan, and a later month it would end short with the raise that
+  // covers it: offered until something's typed.
+  const was = outcome(before, category, current);
+  const now = outcome(plan, category, current);
+  const cover = !first && was.short && was.short.perMonth > 0 ? was.short : undefined;
 
   // The category's figures in the month (one month), live; and what the change does to its Available.
   const row = rowOf(plan.months.find((m) => m.month === span.from), category.id);
-  // Nothing to add up in a month a category has never been used in, nor over its open fields.
+  // Nothing to add up for a first target in a month the category has never been used in: the plan
+  // behind says it all.
   const opens = snoozes[0];
-  const figures = !details && !(first && can && !opens?.carried && !opens?.assigned && !opens?.activity);
+  const bare = first && can && !opens?.carried && !opens?.assigned && !opens?.activity;
+  const figures = single && !!row && !bare;
+  const end = can && !bare && now.end?.month !== span.from ? now.end : undefined;
   // This month's Available at its end, once the rest of what's expected is spent (plan.rs `ending`):
   // what the next month carries over.
   const ending = span.from === current ? plan.months.find((m) => m.month === current)?.ending?.[category.id] : undefined;
@@ -216,7 +224,10 @@ export function TargetEditor({
   // back to the square and give it to the field again, selecting what's typed.
   const at = useMemo(() => ({ current: anchor }), [anchor]);
   const amountLabel = single && !first ? t("Target") : t("Target each month");
-  const words = (form && read.data?.words) || opening?.words;
+  // Its kind in words: with its fields changed, the last read until the next one's in.
+  const reads = useRef(opening?.words);
+  if (form && read.data?.words) reads.current = read.data.words;
+  const words = (touched && reads.current) || opening?.words;
 
   return (
     <Popover
@@ -226,6 +237,7 @@ export function TargetEditor({
       label={t("{name}, {months}", { name: category.name, months: title })}
       className="plan-popover month-editor"
       focusNow={!!typed}
+      hold={NOTE_ROOM}
     >
       <form onSubmit={(e) => void keep(e)}>
         <header className="editor-head">
@@ -242,50 +254,37 @@ export function TargetEditor({
           <SnoozeNote row={last}>{onSnooze && <SnoozeButton on onClick={() => onSnooze(false)} className="secondary small" />}</SnoozeNote>
         )}
         {/* The month's target, then how its Available adds up, as the Budget page's month says it:
-            what the month before left, what's assigned, less what's spent. */}
-        {single && row && figures && (
+            what the month before left, what's assigned, less what's spent; then where the plan ends. */}
+        {(figures || end) && (
           <dl className="editor-figures">
-            {/* The target once: here, or in its field below when it can be changed. */}
-            {!can && (
-              <div className="target">
-                <dt>{t("Target")}</dt>
-                <dd>
-                  <Tick text={money(row.monthTarget)} />
-                </dd>
-              </div>
+            {figures && (
+              <>
+                {/* The target once: here, or in its field below when it can be changed. */}
+                {!can && (
+                  <Line label={t("Target")} className="target">
+                    {money(row.monthTarget)}
+                  </Line>
+                )}
+                <Line label={t("Carried over")} title={t("From {month}", { month: monthOnly(shiftMonth(span.from, -1)) })}>
+                  {money(row.carried)}
+                </Line>
+                <Line label={t("Assigned")}>{money(row.assigned)}</Line>
+                {/* A card's payment category takes money in as the card is spent on: its Activity, as the Budget page has it. */}
+                <Line label={category.paymentAccountId ? t("Activity") : t("Spending")}>{money(category.paymentAccountId ? row.activity : -row.activity)}</Line>
+                <Line label={t("Available")} className={`total${row.available < 0 ? " negative" : ""}`}>
+                  {money(row.available)}
+                </Line>
+                {ending !== undefined && (can || ending !== row.available) && (
+                  <Line label={t("Available at the end of {month}", { month: monthName(current, "short") })} className={`ending${ending < 0 ? " negative" : ""}`}>
+                    {money(ending)}
+                  </Line>
+                )}
+              </>
             )}
-            <div>
-              <dt title={t("From {month}", { month: monthOnly(shiftMonth(span.from, -1)) })}>{t("Carried over")}</dt>
-              <dd>
-                <Tick text={money(row.carried)} />
-              </dd>
-            </div>
-            <div>
-              <dt>{t("Assigned")}</dt>
-              <dd>
-                <Tick text={money(row.assigned)} />
-              </dd>
-            </div>
-            {/* A card's payment category takes money in as the card is spent on: its Activity, as the Budget page has it. */}
-            <div>
-              <dt>{category.paymentAccountId ? t("Activity") : t("Spending")}</dt>
-              <dd>
-                <Tick text={money(category.paymentAccountId ? row.activity : -row.activity)} />
-              </dd>
-            </div>
-            <div className={`total${row.available < 0 ? " negative" : ""}`}>
-              <dt>{t("Available")}</dt>
-              <dd>
-                <Tick text={money(row.available)} />
-              </dd>
-            </div>
-            {ending !== undefined && ending !== row.available && (
-              <div className={`ending${ending < 0 ? " negative" : ""}`}>
-                <dt>{t("Available at the end of {month}", { month: monthName(current, "short") })}</dt>
-                <dd>
-                  <Tick text={money(ending)} />
-                </dd>
-              </div>
+            {end && (
+              <Line label={t("Available at the end of {month}", { month: monthName(end.month, "short") })} className={`ending${end.available < 0 ? " negative" : ""}`} live>
+                {money(end.available)}
+              </Line>
             )}
           </dl>
         )}
@@ -316,21 +315,23 @@ export function TargetEditor({
               }}
             />
             {/* Another kind of target is that kind from its month on, never for one month alone. */}
-            {single && addsUp && !touched && (
+            {single && addsUp && (
               <div className="segmented" role="radiogroup" aria-label={t("Which months")}>
-                <button type="button" role="radio" aria-checked={mode === "only"} className={mode === "only" ? "selected" : undefined} onClick={() => setMode("only")}>
-                  {t("Only {month}", { month: monthName(span.from, "short") })}
-                </button>
-                <button type="button" role="radio" aria-checked={mode === "on"} className={mode === "on" ? "selected" : undefined} onClick={() => setMode("on")}>
-                  {t("From {month} on", { month: monthName(span.from, "short") })}
-                </button>
+                {(["only", "on"] as const).map((m) => {
+                  const chosen = (touched ? "on" : mode) === m;
+                  return (
+                    <button key={m} type="button" role="radio" aria-checked={chosen} disabled={touched && !chosen} className={chosen ? "selected" : undefined} onClick={() => setMode(m)}>
+                      {m === "only" ? t("Only {month}", { month: monthName(span.from, "short") }) : t("From {month} on", { month: monthName(span.from, "short") })}
+                    </button>
+                  );
+                })}
               </div>
             )}
             {single && (
               <div className={`editor-kind${details ? " open" : ""}`}>
                 <button type="button" className="editor-kind-toggle" title={t("Target behavior")} aria-expanded={details} disabled={!opened} onClick={() => setDetails(!details)}>
                   <Repeat size={15} aria-hidden />
-                  <span>{words ? <PhraseText phrase={words} /> : "…"}</span>
+                  <span>{words && <PhraseText phrase={words} />}</span>
                   <ChevronDown size={15} aria-hidden className="editor-kind-chevron" />
                 </button>
                 {details && opened && (
@@ -357,23 +358,6 @@ export function TargetEditor({
               <p className="planner-error" role="alert">
                 {problem || read.error}
               </p>
-            )}
-            {short ? (
-              <div className="editor-outcome on short">
-                <span>{t("In {month}, Available would be {amount} short.", { month: monthName(short.month), amount: money(short.amount) })}</span>
-                <button type="button" className="secondary small" onClick={() => take(raise(category, short.from, short.month, short.perMonth))}>
-                  {coverWords(short)}
-                </button>
-              </div>
-            ) : (
-              <Outcome
-                category={category}
-                current={current}
-                before={before}
-                plan={plan}
-                trying={!!drafts || pending}
-                working={working || pending}
-              />
             )}
           </>
         ) : asleep ? null : (
@@ -410,6 +394,15 @@ export function TargetEditor({
             )}
           </div>
         )}
+        {can && (
+          <ShortNote was={was.short} now={now.short}>
+            {cover && (
+              <button type="button" className="secondary small" disabled={!!drafts || pending} onClick={() => take(raise(category, cover.from, cover.month, cover.perMonth))}>
+                {coverWords(cover)}
+              </button>
+            )}
+          </ShortNote>
+        )}
         <div className="plan-popover-actions">
           {can ? (
             <>
@@ -417,7 +410,7 @@ export function TargetEditor({
                 {t("Cancel")}
               </button>
               <button type="submit" className="primary">
-                {drafts || pending ? t("Keep this change") : t("Done")}
+                {t("Done")}
               </button>
             </>
           ) : (

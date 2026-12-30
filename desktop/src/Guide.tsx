@@ -527,9 +527,15 @@ export function ExplainView({ explanation, act, learn, lines = true }: { explana
 
 /** Fetches an explanation; null while it comes, or when it can't. */
 export function useExplanation(budget: Budget, month: string, subject: ExplainSubject | null): Explanation | null {
+  return useExplained(budget, month, subject).explanation;
+}
+
+/** The same, saying when it's still on its way (`waiting`; not once it has failed). */
+export type Explained = { explanation: Explanation | null; waiting: boolean };
+export function useExplained(budget: Budget, month: string, subject: ExplainSubject | null): Explained {
   useLanguage();
   const read = usePageData("guideExplain", subject && { month, subject }, subject ? (signal) => api.guideExplain(budget, month, subject, signal) : null, [budget]);
-  return read.error ? null : (read.data ?? null);
+  return { explanation: read.error ? null : (read.data ?? null), waiting: !!subject && read.data === undefined && !read.error };
 }
 
 /** "How it adds up" in a dialog: for Unassigned, from Budget. */

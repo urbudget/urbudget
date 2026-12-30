@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { monthName } from "../format";
 import { MonthInput, MonthPicker, Popover, Tabs } from "../ui";
@@ -41,12 +41,6 @@ export function PeriodBar({
   onChange: (period: Period) => void;
 }) {
   const anchor = periodAnchor(period, today);
-  // A later period's name comes in from the end and an earlier one's from the start, as the arrows point.
-  const was = useRef(period.from);
-  const from = period.from < was.current ? "start" : "end";
-  useEffect(() => {
-    was.current = period.from;
-  }, [period.from]);
   const back = stepPeriod(period, -1, today, earliest);
   const forward = stepPeriod(period, 1, today, earliest);
   const count = monthCount(period);
@@ -68,11 +62,7 @@ export function PeriodBar({
         <MonthPicker
           value={anchor}
           onChange={(month) => onChange(periodAt(period, month, today))}
-          text={
-            <span key={periodLabel(period)} className={`period-text from-${from}`}>
-              {periodLabel(period)}
-            </span>
-          }
+          text={periodLabel(period)}
           label={t("Choose period")}
           className="secondary period-name"
         />
@@ -246,7 +236,8 @@ export function MonthStrip({
           );
         })}
       </div>
-      {note && <p className="month-strip-note">{note}</p>}
+      {/* A period with nothing to say keeps its line, so the report under it stays put. */}
+      <p className="month-strip-note">{note || "\u200b"}</p>
     </div>
   );
 }

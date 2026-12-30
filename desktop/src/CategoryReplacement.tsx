@@ -132,7 +132,7 @@ export function DeleteCategory({
   };
 
   return (
-    <Modal title={t("Delete {name}?", { name: category.name })} close={close} className="replace-category">
+    <Modal title={t("Delete {name}?", { name: category.name })} close={close} className="replace-category" ready={!!shown || !!error}>
       <form
         onSubmit={(e) => {
           e.preventDefault();

@@ -17,10 +17,8 @@ export function usePoint(keys: string[], initial?: string, scope = "") {
   return { selected, onSelect, keys, index: selected ? keys.indexOf(selected) : -1 };
 }
 
-export function PointControls({ point, children, daily = false, links }: {
+export function PointControls({ point, children, daily = false }: {
   point: PointSelection & { keys: string[]; index: number }; children?: ReactNode; daily?: boolean;
-  /** Ways from here to a page of what the chart shows (Net worth's "View performance"), at the row's end. */
-  links?: ReactNode;
 }) {
   const { keys, selected, index, onSelect } = point;
   if (!keys.length) return null;
@@ -46,10 +44,9 @@ export function PointControls({ point, children, daily = false, links }: {
           <ChevronRight size={15} />
         </button>
       </div>
-      {/* Read out once for each point chosen; keyed, so each one's figures fade in. */}
-      <span role="status" key={selected ?? ""} className="point-readout">{selected && children}</span>
+      {/* Read out once for each point chosen. */}
+      <span role="status" className="point-readout">{selected && children}</span>
       {selected && <button className="link-button" onClick={() => onSelect(null)}>{t("Whole range")}</button>}
-      {links && <span className="point-links">{links}</span>}
     </div>
   );
 }

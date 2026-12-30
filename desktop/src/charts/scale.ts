@@ -1,5 +1,5 @@
-import { activeFormat } from "../format";
-import { monthNames } from "../i18n";
+import { activeFormat, grouped, money } from "../format";
+import { ltr, monthNames } from "../i18n";
 import { amountsHidden, MASK } from "../privacy";
 
 /** Round tick values (in the data's units) covering [min, max], always including 0. */
@@ -37,10 +37,10 @@ export const linear = ([d0, d1]: [number, number], [r0, r1]: [number, number]) =
 
 /**
  * Axis label for an amount in cents: 0, 950, 1.5K, 12K, 1.2M; the mask while amounts are hidden.
- * Rounded half away from zero, as amounts are: −1,950 is −2K, not −1.9K. `extra` more decimals
- * than usual, to tell two figures apart (compactApart).
+ * Rounded half away from zero, as amounts are: −1,950 is −2K, not −1.9K. For an axis, whose points
+ * say their amounts in full; an amount to be read is `money`, or `shortMoney` where that has no room.
  */
-export function compactMoney(cents: number, extra = 0) {
+export function compactMoney(cents: number) {
   if (amountsHidden()) return MASK;
   const abs = Math.abs(Math.round(cents)),
     sign = cents < 0 ? "-" : "",
@@ -52,23 +52,38 @@ export function compactMoney(cents: number, extra = 0) {
   };
   const fixed = (n: number, digits: number) => n.toFixed(digits).replace(/\.0+$/, "").replace(".", decimal);
   const show = (unit: number, digits: number, suffix: string) => {
-    const n = rounded(unit, digits + extra);
-    return `${n === 0 ? "" : sign}${fixed(n, digits + extra)}${suffix}`;
+    const n = rounded(unit, digits);
+    return `${n === 0 ? "" : sign}${fixed(n, digits)}${suffix}`;
   };
   // A figure that rounds up to the next unit is written in it: 999,950 is 1M, not 1000K.
-  if (rounded(1e5, (abs >= 1e6 ? 0 : 1) + extra) >= 1000) return show(1e8, abs >= 1e9 ? 0 : 1, "M");
-  if (rounded(100, extra) >= 1000) return show(1e5, abs >= 1e6 ? 0 : 1, "K");
+  if (rounded(1e5, abs >= 1e6 ? 0 : 1) >= 1000) return show(1e8, abs >= 1e9 ? 0 : 1, "M");
+  if (rounded(100, 0) >= 1000) return show(1e5, abs >= 1e6 ? 0 : 1, "K");
   return show(100, 0, "");
 }
 
 /**
- * `cents` as compactMoney writes it, with as many more decimals as it takes (up to two) to differ
- * from `was`: a target changed by 200.00 reads 21.8K beside 22K, not 22K twice.
+ * An amount in cents where there's no room for all of it (a square, a day): in whole units, 1,261
+ * for 1,261.40, up to 99,999, and from there to a tenth of a thousand or a hundredth of a million
+ * (126.1K, 1.26M). Under one it's written out, never as 0. The mask while amounts are hidden.
+ * What shows it says the amount in full as well, in its tooltip.
  */
-export function compactApart(cents: number, was: number) {
-  for (let extra = 0; extra <= 2; extra++) if (compactMoney(cents, extra) !== compactMoney(was, extra)) return compactMoney(cents, extra);
-  return compactMoney(cents);
+export function shortMoney(cents: number) {
+  if (amountsHidden()) return MASK;
+  const abs = Math.abs(Math.round(cents)),
+    sign = cents < 0 ? "-" : "",
+    { decimal, group } = activeFormat().number;
+  if (abs < 100) return abs ? money(cents, { symbol: false }) : "0";
+  const whole = Math.round(abs / 100);
+  if (whole < 100_000) return ltr(`${sign}${grouped(whole, group)}`);
+  const scaled = (unit: number, digits: number, suffix: string) =>
+    ltr(`${sign}${(Math.round((whole / unit) * 10 ** digits) / 10 ** digits).toFixed(digits).replace(/\.?0+$/, "").replace(".", decimal)}${suffix}`);
+  // 999,950 and up rounds to a million, and is written as one.
+  return whole < 999_950 ? scaled(1e3, 1, "K") : scaled(1e6, 2, "M");
 }
+
+/** `cents` as shortMoney writes it, or in full when that would read the same as `was`: a target raised by 0.40. */
+export const shortApart = (cents: number, was: number) =>
+  cents !== was && shortMoney(cents) === shortMoney(was) ? money(cents, { symbol: false }) : shortMoney(cents);
 
 /**
  * Axis labels for amounts in cents that are `step` apart, with as many decimals as it takes to

@@ -19,6 +19,7 @@ final class PageLoadingGuardTests: XCTestCase {
     private static let delays: [String: String] = [
         "Screens/Budget/SetupWalkthrough.swift:SetupWalkthrough.answers": "Return's next field is brought to the middle once iOS has brought it in at the keyboard's edge.",
         "UI/Pickers.swift:PickedAfterSearch.body": "Waits out the search field's closing animation before going back.",
+        "UI/FoldingHead.swift:FoldingHead.moved": "Waits for a page to stop scrolling before the pages beside it take its place under the head.",
         "Core/HostEvents.swift:HostEvents.start": "How often the engine's events are asked for.",
         "Core/SyncCoordinator.swift:SyncCoordinator.syncNow": "The sync state's one 'syncing' flag, shared by every screen that shows it, lives in the coordinator, not a view.",
         "App/DebugSyncQA.swift:SyncQA.run": "A debug build's sync check waiting for the budget to open.",

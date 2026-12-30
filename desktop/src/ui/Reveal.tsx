@@ -1,11 +1,18 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 /** Whether this window draws motion: not where it asks for less, nor where it can't (tests). */
 export const moving = () => typeof matchMedia === "function" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+const Subject = createContext("");
+/**
+ * What a part of a page is of (its month): the reveals in it (Reveal) show another one's as they
+ * are, in the same step as its figures. Only what changes within it opens and folds.
+ */
+export const RevealsOf = Subject.Provider;
+
 /**
  * Opens and folds what's in it, rather than it appearing or vanishing at once and what's below
- * jumping: a notice that comes or goes with the month, a row that a change brings or takes away.
+ * jumping: a notice that comes or goes with a change, a row that one brings or takes away.
  * While it folds it keeps what it last showed, out of reach of the keyboard and of screen readers.
  * What's open when it first shows is simply there: only later changes move. In a container that
  * spaces its children with a gap, give the reveal `--reveal-gap` (ui.css), so the gap folds with it.
@@ -15,6 +22,14 @@ export function Reveal({ open, children, className = "" }: { open: boolean; chil
   if (open) last.current = children;
   const [present, setPresent] = useState(open);
   const [expanded, setExpanded] = useState(open);
+  // Another month's notices, say, are its own: there or not from its first frame.
+  const subject = useContext(Subject);
+  const [of, setOf] = useState(subject);
+  if (of !== subject) {
+    setOf(subject);
+    setPresent(open);
+    setExpanded(open);
+  }
   useEffect(() => {
     if (!moving()) {
       setPresent(open);

@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Modal } from "./forms";
+import { SLOW_MS } from "./ui";
 afterEach(cleanup);
 
 it("returns focus to the opener even when a child uses autoFocus", () => {
@@ -27,4 +28,25 @@ it("keeps links inside the keyboard focus loop and ignores disabled/hidden contr
   expect(document.activeElement).toBe(last);
   fireEvent.keyDown(last, { key: "Tab" });
   expect(document.activeElement).toBe(first);
+});
+
+it("opens whole once what it reads is in, or after a moment saying it's on its way", () => {
+  vi.useFakeTimers();
+  const dialog = (ready: boolean, text: string) => <Modal title="Details" close={vi.fn()} ready={ready}><p>{text}</p></Modal>;
+  // In soon: it's never seen without its figures.
+  const soon = render(dialog(false, "Reading"));
+  act(() => void vi.advanceTimersByTime(SLOW_MS - 50));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  soon.rerender(dialog(true, "1,250.00"));
+  expect(screen.getByRole("dialog").textContent).toContain("1,250.00");
+  // Open, it stays open while it reads again.
+  soon.rerender(dialog(false, "1,250.00"));
+  act(() => void vi.advanceTimersByTime(5 * SLOW_MS));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  soon.unmount();
+  // Slow: the press is answered all the same.
+  render(dialog(false, "Reading"));
+  act(() => void vi.advanceTimersByTime(SLOW_MS));
+  expect(screen.getByRole("dialog").textContent).toContain("Reading");
+  vi.useRealTimers();
 });

@@ -18,6 +18,9 @@ export function setup() {
     env: { ...process.env, PATH: `${join(homedir(), ".cargo", "bin")}${delimiter}${process.env.PATH ?? ""}` },
   });
   if (built.status !== 0) throw new Error(`Building the test engine failed (${built.error?.message ?? `exit ${built.status}`}).`);
+  // Run once here, with nothing asked: macOS checks a newly built program the first time it starts,
+  // about a second that would otherwise come out of the first test's own.
+  spawnSync(binary, [], { input: "", stdio: ["pipe", "ignore", "ignore"], timeout: 30_000 });
 }
 
 let engine = null;

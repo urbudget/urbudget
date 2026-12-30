@@ -4,13 +4,12 @@ import { Spark } from "../charts/Charts";
 import { formatDate, monthName, shiftDate, shiftMonth } from "../format";
 import { t, tc } from "../i18n";
 import { today, type Budget } from "../types";
-import { PageProgress, SlowSpinner, type WarmOptions } from "../ui";
+import { Bar, PageProgress, type WarmOptions } from "../ui";
 import { chosen, type Hidden } from "./filters";
 import { forecastView, useForecast, warmForecast } from "./Forecast";
 import { holdingAccounts, usePortfolio, warmPortfolio } from "./portfolio";
 import { SERIES, averagedOver, fmt, signed, type ReportData } from "./shared";
-import { engineRead } from "../bridge";
-import { usePageData } from "../ui";
+import { useSavingsReport, warmSavingsReport } from "../deposits";
 import { isSavingsAccount, reportGroupOf } from "../accounts";
 
 /** A report as its card names it. */
@@ -20,20 +19,23 @@ type Headline = { figure: string; tone?: "negative" | "positive"; note: string; 
 /** How far ahead the forecast's card looks, as the report does when it opens. */
 const AHEAD = 6;
 
-/** The accounts the overview's own cards are of: investments' with holdings, the forecast's budget
- * accounts (its report's Budget group). */
+/** The accounts the overview's own cards are of: investments' with holdings, savings', the forecast's
+ * budget accounts (its report's Budget group). */
 const cardAccounts = (budget: Budget, hidden: Set<string>) => ({
   invested: [...holdingAccounts(budget), ...budget.accounts.filter(a => a.accountType === "termDeposit")].map((a) => a.id),
+  saved: budget.accounts.filter(a => isSavingsAccount(a) || a.accountType === "termDeposit").map(a => a.id),
   spendable: chosen(hidden, budget.accounts.filter((a) => reportGroupOf(a) === "budget" && a.accountType !== "termDeposit").map((a) => a.id)),
 });
 
-/** Works out ahead what the overview's investments and forecast cards read (Reports' warmReports). */
+/** Works out ahead what the overview's cards read of their own (Reports' warmReports). */
 export function warmOverviewCards(budget: Budget, hidden: Hidden, options?: WarmOptions): (() => void)[] {
-  const { invested, spendable } = cardAccounts(budget, hidden.accounts);
-  const thisMonth = today().slice(0, 7);
+  const { invested, saved, spendable } = cardAccounts(budget, hidden.accounts);
   const start = today();
+  const to = start.slice(0, 7);
+  const months = { from: shiftMonth(to, -5), to };
   return [
-    ...(invested.length ? [warmPortfolio(budget, { from: shiftMonth(thisMonth, -5), to: thisMonth, accountIds: [...chosen(hidden.accounts, invested)] }, options)] : []),
+    ...(invested.length ? [warmPortfolio(budget, { ...months, accountIds: [...chosen(hidden.accounts, invested)] }, options)] : []),
+    ...(saved.length ? [warmSavingsReport(budget, { ...months, accountIds: [...chosen(hidden.accounts, saved)] }, options)] : []),
     warmForecast(budget, spendable, start, shiftDate(start, 0, AHEAD), options),
   ];
 }
@@ -48,6 +50,7 @@ export function Overview<K extends string>({
   budget,
   data,
   current,
+  failed,
   from,
   to,
   hidden,
@@ -59,6 +62,8 @@ export function Overview<K extends string>({
   data: ReportData | null;
   /** `data` is of the budget as it stands, rather than held from before an edit. */
   current: boolean;
+  /** The shared report couldn't be read (Reports says why over the cards). */
+  failed: boolean;
   from: string;
   to: string;
   /** The accounts reports leave out, for the cards that read their own figures. */
@@ -66,13 +71,10 @@ export function Overview<K extends string>({
   open: (id: K) => void;
 }) {
   // The forecast is of budget accounts, from today.
-  const { invested, spendable } = cardAccounts(budget, hidden);
+  const { invested, saved, spendable } = cardAccounts(budget, hidden);
   const portfolio = usePortfolio(budget, { from, to, accountIds: [...chosen(hidden, invested)] }, invested.length > 0);
   const start = today();
-  const savingsIds = budget.accounts.filter(a => isSavingsAccount(a) || a.accountType === "termDeposit").map(a => a.id);
-  const params = { from, to, today: start, accountIds: [...chosen(hidden, savingsIds)] };
-  const savings = usePageData<{ balancesOnly: boolean; combined: { growth: number; balance: number; liquid: number; depositBalance: number }; months: { month: string; combined: number }[] }>(
-    "savingsReport", JSON.stringify(params), savingsIds.length ? signal => engineRead(budget, "savingsReport", params, signal) : null, [budget]);
+  const savings = useSavingsReport(budget, { from, to, accountIds: [...chosen(hidden, saved)] }, saved.length > 0);
   const through = shiftDate(start, 0, AHEAD);
   const forecast = useForecast(budget, spendable, start, through);
   const months = data?.months ?? [];
@@ -189,7 +191,8 @@ export function Overview<K extends string>({
   // again: under a dash, or under the last figures, held. The shared figures' failure is said
   // over all the cards (Reports).
   const own = (id: string) => (id === "savingsDeposits" ? { ...savings, retry: savings.reload } : id === "investments" ? portfolio : id === "forecast" ? forecast : null);
-  const failed = (id: string) => !!own(id)?.error;
+  // Nothing is on its way for the card: its figures couldn't be read, or there are no months.
+  const none = (id: string) => !!own(id)?.error || (!own(id) && (failed || data?.months.length === 0));
   const problem = (id: string) => {
     const read = own(id);
     return read?.error ? (
@@ -205,8 +208,8 @@ export function Overview<K extends string>({
   const held = (id: string) => !(id === "savingsDeposits" ? savings.current : id === "investments" ? portfolio.current : id === "forecast" ? forecast.current : current);
   return (
     <div className="report-cards">
-      {/* The investments' and forecast's own figures, held while they're read again, when that's slow. */}
-      <PageProgress active={(savings.slow && !!savings.data) || (portfolio.slow && !!portfolio.data) || (forecast.slow && !!forecast.data)} />
+      {/* The cards' own figures, on their way or held while they're read again, when that's slow. */}
+      <PageProgress active={savings.slow || portfolio.slow || forecast.slow} />
       {cards.map((card) => {
         const shown = headline(card.id);
         const points = shown?.points ?? [];
@@ -252,18 +255,13 @@ export function Overview<K extends string>({
                 </output>
               </div>
             ) : (
-              // Room for the figure, its words and its chart, laid out as they will be, so the card
-              // keeps its height exactly when they come; a spinner only once they're slow to.
+              // Room for the figure, its words, its chart and the months under it, laid out as they
+              // will be, so the card keeps its height exactly when they come.
               <div className="report-card-waiting">
-                <p className="report-card-figure muted">
-                  {failed(card.id) || data?.months.length === 0 ? "—" : <SlowSpinner size={18} />}
-                </p>
-                {problem(card.id) ?? (
-                  <p className="report-card-note" aria-hidden>
-                    {"\u00a0"}
-                  </p>
-                )}
+                <p className="report-card-figure muted">{none(card.id) ? "—" : <Bar width={112} />}</p>
+                {problem(card.id) ?? <p className="report-card-note" aria-hidden>{none(card.id) ? "\u00a0" : <Bar width={168} />}</p>}
                 <div className="split-bar" aria-hidden />
+                <p className="report-card-note report-preview" aria-hidden>{none(card.id) ? "\u00a0" : <Bar width={104} />}</p>
               </div>
             )}
           </article>

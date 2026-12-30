@@ -59,6 +59,22 @@ export const sameFields = (a: TargetFieldValues, b: TargetFieldValues) =>
  * it lists the changes ahead, and offers a change from a later month, saved with the engine's
  * `setTargetChange` and removed with `removeTargetChange`.
  */
+/**
+ * Whether the editor would open whole: the engine's fields for the version of `category`'s target in
+ * effect in `month` are in, or can't be read. Once it has, it stays so while it's open, whatever
+ * changes in the budget meanwhile. No category asks for nothing.
+ */
+export function useTargetEditorReady(budget: Budget, category: Category | null, month: string): boolean {
+  const wanted = category && !isLinked(category) ? { categoryId: category.id, month, from: versionIn(category, month).change?.from ?? null } : null;
+  const read = useTargetOpening(budget, wanted);
+  const key = wanted && `${wanted.categoryId} ${month}`;
+  const [opened, setOpened] = useState<string | null>(null);
+  // (With none wanted the key is null too: opened again, it's read again.)
+  const ready = !wanted || !!read.opening || !!read.error;
+  if (ready && opened !== key) setOpened(key);
+  return ready || opened === key;
+}
+
 export function TargetEditor({
   category,
   budget,

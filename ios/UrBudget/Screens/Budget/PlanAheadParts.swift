@@ -135,7 +135,8 @@ struct PlanBar: Equatable, Identifiable {
 }
 
 /// Twelve months as bars from one line, below it where a month goes under. A tap picks a month, and
-/// a finger slid along reads each in turn; an up-and-down drag is left to the page.
+/// a finger slid along reads each in turn; an up-and-down drag is left to the page. In a head that folds
+/// they get shorter with it, and lose their figures.
 struct PlanBars: View {
     var bars: [PlanBar]
     /// The months picked.
@@ -159,42 +160,13 @@ struct PlanBars: View {
     @State private var grown = false
 
     var body: some View {
-        let hidden = AmountPrivacy.shared.hidden
-        // Hidden, a bar says how its month stands by its colour alone: all are as tall.
-        let values = bars.map { hidden ? 1 : Double($0.value) }
-        let top = max(values.max() ?? 0, 0), bottom = min(values.min() ?? 0, 0), span = max(1, top - bottom)
         let column = bars.isEmpty ? 0 : width / CGFloat(bars.count)
         // Every figure, and every month, as large as the longest of them fits.
         let figure = fitted(bars.compactMap(\.label), column * 0.97)
         let names = names(column * 0.92), month = fitted(names, column * 0.92)
-        let line = figure * 1.35
-        let over = line + 3, under = bottom < 0 ? line + 3 : 0
-        let unit = (height - over - under) / span
-        let zero = over + top * unit
         let marks = bars.contains { $0.warns || $0.asleep }
         VStack(spacing: 2) {
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(Array(bars.enumerated()), id: \.element.id) { index, bar in
-                    let size = grown ? max(4, abs(values[index]) * unit) : 0, below = values[index] < 0
-                    let on = lit?.contains(index) == true
-                    ZStack(alignment: .top) {
-                        UnevenRoundedRectangle(cornerRadii: below ? .init(bottomLeading: 5, bottomTrailing: 5) : .init(topLeading: 5, topTrailing: 5), style: .continuous)
-                            .fill(bar.color)
-                            .frame(width: max(4, column * 0.62), height: size)
-                            .offset(y: below ? zero : zero - size)
-                        if !hidden, on || shows(index), let label = bar.label {
-                            Text(label).font(.system(size: figure, weight: on ? .bold : .medium)).monospacedDigit().foregroundStyle(on ? Color.primary : Color.secondary)
-                                // It moves with its bar; twelve that rolled as well would be drawn anew at every frame.
-                                .contentTransition(.identity).fixedSize().frame(height: line)
-                                .offset(y: below ? zero + size + 2 : zero - size - line - 2)
-                                .transition(.opacity)
-                        }
-                    }
-                    .frame(width: column, height: height, alignment: .top)
-                    .opacity(fades && lit != nil && !on ? 0.42 : 1)
-                }
-            }
-            .overlay(alignment: .top) { if bottom < 0 { Hairline().offset(y: zero) } }
+            PlanBarColumns(bars: bars, lit: lit, fades: fades, height: height, column: column, figure: figure, grown: grown)
             HStack(spacing: 0) {
                 ForEach(Array(bars.enumerated()), id: \.element.id) { index, bar in
                     let on = lit?.contains(index) == true
@@ -263,6 +235,57 @@ struct PlanBars: View {
     private func index(_ point: CGPoint) -> Int {
         let x = direction == .rightToLeft ? width - point.x : point.x
         return min(max(0, Int(x / max(1, width / CGFloat(max(1, bars.count))))), max(0, bars.count - 1))
+    }
+}
+
+/// The bars themselves, with their figures: all of it that's drawn anew as the head they're in folds.
+private struct PlanBarColumns: View {
+    @Environment(\.foldingHead) private var folding
+    var bars: [PlanBar]
+    var lit: ClosedRange<Int>?
+    var fades: Bool
+    var height: CGFloat
+    /// How wide one is, and how large the figures over them are.
+    var column: CGFloat
+    var figure: CGFloat
+    var grown: Bool
+
+    var body: some View {
+        let hidden = AmountPrivacy.shared.hidden
+        // Hidden, a bar says how its month stands by its colour alone: all are as tall.
+        let values = bars.map { hidden ? 1 : Double($0.value) }
+        let top = max(values.max() ?? 0, 0), bottom = min(values.min() ?? 0, 0), span = max(1, top - bottom)
+        let folded = folding?.amount ?? 0
+        let height = height - (height - FoldingHead.bars) * folded
+        let line = figure * 1.35, room = (line + 3) * (1 - folded)
+        let under = bottom < 0 ? room : 0
+        let unit = (height - room - under) / span
+        // With nothing in any month they stand at the foot, not under the figures' room at the top.
+        let zero = top == bottom ? height : room + top * unit
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(bars.enumerated()), id: \.element.id) { index, bar in
+                let size = grown ? max(4 - folded, abs(values[index]) * unit) : 0, below = values[index] < 0
+                let on = lit?.contains(index) == true
+                ZStack(alignment: .top) {
+                    UnevenRoundedRectangle(cornerRadii: below ? .init(bottomLeading: 5, bottomTrailing: 5) : .init(topLeading: 5, topTrailing: 5), style: .continuous)
+                        .fill(bar.color)
+                        .frame(width: max(4, column * 0.62), height: size)
+                        .offset(y: below ? zero : zero - size)
+                    if !hidden, on || shows(index), let label = bar.label {
+                        Text(label).font(.system(size: figure, weight: on ? .bold : .medium)).monospacedDigit().foregroundStyle(on ? Color.primary : Color.secondary)
+                            // It moves with its bar; twelve that rolled as well would be drawn anew at every frame.
+                            .contentTransition(.identity).fixedSize().frame(height: line)
+                            .offset(y: below ? zero + size + 2 : zero - size - line - 2)
+                            .opacity(max(0, 1 - folded * 2.4))
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: column, height: height, alignment: .top)
+                .opacity(fades && lit != nil && !on ? 0.42 : 1)
+            }
+        }
+        .overlay(alignment: .top) { if bottom < 0 { Hairline().offset(y: zero) } }
+        .onChange(of: self.height, initial: true) { _, height in folding?.measured(.bars, height) }
     }
 
     /// A figure shows where it isn't the one before it again.

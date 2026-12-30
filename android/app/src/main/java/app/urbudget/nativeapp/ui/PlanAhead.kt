@@ -86,9 +86,11 @@ internal fun PlanAhead(view: PlannerView, layout: PlanLayout, page: PageState<Bu
             Row(Modifier.fillMaxSize()) {
                 Column(Modifier.width(layout.split.list).fillMaxHeight()) {
                     PlanTop(view, null, view.leave)
-                    if (!scrolls) PlanHead(view, null, month, Modifier.padding(horizontal = Gutter))
                     Box(Modifier.weight(1f)) {
-                        PlanYearPage(view, page, head = scrolls, lit = month, foot = room)
+                        val head = rememberFoldingHead().takeIf { !scrolls }
+                        UnderHead(head, { PlanHead(view, null, month, Modifier.padding(horizontal = Gutter), folds = head) }) {
+                            PlanYearPage(view, page, head = scrolls, lit = month, foot = room)
+                        }
                         foot(Modifier.matchParentSize(), 0.dp, true)
                     }
                 }
@@ -116,13 +118,18 @@ internal fun PlanAhead(view: PlannerView, layout: PlanLayout, page: PageState<Bu
                 else places.SaveableStateProvider(focus ?: "months") { Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (table == null) {
                         PlanTop(view, state.at, back)
-                        if (!scrolls) PlanHead(view, state.at, state.at, Modifier.padding(horizontal = Gutter))
-                    } else Column(Modifier.fillMaxWidth().height(table), horizontalAlignment = Alignment.CenterHorizontally) {
+                        val head = rememberFoldingHead().takeIf { !scrolls }
+                        UnderHead(head, { PlanHead(view, state.at, state.at, Modifier.padding(horizontal = Gutter), folds = head) }, Modifier.weight(1f)) {
+                            PlanPager(view, page, year = true, head = scrolls, first = null, maxOf(over, room))
+                        }
+                    } else {
                         // Standing on a table: the bars on the half to look at, the page on the half to touch.
-                        PlanTop(view, state.at, back)
-                        PlanHead(view, state.at, state.at, Modifier.weight(1f).padding(horizontal = Gutter).padding(bottom = 12.dp), fills = true)
+                        Column(Modifier.fillMaxWidth().height(table), horizontalAlignment = Alignment.CenterHorizontally) {
+                            PlanTop(view, state.at, back)
+                            PlanHead(view, state.at, state.at, Modifier.weight(1f).padding(horizontal = Gutter).padding(bottom = 12.dp), fills = true)
+                        }
+                        PlanPager(view, page, year = true, head = scrolls, first = null, maxOf(over, room), Modifier.weight(1f))
                     }
-                    PlanPager(view, page, year = true, head = scrolls, first = null, maxOf(over, room), Modifier.weight(1f))
                 } }
             }
             PlanAheadSheet(view, editor, Modifier.align(Alignment.BottomCenter).navigationBarsPadding(), max = (if (table != null) height - table else height - 56.dp) - bar, flat = table != null) { panel = it }
@@ -130,6 +137,15 @@ internal fun PlanAhead(view: PlannerView, layout: PlanLayout, page: PageState<Bu
         }
     }
 }
+
+/** [page] under [top], which folds as it scrolls; with no [head], the page has the bars in it. */
+@Composable
+private fun UnderHead(head: FoldingHead?, top: @Composable () -> Unit, modifier: Modifier = Modifier, page: @Composable () -> Unit) {
+    if (head == null) Box(modifier) { page() } else CompositionLocalProvider(LocalFoldingHead provides head) { FoldingPage(head, modifier, top, page) }
+}
+
+/** The head over the page, for its lists to say how far they've scrolled. */
+private val LocalFoldingHead = staticCompositionLocalOf<FoldingHead?> { null }
 
 @Composable
 private fun PlanTop(view: PlannerView, month: String?, back: () -> Unit) = PhoneTopBar(month?.let { monthLabel(it) } ?: stringResource(R.string.plan_ahead), onBack = back) {
@@ -140,10 +156,10 @@ private fun PlanTop(view: PlannerView, month: String?, back: () -> Unit) = Phone
 
 /** How the months ahead stand, or [month], in a sentence. */
 @Composable
-private fun PlanSaid(view: PlannerView, month: String?, modifier: Modifier = Modifier) {
+private fun PlanSaid(view: PlannerView, month: String?, modifier: Modifier = Modifier, folds: FoldingHead? = null) {
     val masked = amountsMasked()
     val say = remember(view.plan, view.categories, month, view.currency, masked, languageKey()) { PlanSay.of(view.plan, month, view.currency, view::name) }
-    PlanSentence(say, waiting = view.trial != null, modifier = modifier) { act ->
+    PlanSentence(say, waiting = view.trial != null, modifier = modifier, folds = folds) { act ->
         when (act) {
             is PlanSay.Act.Cover -> view.add(PlanEdit.Raise(act.gap.categoryId, act.gap.from, act.gap.month, act.gap.perMonth))
             PlanSay.Act.Income -> view.editIncome(view.current)
@@ -151,9 +167,9 @@ private fun PlanSaid(view: PlannerView, month: String?, modifier: Modifier = Mod
     }
 }
 
-/** The sentence for [month], or for them all, over a card of the bars with [lit] in the light; [fills]: the bars take what height is left. */
+/** The sentence for [month], or for them all, over a card of the bars with [lit] in the light; [fills]: the bars take what height is left. [folds]: it gets smaller as the page scrolls. */
 @Composable
-private fun PlanHead(view: PlannerView, month: String?, lit: String?, modifier: Modifier = Modifier, fills: Boolean = false) {
+private fun PlanHead(view: PlannerView, month: String?, lit: String?, modifier: Modifier = Modifier, fills: Boolean = false, folds: FoldingHead? = null) {
     val outlook = view.plan.outlook
     val masked = amountsMasked()
     val accent = ur.accent; val good = ur.positive; val low = ur.warning
@@ -168,12 +184,12 @@ private fun PlanHead(view: PlannerView, month: String?, lit: String?, modifier: 
     val picked = { i: Int, done: Boolean -> view.state.sliding = !done; pick(view, outlook.months[i].month) }
     val dropped = { view.state.sliding = false }
     Column(modifier.widthIn(max = ReadableWidth), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PlanSaid(view, month)
+        PlanSaid(view, month, folds = folds)
         ListCard(if (fills) Modifier.weight(1f, fill = false) else Modifier) {
-            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 11.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BarsCaption(view, month)
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 11.dp, bottom = 8.dp)) {
+                Box(Modifier.foldsAway(folds).padding(bottom = 8.dp)) { BarsCaption(view, month) }
                 if (fills) BoxWithConstraints(Modifier.weight(1f, fill = false)) { PlanBars(bars, at?.let { it..it }, height = (maxHeight - BarNames).coerceIn(80.dp, 260.dp), fades = month != null, drop = dropped) { _, to, done -> picked(to, done) } }
-                else PlanBars(bars, at?.let { it..it }, fades = month != null, drop = dropped) { _, to, done -> picked(to, done) }
+                else PlanBars(bars, at?.let { it..it }, fades = month != null, folds = folds, drop = dropped) { _, to, done -> picked(to, done) }
             }
         }
     }
@@ -241,6 +257,11 @@ private fun PlanPager(view: PlannerView, page: PageState<BudgetPlan>, year: Bool
         if (state.sliding) delay(RestsAfter)
         if (!swiped && pager.settledPage != target) pager.scrollToPage(target)
     }
+    val folding = LocalFoldingHead.current
+    if (folding != null) {
+        LaunchedEffect(folding, pager, months) { snapshotFlow { pager.currentPage }.collect { folding.front = if (it < lead) "" else months.getOrNull(it - lead)?.month } }
+        LaunchedEffect(folding, pager) { snapshotFlow { pager.settledPage }.collect { withFrameNanos { }; folding.openIfRoomy() } }
+    }
     HorizontalPager(pager, modifier.fillMaxWidth().testTag("plan-pages"), key = { if (it < lead) "year" else months[it - lead].month }) { at ->
         val month = months.getOrNull(at - lead)
         if (month == null) PlanYearPage(view, page, head, lit = null, foot) else PlanMonthPage(view, page, month, head, bars = year, foot)
@@ -260,15 +281,18 @@ private fun PlanMonths(view: PlannerView, page: PageState<BudgetPlan>, month: St
             leading = { RoundIconButton(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.month_previous), { view.state.at = months[at - 1].month }, enabled = at > 0) }) {
             RoundIconButton(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.month_next), { view.state.at = months[at + 1].month }, enabled = at in 0 until months.lastIndex)
         }
-        if (!head) PlanSaid(view, month, Modifier.padding(horizontal = Gutter).padding(bottom = 4.dp))
-        PlanPager(view, page, year = false, head, first = month, 0.dp, Modifier.weight(1f))
+        val folds = rememberFoldingHead().takeIf { !head }
+        UnderHead(folds, { PlanSaid(view, month, Modifier.padding(horizontal = Gutter).padding(bottom = 4.dp), folds) }, Modifier.weight(1f)) {
+            PlanPager(view, page, year = false, head, first = month, 0.dp)
+        }
     }
 }
 
 /** A page's list, its rows up to a readable width. [head]: the bars are in it, which come back into view at its top when the window turns too low for them over it. */
 @Composable
-private fun PlanPageList(page: PageState<BudgetPlan>, head: Boolean, foot: Dp, tag: String, content: LazyListScope.() -> Unit) {
+private fun PlanPageList(page: PageState<BudgetPlan>, /** Its month, or none for them all. */ month: String, head: Boolean, foot: Dp, tag: String, content: LazyListScope.() -> Unit) {
     val list = rememberLazyListState()
+    LocalFoldingHead.current?.let { over -> DisposableEffect(over, month, list) { over.put(month, list); onDispose { over.drop(month, list) } } }
     LaunchedEffect(head) { if (head && list.firstVisibleItemIndex <= 1 && list.firstVisibleItemScrollOffset == 0) list.scrollToItem(0) }
     LazyColumn(Modifier.fillMaxSize().testTag(tag), list, PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = foot + footRoom()), horizontalAlignment = Alignment.CenterHorizontally) {
         page.error?.let { item(key = "error") { PageError(it, page.retry) } }
@@ -297,7 +321,7 @@ private fun PlanYearPage(view: PlannerView, page: PageState<BudgetPlan>, head: B
     }
     val different = stringResource(R.string.whats_different)
     val usual = stringResource(R.string.a_usual_month)
-    PlanPageList(page, head, foot, "plan-year") {
+    PlanPageList(page, "", head, foot, "plan-year") {
         if (head) item(key = "head") { PlanHead(view, null, lit) }
         rowsHeading("different", different)
         if (lines.isEmpty()) item(key = "same") { CardRow(first = true, last = true) { Text(stringResource(R.string.every_month_looks_the_same), Modifier.padding(16.dp), color = ur.text2, style = MaterialTheme.typography.bodyMedium) } }
@@ -337,7 +361,7 @@ private fun PlanMonthPage(view: PlannerView, page: PageState<BudgetPlan>, month:
     val notes = remember(month) { month.notes.filter { it.categoryId != null }.associateBy { it.categoryId!! } }
     val categories = remember(rows, notes, view.groups, state.untargeted) { MonthCategories.of(view.groups, rows, notes, month, view.categories, state.untargeted) }
     val different = stringResource(R.string.different_in_month, Money.monthName(YearMonth.parse(month.month)))
-    PlanPageList(page, head, foot, "plan-month") {
+    PlanPageList(page, month.month, head, foot, "plan-month") {
         if (head) item(key = "head") { if (bars) PlanHead(view, month.month, month.month) else PlanSaid(view, month.month) }
         item(key = "figures") {
             ListCard(pageItem().padding(top = 12.dp).widthIn(max = ReadableWidth)) {

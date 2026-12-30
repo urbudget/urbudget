@@ -5004,4 +5004,6 @@
     <string name="bank_reverse_signs">Покупки приходят как поступления</string>
     <string name="category_usage_savings_goals">Цели накоплений</string>
     <string name="account_type_term_deposit_one">Срочный вклад</string>
+    <string name="section_accrued_income">Начисленный доход</string>
+    <string name="section_broker_cash">Деньги у брокера</string>
 </resources>

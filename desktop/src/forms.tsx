@@ -49,7 +49,7 @@ import {
 } from "./payeeChoice";
 import { usePayeeChoices } from "./usePayeeChoices";
 import { publishEditorChoice, purchaseDraft } from "./editorCheckpoint";
-import { BusyLabel, CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN } from "./ui";
+import { BusyLabel, CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN, useOpenWhenReady } from "./ui";
 import { editableAmount, errorText, evaluateAmount, money, monthName, tone } from "./format";
 import { getPref } from "./prefs";
 import { ACCOUNT_TYPES, creditLimitOf, onBudget, typeName } from "./accounts";
@@ -168,15 +168,16 @@ export function LeaveGuard({ close, outside, children }: { close: () => void; ou
   );
 }
 
-/** A dialog. A form inside puts an Unsaved in it, so leaving with something typed asks first. */
-export function Modal({
-  title,
-  children,
-  close,
-  wide = false,
-  className = "",
-  help,
-}: {
+/**
+ * A dialog. A form inside puts an Unsaved in it, so leaving with something typed asks first. One
+ * that opens with what it reads gives `ready`: it opens whole once that's in, a moment later,
+ * rather than small and growing (useOpenWhenReady).
+ */
+export function Modal({ ready = true, ...dialog }: DialogProps & { ready?: boolean }) {
+  return useOpenWhenReady(ready) ? <Dialog {...dialog} /> : null;
+}
+
+type DialogProps = {
   title: string;
   children: ReactNode;
   close: () => void;
@@ -184,7 +185,15 @@ export function Modal({
   className?: string;
   /** Beside the title: a form's ? for its tour (FormHelpButton). */
   help?: ReactNode;
-}) {
+};
+function Dialog({
+  title,
+  children,
+  close,
+  wide = false,
+  className = "",
+  help,
+}: DialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   // Capture before React's child autoFocus runs during commit.
   const previousFocus = useRef(document.activeElement as HTMLElement | null);

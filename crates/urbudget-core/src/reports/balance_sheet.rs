@@ -20,13 +20,18 @@ use std::collections::{BTreeMap, HashSet};
 pub const KINDS: [&str; 9] = ["Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs"];
 /// The sections in the statement's order: the kinds by the engine's names, the rest by keys the
 /// apps name. The last of each side holds accounts on the other side of zero from their type.
-pub const ASSET_SECTIONS: [&str; 17] = [
-    CASH, "termDeposits", "Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs", OTHER_INVESTMENTS,
-    "property", "vehicles", RECEIVABLES, "otherAssets", IN_CREDIT,
+pub const ASSET_SECTIONS: [&str; 19] = [
+    CASH, BROKER_CASH, "termDeposits", "Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs", OTHER_INVESTMENTS,
+    ACCRUED, "property", "vehicles", RECEIVABLES, "otherAssets", IN_CREDIT,
 ];
 pub const DEBT_SECTIONS: [&str; 6] = ["creditCards", MARGIN, "mortgages", "loans", "otherDebts", OVERDRAWN];
-/// The money that can be spent straight away: bank accounts, and cash at brokers.
+/// The money that can be spent straight away: bank accounts, and cash at brokers. A bank account's
+/// start is always known, and a broker's cash often isn't (`start_unknown`), so they are never
+/// added up in one section: what isn't known of one would leave out what is known of the other.
+/// Income to come at a broker is apart from money lent for the same reason.
 const CASH: &str = "cash";
+const BROKER_CASH: &str = "brokerCash";
+const ACCRUED: &str = "accruedIncome";
 const RECEIVABLES: &str = "receivables";
 const IN_CREDIT: &str = "inCredit";
 const OVERDRAWN: &str = "overdrawn";
@@ -127,14 +132,14 @@ pub struct Coverage {
     pub more_than_ten_years: bool,
 }
 
-/// The cash on hand (the cash section, so cash at brokers too), by where it is.
+/// The cash on hand (the two cash sections: accounts of cash, and cash at brokers), by where it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SheetCash {
     pub liquid: i64,
     /// What the budget's own cash accounts hold: on the budget, of kind cash, above zero.
     pub budget: i64,
-    /// Cash at brokers, and the rest of the section.
+    /// Cash at brokers, and the rest of the two sections.
     pub broker: i64,
     pub other: i64,
     /// Broker cash is a row of its own: there is some, or an account here has holdings.
@@ -255,8 +260,8 @@ fn pieces(parts: &Parts, balance: i64) -> Vec<Piece> {
         let section = KINDS.iter().copied().find(|k| *k == kind.key).unwrap_or(OTHER_INVESTMENTS);
         add(&mut out, format!("kind:{section}"), section, "kind", kind.value);
     }
-    add(&mut out, "cash".into(), CASH, "cash", parts.cash.max(0));
-    add(&mut out, "accrued".into(), RECEIVABLES, "accrued", parts.accrued);
+    add(&mut out, "cash".into(), BROKER_CASH, "cash", parts.cash.max(0));
+    add(&mut out, "accrued".into(), ACCRUED, "accrued", parts.accrued);
     let listed: i64 = out.iter().map(|p| p.value).sum();
     add(&mut out, "rest".into(), OTHER_INVESTMENTS, "rest", balance - listed);
     out
@@ -448,7 +453,7 @@ pub fn read(b: &Budget, f: &Filter, today: Option<&str>) -> Result<BalanceSheet,
         debts: DEBT_SECTIONS.iter().filter_map(|s| total(&debts, s)).collect(),
     };
 
-    let liquid: i64 = assets.iter().filter(|l| l.section == CASH).map(|l| l.end).sum();
+    let liquid: i64 = assets.iter().filter(|l| [CASH, BROKER_CASH].contains(&l.section)).map(|l| l.end).sum();
     let budget_cash: i64 = owned().filter(|l| l.a.on_budget() && l.a.kind == AccountKind::Cash && l.end > 0).map(|l| l.end).sum();
     let broker: i64 = assets.iter().filter(|l| l.part == "cash").map(|l| l.end).sum();
     let cash = SheetCash {

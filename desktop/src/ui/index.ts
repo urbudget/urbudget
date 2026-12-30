@@ -21,7 +21,7 @@ export { useVirtualRows } from "./virtual";
 export { usePinned, usePinnedBars } from "./pinned";
 export { HeaderSlot, HeaderSlotElements } from "./headerSlot";
 export { backShortcut, isBackKey, useBack } from "./back";
-export { Reveal, moving, useExit } from "./Reveal";
+export { Reveal, RevealsOf, moving, useExit } from "./Reveal";
 export { growFrom } from "./grow";
 export { useFlip } from "./flip";
 export { useHeldView } from "./held";
@@ -33,21 +33,26 @@ export {
   PageProgress,
   PageProgressSlot,
   Placeholder,
+  CardRoom,
   SLOW_MS,
   TYPING_PAUSE_MS,
   SlowSpinner,
   WARM_AFTER,
   forgetPages,
+  Bar,
+  Steady,
   keepEra,
   keepPage,
   keepPagesFor,
   keptPage,
   useChanged,
   useKeptRoom,
+  useMeanwhile,
   useOpenWhenReady,
   usePageData,
   warmPage,
   type PageData,
   type PageOptions,
+  type WarmNext,
   type WarmOptions,
 } from "./page";

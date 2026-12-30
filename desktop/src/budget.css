@@ -81,9 +81,11 @@
 /* What scrolls up passes under a bar unseen: the page's background, over the column's margins too,
    where a table wider than the page shows. It starts 2px up, as a bar can land between pixels. In
    the space under a bar's cards it fades, rather than being cut where there's nothing to see; the
-   toolbar's own background fills that space once it's up against them. */
+   toolbar's own background fills that space once it's up against them. That one starts 2px short
+   of the card before it (they're 10px apart): each is drawn to the nearest pixel by itself, so at
+   Windows' 125% or 175% two that only meet can overlap by one, which is the card's border. */
 .budget-bar::before {
-  --bar-fade: 10px;
+  --bar-fade: 7px;
   position: absolute;
   inset-block: -2px 0;
   inset-inline: calc(-1 * var(--gutter)) calc(var(--scrollbar-size) - var(--gutter));
@@ -93,7 +95,7 @@
 }
 .budget-toolbar::before {
   --bar-fade: 0px;
-  inset-block-start: -10px;
+  inset-block-start: -8px;
 }
 /* A category's Available pill fades to another month's colour. */
 .available {
@@ -245,9 +247,12 @@
   display: flex;
   flex: 1 0 200px;
   flex-wrap: wrap;
+  align-content: center;
   align-items: center;
   justify-content: space-between;
   gap: 1px 12px;
+  /* Room for a hint of two lines whatever this month's is, so the rows stay put from month to month. */
+  min-height: 102px;
   padding: 10px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -397,6 +402,7 @@
   }
   .rta {
     width: 100%;
+    min-height: 0;
     padding-block: 7px;
   }
   .rta-figure {
@@ -670,21 +676,9 @@
 .available-progress .sector {
   transition: stroke-dasharray 0.3s var(--ease);
 }
-.available-indicator.changed {
-  animation: mark-in 0.2s var(--ease);
-}
-@keyframes mark-in {
-  from {
-    opacity: 0;
-    transform: scale(0.6);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .available-progress .sector {
     transition: none;
-  }
-  .available-indicator.changed {
-    animation: none;
   }
 }
 .target-bar.over i {
@@ -792,14 +786,20 @@
   flex-direction: column;
   gap: 12px;
   min-height: 0;
-  padding: 16px;
+  /* With the scrollbar, the gap on the right equals the margin on the left; it's always there, so
+     what's in the inspector keeps its width as it grows past the window (see .page-scroll). */
+  padding-block: 16px;
+  padding-inline: 16px calc(16px - var(--scrollbar-size));
   overflow: auto;
+  overflow-y: scroll;
   background: var(--surface);
   border-inline-start: 1px solid var(--border);
 }
 /* Taller than the window, the inspector scrolls; its parts keep their height rather than
    squeezing (a button shrank as a section opened below it). */
-.inspector > * {
+.inspector > :not(.held),
+.inspector > .held > :not(.held),
+.inspector > .held > .held > * {
   flex-shrink: 0;
 }
 .inspector-head {
@@ -830,7 +830,8 @@
   margin: 0;
 }
 /* What comes and goes in the inspector folds with the gap above it. */
-.inspector > .reveal {
+.inspector > .held > .reveal,
+.inspector > .held > .held > .reveal {
   --reveal-gap: 12px;
 }
 /* The category's target: what it is and how far along, what it still asks for, and its buttons, in
@@ -1610,7 +1611,7 @@ button.available:hover {
   grid-template-areas:
     "label chevron"
     "amount chevron"
-    "what what";
+    "what chevron";
   align-items: center;
   column-gap: 6px;
   row-gap: 1px;
@@ -1644,8 +1645,12 @@ button.available:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Its line is there before its figure is, so the options don't fold up and open again as they're
+   worked out, at every category ticked. */
 .quick-amount {
   grid-area: amount;
+  min-height: 18px;
+  line-height: 18px;
   color: var(--text-2);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
@@ -2555,6 +2560,7 @@ button.available:hover {
     padding-block: 14px 10px;
   }
   .rta {
+    min-height: 94px;
     padding-block: 6px;
   }
   .needs-row {

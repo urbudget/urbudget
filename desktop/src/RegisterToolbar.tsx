@@ -91,6 +91,7 @@ export function RegisterToolbar({
   count,
   receivingRows = 0,
   pending = false,
+  unknown = false,
   scope,
   exportable = true,
   notice,
@@ -115,6 +116,8 @@ export function RegisterToolbar({
   receivingRows?: number;
   /** The matches are being read again: the count waits for them. */
   pending?: boolean;
+  /** What it opened on is still being found: there's no count to show yet. */
+  unknown?: boolean;
   /** Search's list of transactions is showing: a pill takes it away (registerHandoff.ts). */
   scope?: { onClear: () => void };
   /** False while the listed transactions are being read again. */
@@ -238,7 +241,7 @@ export function RegisterToolbar({
         <BusyLabel
           busy={pending}
           idle={
-            receivingRows
+            unknown ? "" : receivingRows
               ? t("{transactions} · {rows}", {
                   transactions: tn(count, "{count} transaction", "{count} transactions", { count: formatCount(count) }),
                   rows: tn(receivingRows, "{count} receiving row", "{count} receiving rows", { count: formatCount(receivingRows) }),

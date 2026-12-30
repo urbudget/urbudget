@@ -56,8 +56,10 @@ it("preserves the report's account scope through dialog-to-register navigation a
   fireEvent.click(screen.getByRole("button", { name: /Accounts: All accounts/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "savings" }));
   fireEvent.keyDown(document, { key: "Escape" });
+  // Once the chosen account's figures are in: the last ones, standing in for a moment, can't be pressed.
+  await waitFor(() => expect(document.querySelector(".steady")).toBeNull());
   fireEvent.click(await screen.findByRole("button", { name: "Inspect Food" }));
-  const dialog = screen.getByRole("dialog", { name: "Food" });
+  const dialog = await screen.findByRole("dialog", { name: "Food" });
   await within(dialog).findByText("Shop");
   expect(within(dialog).queryByText("savings")).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Open in register" }));
@@ -101,7 +103,7 @@ it("requests the selected accounts' spending history again when forecast account
   expect(screen.getByText("In 6 months").closest("div")!.textContent).toContain("$10,000.00");
 });
 
-it("hides old report figures and drilldowns when filters change, including after failure, and retries", async () => {
+it("holds the last report's figures, not to be used, when filters change, and hides its drilldowns, including after failure, and retries", async () => {
   const data = { folds: noFigures.folds, months: [], categories: { food: 2000 }, incomeSources: {}, income: 0,
     spending: 2000, ageOfMoney: null, ageOfMoneyByMonth: {} };
   let reject!: (error: Error) => void;
@@ -109,19 +111,23 @@ it("hides old report figures and drilldowns when filters change, including after
   // are fetched ahead; these are the report's own requests, for October.
   const report = vi.fn().mockResolvedValueOnce(data).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
   read.mockImplementation((_budget: unknown, method: string, params: { from: string; to: string }) =>
-    method === "reports" && params.from === "2026-10" && params.to === "2026-10" ? report() : Promise.resolve(data));
+    ofLines(method) ? Promise.resolve(lines(method, [])) : method === "reports" && params.from === "2026-10" && params.to === "2026-10" ? report() : Promise.resolve(data));
   render(<ToastProvider><Reports budget={budget()} budgetId="test" month="2026-10" onInspect={vi.fn()} /></ToastProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Inspect Food" }));
-  expect(screen.getByRole("dialog", { name: "Food" })).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "Food" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^Filters:/ }));
   fireEvent.click(screen.getByRole("button", { name: /Accounts: All accounts/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "savings" }));
   fireEvent.keyDown(document, { key: "Escape" });
-  expect(screen.queryByRole("button", { name: "Inspect Food" })).toBeNull();
   expect(screen.queryByRole("dialog", { name: "Food" })).toBeNull();
-  // Figures for other accounts can't stand in, even for a moment: their room is kept, empty, until these are in.
-  expect(document.querySelector(".report-body")).toBeNull();
-  expect(document.querySelector(".page-placeholder")).toBeTruthy();
+  // The other accounts' figures stay on screen until these are in, so nothing blinks or folds up,
+  // but can't be used, and dim with the progress line lit once that's slow.
+  const last = screen.getByRole("button", { name: "Inspect Food" });
+  expect(last.closest(".steady")?.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(last);
+  expect(screen.queryByRole("dialog", { name: "Food" })).toBeNull();
+  await waitFor(() => expect(last.closest(".steady")?.className).toContain("slow"));
+  expect(screen.getByRole("button", { name: "Inspect Food" })).toBe(last);
   await act(async () => reject(new Error("Report unavailable")));
   expect(screen.getByRole("alert").textContent).toContain("Report unavailable");
   expect(screen.queryByRole("button", { name: "Inspect Food" })).toBeNull();
@@ -151,7 +157,7 @@ it("refreshing slowly after an edit, holds the last figures and shows one progre
   expect(document.querySelector(".slow-spinner, .page-placeholder")).toBeNull();
 });
 
-it("holds a report's figures while an edited budget is worked out: unusable, unheard, and only for their own months", async () => {
+it("holds a report's figures while an edited budget is worked out: unusable, unheard, and dimmed for another month's", async () => {
   const b = budget();
   const empty = { folds: noFigures.folds, months: [], categories: {}, incomeSources: {}, income: 0, spending: 0, ageOfMoney: null, ageOfMoneyByMonth: {} };
   // October's figures come back once; after that nothing does, so what's on screen is what's held.
@@ -175,12 +181,12 @@ it("holds a report's figures while an edited budget is worked out: unusable, unh
   expect(within(held as HTMLElement).getByText("Inspect Food")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Inspect Food" })).toBeNull();
   expect(period()).toBe(october);
-  // Another month's figures, still on their way: these never stand in for them.
+  // Another month's figures, still on their way: these stand in for them, dimmed, saying they're busy.
   fireEvent.click(screen.getByRole("button", { name: "Next period" }));
   expect(period()).not.toBe(october);
-  expect(document.querySelector(".report-body")).toBeNull();
-  expect(document.querySelector(".page-placeholder")).toBeTruthy();
-  expect(screen.queryByText("Inspect Food")).toBeNull();
+  await waitFor(() => expect(document.querySelector(".steady.slow")?.getAttribute("aria-busy")).toBe("true"));
+  expect(document.querySelector(".steady.slow .report-body")!.textContent).toContain("Inspect Food");
+  expect(screen.queryByRole("button", { name: "Inspect Food" })).toBeNull();
 });
 
 it("keeps a forecast's last figures held when reading them again fails, says so, and tries again", async () => {
@@ -254,7 +260,7 @@ it("keeps uncategorized report spending visible and opens exactly its transactio
   render(<ToastProvider><Reports budget={b} budgetId="test" month="2026-10" onInspect={inspect} /></ToastProvider>);
   await screen.findByText(/of spending still needs a category/);
   fireEvent.click(screen.getByRole("button", { name: "Review transactions" }));
-  const dialog = screen.getByRole("dialog", { name: "Needs a category" });
+  const dialog = await screen.findByRole("dialog", { name: "Needs a category" });
   expect(await within(dialog).findByText("Mystery")).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Open in register" }));
   // The register asks the engine for the same figure: the spending that needs a category.

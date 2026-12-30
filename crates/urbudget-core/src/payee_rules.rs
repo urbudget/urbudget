@@ -19,7 +19,7 @@
 use crate::domain::{Budget, Split, Transaction};
 use crate::subcategories::{child_of, set_pair, Choice, Index, Lines, Resolution, REFERENCE};
 use crate::t;
-use crate::workflows::{bank_key, bank_text, normalize_payee, payee_rule, placeholder};
+use crate::workflows::{bank_key, bank_text, normalize_payee, payee_rule, placeholder, PayeeRules};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -117,13 +117,13 @@ pub struct Effect {
 }
 
 /// Renames a payee by the best rule for its bank text and fills in a missing category with the
-/// winning pair (see `workflows::apply_rule`, which calls this). `fresh` is a transaction being
-/// added; `keep` is [`KEEP_CATEGORY`].
-pub fn run(b: &Budget, index: &Index, lines: &Lines, t: &mut Transaction, fresh: bool, only: Option<&HashSet<&str>>, keep: bool) -> Effect {
+/// winning pair (see `workflows::apply_rule`, which calls this). `rules` are the budget's; `fresh`
+/// is a transaction being added; `keep` is [`KEEP_CATEGORY`].
+pub fn run(b: &Budget, rules: &PayeeRules, index: &Index, lines: &Lines, t: &mut Transaction, fresh: bool, only: Option<&HashSet<&str>>, keep: bool) -> Effect {
     if t.transfer_account_id.is_some() {
         return Effect::default();
     }
-    let rule = payee_rule(b, bank_text(t));
+    let rule = rules.best(bank_text(t));
     if only.is_some_and(|ids| !rule.and_then(|r| r["id"].as_str()).is_some_and(|id| ids.contains(id))) {
         return Effect::default();
     }
@@ -173,7 +173,7 @@ pub fn fill(b: &Budget, index: &Index, lines: &Lines, t: &mut Transaction, fresh
 /// The rules for a transaction being added. A [`KEEP_CATEGORY`] hint is read and dropped.
 pub fn apply_new(b: &Budget, t: &mut Transaction) {
     let keep = t.extra.remove(KEEP_CATEGORY).is_some_and(|v| v == json!(true));
-    run(b, &Index::new(b), &Lines::new(b), t, true, None, keep);
+    run(b, &PayeeRules::new(b), &Index::new(b), &Lines::new(b), t, true, None, keep);
 }
 
 /// One transaction running the rules again would change.
@@ -191,9 +191,9 @@ pub fn reapply(b: &mut Budget, only: Option<&HashSet<&str>>) -> Vec<Changed> {
     let mut list = std::mem::take(&mut b.transactions);
     let mut changed = Vec::new();
     {
-        let (index, lines) = (Index::new(b), Lines::new(b));
+        let (rules, index, lines) = (PayeeRules::new(b), Index::new(b), Lines::new(b));
         for t in &mut list {
-            let e = run(b, &index, &lines, t, false, only, false);
+            let e = run(b, &rules, &index, &lines, t, false, only, false);
             if e.renamed || e.filled {
                 changed.push(Changed { id: t.id.clone(), renamed: e.renamed, filled: e.filled });
             }
@@ -223,13 +223,11 @@ fn plan(b: &Budget, p: &Value) -> Result<(Vec<Changed>, String), String> {
         let s = t.splits.first();
         json!([t.payee, s.and_then(|s| s.category_id.as_deref()), s.and_then(child_of)])
     };
+    // The copy's transactions are the budget's, in its order, and so are the changes: one pass.
+    let mut pairs = b.transactions.iter().zip(&copy.transactions);
     let lines: Vec<Value> = changes
         .iter()
-        .filter_map(|c| {
-            let before = b.transactions.iter().find(|t| t.id == c.id)?;
-            let after = copy.transactions.iter().find(|t| t.id == c.id)?;
-            Some(json!([c.id, line(before), line(after)]))
-        })
+        .filter_map(|c| pairs.find(|(t, _)| t.id == c.id).map(|(before, after)| json!([c.id, line(before), line(after)])))
         .collect();
     // Only what the request asks: a confirmation sends its own fields along, and an absent
     // field reads as null.

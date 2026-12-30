@@ -71,6 +71,12 @@ function useConnection() {
   return { status: connection.data ?? null, error: connection.error, set: connection.set, reload: connection.reload };
 }
 
+/** Whether SimpleFIN's part of Settings › Import can show: its connection is read, or can't be. */
+export function useBankSyncReady(on: boolean) {
+  const { data, error } = usePageData<SimpleFinStatus>("simplefinStatus", "", on ? () => simplefin.status() : null, [], { service: true });
+  return !on || !!data || !!error;
+}
+
 /** Settings › Import: connect SimpleFIN Bridge and choose which accounts it fills. */
 export function BankSyncSettings({
   budget,

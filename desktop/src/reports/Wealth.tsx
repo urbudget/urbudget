@@ -9,10 +9,10 @@ import { errorText, formatDate, money, monthName } from "../format";
 import { cashByCurrency, holdingLine as aboutHolding } from "../holdings";
 import { inNetWorth } from "../accounts";
 import { accountIn, useAccountView } from "../accountView";
-import { today, type PortfolioHolding } from "../types";
+import { today, type Budget, type PortfolioHolding } from "../types";
 import { formatCount, list, t, tn } from "../i18n";
 import { textWidth } from "../ui/columns";
-import { Tabs, Held, PageProgress, Placeholder, usePageData } from "../ui";
+import { Tabs, Held, PageProgress, Placeholder, usePageData, warmPage, type WarmOptions } from "../ui";
 import { sectionName, type BalanceSheet as BalanceSheetData, type SectionTotal, type SheetLine } from "./balanceSheet";
 import { holdingAccounts, usePortfolio } from "./portfolio";
 import {
@@ -66,7 +66,7 @@ function PerformanceLink({ scope, month, origin }: { scope: Scope; month?: strin
   const outside = selected.length > ids.length;
   return <>
     <button className="link-button" onClick={() => { setUseSettings(false); setError(""); setExported(null); setOpen(true); }}>{t("View performance")}</button>
-    {open && <Modal title={t("Performance")} close={() => setOpen(false)} wide className="report-dialog">
+    {open && <Modal title={t("Performance")} close={() => setOpen(false)} wide className="report-dialog" ready={!!page.data || !!page.error}>
       {/* Where it was opened from and the months it covers, as a dialog of a figure's transactions says its dates. */}
       <p className="muted txn-dialog-range">
         {useSettings ? t("Investments") : origin} · {monthName(scope.from)} – {monthName(scope.to)}
@@ -111,10 +111,13 @@ export function NetWorth({ scope }: { scope: Scope }) {
     ...data, openingAccounts: prior?.accounts ?? data.openingAccounts, openingMargin: prior ? prior.margin : data.openingMargin,
   } };
   const monthly = data.months.map((m) => m.netWorthChange);
-  // Only a budget whose investments moved has two sources to tell apart.
-  const split = data.months.some((m) => m.market !== 0);
-  const fromMarkets = data.market;
   const shownAccounts = budget.accounts.filter((a) => !accounts.size || accounts.has(a.id));
+  // Only months that markets moved have two sources to tell apart in the chart. The figure is there
+  // for any budget with investments, whichever months are shown, so the ones beside it stay in
+  // their places from one period to the next.
+  const split = data.months.some((m) => m.market !== 0);
+  const invests = split || holdingAccounts(budget).some((a) => !accounts.size || accounts.has(a.id));
+  const fromMarkets = data.market;
   const ranges = new Map(data.accountsRange.map((r) => [r.accountId, r]));
   const table = useReportColumns("networth", 3);
   const marketTile: Tile = {
@@ -141,15 +144,17 @@ export function NetWorth({ scope }: { scope: Scope }) {
             value: fmt(last.debt),
             note: last.assets > 0 ? t("{share} of assets", { share: share(last.debt, last.assets) }) : undefined,
           },
-          ...(split ? [marketTile] : []),
+          ...(invests ? [marketTile] : []),
         ]}
       />
-      <Panel title={t("Assets, Debts, and Net Worth")}>
-        {/* The pages for the month chosen (or the whole range), at the end of the row that chooses it. */}
-        <PointControls point={point} links={<>
-          <PerformanceLink scope={scope} month={month?.month} origin={t("From {report}", { report: t("Net Worth") })} />
+      {/* The pages for the month chosen (or the whole range) are beside the title: the row under it
+          has that month's figures, and is as tall with them as without. */}
+      <Panel title={t("Assets, Debts, and Net Worth")} links={<>
+          {/* A month's own comes before the one that's always there, which keeps its place. */}
           {month && <button className="link-button" onClick={() => setStatement(true)}>{t("View balance sheet")}</button>}
-        </>}>{month && <>
+          <PerformanceLink scope={scope} month={month?.month} origin={t("From {report}", { report: t("Net Worth") })} />
+        </>}>
+        <PointControls point={point}>{month && <>
           {t("Start")} {money(startWorth)} · {t("Market Change")} {signed(month.market)} · {t("Other Changes")} {signed(month.otherChange)} · {t("End")} {money(month.netWorth)}
         </>}</PointControls>
         {statement && monthScope && <Modal title={t("Balance Sheet")} close={() => setStatement(false)} wide className="report-dialog">
@@ -292,15 +297,10 @@ export function NetWorth({ scope }: { scope: Scope }) {
  * Accounts left out of net worth are listed apart, not in the totals.
  */
 export function BalanceSheet({ scope }: { scope: Scope }) {
-  const { budget } = scope;
-  // The balance sheet has no categories to choose: it is of the chosen accounts' balances. Today
-  // is in the key: a range that ends this month lists what is held today.
-  const key = JSON.stringify({ from: scope.from, to: scope.to, accountIds: [...scope.accounts], categoryIds: [], today: today() });
-  const page = usePageData(SHEET, key, (signal) => engineRead<BalanceSheetData>(budget, "balanceSheet", JSON.parse(key), signal), [budget]);
-  if (!page.data && !page.error) return <Placeholder height={320} />;
+  const page = useBalanceSheet(scope.budget, { from: scope.from, to: scope.to, accountIds: [...scope.accounts] });
   return (
     <>
-      <PageProgress active={page.slow} />
+      <PageProgress active={page.slow && !!page.data} />
       {/* Reading it again failed: the last statement stays, held, and it says so over it. */}
       {page.error && (
         <p className="form-error" role="alert">
@@ -319,8 +319,20 @@ export function BalanceSheet({ scope }: { scope: Scope }) {
     </>
   );
 }
-/** The balance sheets read for each filter, as usePageData keeps them. */
-const SHEET = "balanceSheet";
+type SheetFilter = { from: string; to: string; accountIds: string[] };
+// The balance sheet has no categories to choose: it is of the chosen accounts' balances. Today is
+// in the request: a range that ends this month lists what is held today.
+const sheetRead = (budget: Budget, { from, to, accountIds }: SheetFilter) => {
+  const key = JSON.stringify({ from, to, accountIds, categoryIds: [], today: today() });
+  return ["balanceSheet", key, (signal: AbortSignal) => engineRead<BalanceSheetData>(budget, "balanceSheet", JSON.parse(key), signal), [budget]] as const;
+};
+/** The balance sheet for these months and accounts. Reports reads it with the report's figures
+ * (`on`), side by side, so the page waits once for both. */
+export function useBalanceSheet(budget: Budget, filter: SheetFilter, on = true) {
+  const [name, key, load, deps] = sheetRead(budget, filter);
+  return usePageData(name, key, on ? load : null, deps);
+}
+export const warmBalanceSheet = (budget: Budget, filter: SheetFilter, options?: WarmOptions) => warmPage(...sheetRead(budget, filter), options);
 
 /** A holding as a row of its section: what the accounts hold of it together, today. */
 type HeldLine = { key: string; section: string; holding: PortfolioHolding };
@@ -443,13 +455,21 @@ export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: 
   const negative = Math.max(0, ...bars.map(r => -r.value));
   const scale = Math.max(1, Math.max(0, ...bars.map(r => r.value)) + negative);
   const debtScale = Math.max(1, ...debtBars.map(r => r.value));
-  // A start that isn't known, and the change from it, are left empty: the row's share says what it is.
-  const amount = (v: number | null) => (v === null ? "" : money(v));
-  const cells = (start: number | null, end: number, of: number | null) => (
+  // Accounts known at the start only as a whole, each with what it was worth then: the totals have
+  // that, and no row by type does.
+  const startOf = new Map(sheet.byAccount.map((a) => [a.accountId, a.start]));
+  const unknownStarts = sheet.startUnknown.length
+    ? t("Start and change not shown by type, because what was held then isn't kept: {names}.", {
+        names: list(sheet.startUnknown.map((id) => `${accountName(id)} (${money(startOf.get(id) ?? 0)})`)),
+      })
+    : undefined;
+  // A start that isn't known, and the change from it, are a dash that says why.
+  const amount = (v: number | null, why = unknownStarts) => (v === null ? <span className="muted" title={why}>—</span> : money(v));
+  const cells = (start: number | null, end: number, of: number | null, why?: string) => (
     <>
-      <td className="num">{amount(start)}</td>
+      <td className="num">{amount(start, why)}</td>
       <td className="num">{money(end)}</td>
-      <td className={`num ${start !== null && end - start < 0 ? "negative" : ""}`}>{amount(start === null ? null : end - start)}</td>
+      <td className={`num ${start !== null && end - start < 0 ? "negative" : ""}`}>{amount(start === null ? null : end - start, why)}</td>
       <td className="num">{of === null || of <= 0 ? "" : share(end, of)}</td>
       <td aria-hidden />
     </>
@@ -497,7 +517,7 @@ export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: 
                   <button className="link-button cell-link" onClick={() => setInspection({key:r.holding.key,id:accountId})}>{holdingTitle(r)}</button>
                   {holdingLine(r) && <small className="sub-line">{holdingLine(r)}</small>}
                 </td>
-                {cells(null, r.holding.value, sums.end)}
+                {cells(null, r.holding.value, sums.end, t("Today's holdings. What was held on past days isn't kept."))}
               </tr>
             )),
             ...(visible && folds
@@ -656,11 +676,7 @@ export function BalanceStatement({ scope, sheet, refreshing = false }: { scope: 
           {sheet.crossed &&
             ` ${t("Accounts below zero count as owed and loans or cards above zero as owned, whatever their type.")}`}
         </p>
-        {sheet.startUnknown.length > 0 && (
-          <p className="help">
-            {t("Start and change not shown by type, because what was held then isn't kept: {names}.", { names: named(sheet.startUnknown) })}
-          </p>
-        )}
+        {unknownStarts && <p className="help">{unknownStarts}</p>}
         {sheet.unsplit.length > 0 && (
           <p className="help">
             {t("Not broken down, because what was held then isn't kept: {names}.", { names: named(sheet.unsplit) })}

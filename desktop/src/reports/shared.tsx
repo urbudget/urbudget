@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { money, plusMoney } from "../format";
 import { ltr, t, tn } from "../i18n";
 import { tableWidth, textWidth, useColumns } from "../ui/columns";
-import { useChanged } from "../ui/page";
+import { Bar } from "../ui/page";
 import type { Budget } from "../types";
 import type { RegisterFilter } from "../Register";
 import { UNCATEGORIZED_CATEGORY } from "../accounting";
@@ -364,21 +364,67 @@ export function useReportColumns(id: string, values: number, label = 170, value 
 export type Tile = { label: string; value: ReactNode; note?: ReactNode; tone?: "negative" | "positive" };
 /** The headline figures of a report. */
 export function Tiles({ items }: { items: Tile[] }) {
-  // The first figures simply show; later ones fade in.
-  const changed = useChanged(items.map((t) => (typeof t.value === "string" || typeof t.value === "number" ? t.value : "")).join("\u0001"));
   return (
     <dl className="report-tiles">
       {items.map((t) => (
         <div key={t.label}>
           <dt>{t.label}</dt>
-          {/* A new figure fades in over the last one's place. */}
-          <dd key={typeof t.value === "string" || typeof t.value === "number" ? t.value : undefined} className={`${changed ? "fresh " : ""}${t.tone ?? ""}`}>
-            {t.value}
-          </dd>
+          <dd className={t.tone}>{t.value}</dd>
           {t.note && <dd className="tile-note">{t.note}</dd>}
         </div>
       ))}
     </dl>
+  );
+}
+
+/** How each view opens: how many figures it has over it, and how tall its first panel is. */
+const ROOMS: Record<string, [tiles: number, panel: number]> = {
+  categories: [4, 331],
+  payees: [4, 410],
+  trends: [4, 520],
+  calendar: [4, 386],
+  incomeExpense: [5, 366],
+  sources: [4, 282],
+  cashflow: [4, 410],
+  networth: [4, 366],
+  balances: [3, 404],
+  balance: [3, 166],
+  performance: [5, 440],
+  allocation: [3, 380],
+  earnings: [4, 366],
+  deposits: [4, 366],
+  savingsDeposits: [2, 342],
+  liquidity: [3, 366],
+  age: [4, 420],
+};
+/** A report's figures before they're in: the cards they come in, with nothing to read yet. */
+export function TilesRoom({ count }: { count: number }) {
+  return (
+    <dl className="report-tiles" aria-hidden>
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i}>
+          <dt><Bar width={88} /></dt>
+          <dd><Bar width={112} /></dd>
+          <dd className="tile-note"><Bar width={124} /></dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+/** A report before any of its figures are in, laid out as `view` opens, so they come where it is. */
+export function ReportRoom({ view }: { view: string }) {
+  const [tiles, height] = ROOMS[view] ?? [4, 380];
+  const panel = (
+    <section className="panel report-panel" style={{ height }}>
+      <div className="panel-title"><h2><Bar width={148} /></h2></div>
+    </section>
+  );
+  return (
+    <div className="report-body" aria-hidden>
+      <TilesRoom count={tiles} />
+      {/* What's owned beside what's owed, under the switch for how they're grouped. */}
+      {view === "balance" ? <><div className="report-points" style={{ height: 32 }} /><div className="report-pair">{panel}{panel}</div></> : panel}
+    </div>
   );
 }
 
@@ -414,11 +460,15 @@ export function FigureRows({ label, rows, total }: { label: string; rows: Figure
 export function Panel({
   title,
   aside,
+  links,
   children,
   className = "",
 }: {
   title: ReactNode;
+  /** A figure or a choice of view at the title's end. */
   aside?: ReactNode;
+  /** Ways from here to other pages, at the title's end: words, not figures, and what they open. */
+  links?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
@@ -427,6 +477,7 @@ export function Panel({
       <div className="panel-title">
         <h2>{title}</h2>
         {aside && <span className="num">{aside}</span>}
+        {links && <span className="point-links">{links}</span>}
       </div>
       {children}
     </section>

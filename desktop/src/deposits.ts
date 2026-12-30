@@ -4,7 +4,9 @@ import { engineRead } from "./bridge";
 import { activeFormat, formatDate, money, shiftMonth } from "./format";
 import { formatCount, ltr, t, tn } from "./i18n";
 import { today, type Budget } from "./types";
-import { usePageData } from "./ui";
+import { usePageData, warmPage, type WarmOptions } from "./ui";
+import { isSavingsAccount } from "./accounts";
+import { supportsDeposits } from "./budgetFeatures";
 
 /** How a certificate changes; `payout` is profit paid before it matures. */
 export type DepositMode =
@@ -89,14 +91,30 @@ export type LiquidityReport = {
 type Filter = { from: string; to: string; accountIds: string[] };
 /** The twelve months through this one: what an account's own page looks back over. */
 const lastYear = (accountId: string) => ({ accountId, from: shiftMonth(today().slice(0, 7), -11), to: today().slice(0, 7) });
-const useReport = <T,>(budget: Budget, method: string, params: Record<string, unknown>) => {
+const reading = <T,>(budget: Budget, method: string, params: Record<string, unknown>) => {
   const scope = { ...params, today: today() };
-  return usePageData<T>(method, JSON.stringify(scope), (signal) => engineRead<T>(budget, method, scope, signal), [budget]);
+  return [method, JSON.stringify(scope), (signal: AbortSignal) => engineRead<T>(budget, method, scope, signal), [budget]] as const;
 };
-export const useDepositReport = (budget: Budget, filter: Filter) => useReport<DepositReport>(budget, "termDepositReport", filter);
+const useReport = <T,>(budget: Budget, method: string, params: Record<string, unknown>, on = true) => {
+  const [name, scope, load, deps] = reading<T>(budget, method, params);
+  return usePageData<T>(name, scope, on ? load : null, deps);
+};
+/** Only what these reports are of, in one order: they have no categories, and the same request reads as the same scope. */
+const only = ({ from, to, accountIds }: Filter): Filter => ({ from, to, accountIds });
+export const useDepositReport = (budget: Budget, filter: Filter) => useReport<DepositReport>(budget, "termDepositReport", only(filter));
 export const useDepositAccount = (budget: Budget, accountId: string) => useReport<DepositReport>(budget, "termDepositReport", lastYear(accountId));
-export const useSavingsReport = (budget: Budget, filter: Filter) => useReport<SavingsReport>(budget, "savingsReport", filter);
+export const useSavingsReport = (budget: Budget, filter: Filter, on = true) => useReport<SavingsReport>(budget, "savingsReport", only(filter), on);
+/** Works the savings report and Liquidity out ahead (Reports' warmReports). */
+export const warmSavingsReport = (budget: Budget, filter: Filter, options?: WarmOptions) =>
+  warmPage(...reading<SavingsReport>(budget, "savingsReport", only(filter)), options);
+export const warmLiquidity = (budget: Budget, options?: WarmOptions) => warmPage(...reading<LiquidityReport>(budget, "liquidityReport", {}), options);
 export const useSavingsAccount = (budget: Budget, accountId: string) => useReport<SavingsReport>(budget, "savingsReport", lastYear(accountId));
+/** Works the savings and term deposit accounts' own pages out ahead (the App shell), the first few. */
+export const warmDepositAccounts = (budget: Budget, options?: WarmOptions) =>
+  budget.accounts
+    .filter((a) => !a.archived && (a.accountType === "termDeposit" || (supportsDeposits(budget) && isSavingsAccount(a))))
+    .slice(0, 8)
+    .map((a) => warmPage(...reading(budget, a.accountType === "termDeposit" ? "termDepositReport" : "savingsReport", lastYear(a.id)), options));
 /** Whether certificates back the budget, so part of its money is locked. */
 export const backsBudget = (budget: Budget) => budget.accounts.some((a) => a.accountType === "termDeposit" && a.onBudget === true);
 export const useLiquidity = (budget: Budget) => useReport<LiquidityReport>(budget, "liquidityReport", {});

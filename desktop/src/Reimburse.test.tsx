@@ -75,8 +75,8 @@ function setup(read: ReimbursementDetails = details()) {
 
 it("records the whole amount as a new deposit by default", async () => {
   const { expense, record } = setup();
-  expect(screen.getByText("Dinner with friends")).toBeTruthy();
   const button = await screen.findByRole("button", { name: "Record 185.00 SAR" });
+  expect(screen.getByText("Dinner with friends")).toBeTruthy();
   expect(screen.getByRole("radio", { name: /Full/ })).toHaveProperty("checked", true);
   expect(screen.getByText(/money back into Dining out/)).toBeTruthy();
   const account = screen.getByRole("combobox", { name: "Into account" });

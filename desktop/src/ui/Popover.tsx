@@ -21,6 +21,10 @@ export const startEdge = (rect: DOMRect) => (getDirection() === "rtl" ? rect.rig
  * anchor when there is no room below (and beside it, when there's none above either, so what it
  * was opened from still shows), and closes on Escape or a click outside. A menu also
  * closes on a second press of its button, and when the window loses focus.
+ *
+ * Placed again as its size changes, it can go from below its anchor to above it. A form that's
+ * typed in mustn't (`hold`): it stays where it opened, beside what it was opened from as the page
+ * scrolls, and moves up only by what no longer fits under it.
  */
 export function Popover({
   open,
@@ -28,6 +32,7 @@ export function Popover({
   anchor,
   placement = "bottom-start",
   matchWidth = false,
+  hold,
   focus = true,
   focusNow = false,
   className = "",
@@ -42,6 +47,8 @@ export function Popover({
   placement?: Placement;
   /** At least as wide as the anchor (for dropdown lists). */
   matchWidth?: boolean;
+  /** Keep the place it opened in as its content changes size, rather than choosing again: one with this much room under it, for what may yet show in it. */
+  hold?: number;
   /** Move focus into the panel when it opens, and back when it closes. */
   focus?: boolean;
   /** To its `data-autofocus` field at once, where typing opened it and goes on. */
@@ -70,14 +77,17 @@ export function Popover({
   /** It went above its anchor, or beside it, this time it opened. */
   const above = useRef(false);
   const beside = useRef(false);
+  /** With `hold`, where it opened: its start edge and its top, and where its anchor was then. */
+  const held = useRef<{ start: number; top: number; anchor: DOMRect } | null>(null);
 
   useLayoutEffect(() => {
+    held.current = null;
     if (!open) {
       setPosition(null);
       above.current = beside.current = false;
       return;
     }
-    const place = () => {
+    const place = (scrolled = false) => {
       const el = ref.current;
       const rect = isRef(anchor)
         ? anchor.current?.getBoundingClientRect()
@@ -86,10 +96,22 @@ export function Popover({
       const gap = 4,
         margin = 8,
         w = el.offsetWidth,
-        h = el.offsetHeight;
+        h = el.offsetHeight,
+        room = hold ?? 0;
       // Start and end are the anchor's left and right edges, the other way round right to left;
       // "right-start" opens beside the anchor, on its left right to left.
       const rtl = getDirection() === "rtl";
+      if (held.current) {
+        // With the page as it scrolls, and with nothing else its anchor does (lifted as it's marked).
+        if (scrolled) held.current = { start: held.current.start + rect.left - held.current.anchor.left, top: held.current.top + rect.top - held.current.anchor.top, anchor: rect };
+        const { start, top } = held.current;
+        setPosition({
+          left: Math.min(Math.max(margin, rtl ? start - w : start), innerWidth - w - margin),
+          top: Math.max(margin, Math.min(top, innerHeight - margin - h)),
+          minWidth: matchWidth ? rect.width : undefined,
+        });
+        return;
+      }
       let left =
         placement === "bottom-end"
           ? rtl ? rect.left : rect.right - w
@@ -105,7 +127,7 @@ export function Popover({
       // Once above, it stays above while it fits there, rather than flipping back and forth as its
       // content shrinks and grows (a list filtered as it's typed in).
       const stays = above.current && rect.top - h - gap >= margin;
-      if (top + h > innerHeight - margin || stays) top = Math.max(margin, rect.top - h - gap);
+      if (top + h + room > innerHeight - margin || stays) top = Math.max(margin, rect.top - h - gap);
       if (top < margin) top = margin;
       above.current = top < rect.top;
       // Taller than the room above and below: beside it, on the side it reads to if that has room.
@@ -116,25 +138,32 @@ export function Popover({
         beside.current = side !== undefined;
         if (side !== undefined) {
           left = side;
-          top = Math.max(margin, Math.min(rect.top, innerHeight - margin - h));
+          top = Math.max(margin, Math.min(rect.top, innerHeight - margin - h - room));
         }
       }
       left = Math.min(Math.max(margin, left), innerWidth - w - margin);
+      if (hold !== undefined) held.current = { start: rtl ? left + w : left, top, anchor: rect };
       setPosition({ left, top, minWidth: matchWidth ? rect.width : undefined });
     };
     place();
-    // It follows its own size, and its anchor's (a search box that widens as it opens).
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    // It follows its own size, and its anchor's (a search box that widens as it opens). Another
+    // window size is another place to choose.
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => place());
     if (ref.current) observer?.observe(ref.current);
-    if (isRef(anchor) && anchor.current) observer?.observe(anchor.current);
-    addEventListener("resize", place);
-    addEventListener("scroll", place, true);
+    if (hold === undefined && isRef(anchor) && anchor.current) observer?.observe(anchor.current);
+    const resized = () => {
+      held.current = null;
+      place();
+    };
+    addEventListener("resize", resized);
+    const scrolled = () => place(true);
+    addEventListener("scroll", scrolled, true);
     return () => {
       observer?.disconnect();
-      removeEventListener("resize", place);
-      removeEventListener("scroll", place, true);
+      removeEventListener("resize", resized);
+      removeEventListener("scroll", scrolled, true);
     };
-  }, [open, anchor, placement, matchWidth]);
+  }, [open, anchor, placement, matchWidth, hold]);
 
   // Opened by typing (`focusNow`): its field has focus before the next key, rather than a frame later.
   const placed = open && position !== null;

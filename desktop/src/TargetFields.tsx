@@ -106,14 +106,16 @@ export function useTargetOpening(budget: Budget, request: OpeningRequest | null)
 /**
  * The kind of `categoryId`'s target in effect in `month`, in a word or two as the engine names it
  * ("Set aside", "Refill up to", "Balance target", "Loan payment target", "Monthly funding"), or
- * undefined until it's read. The last one read stays while the budget's next revision is read.
+ * undefined until it's read (`ready`, or it can't be). The last one read stays while the budget's
+ * next revision is read.
  */
-export function useTargetKind(budget: Budget, categoryId: string | null, month: string): string | undefined {
+export function useTargetKind(budget: Budget, categoryId: string | null, month: string): { kind: string | undefined; ready: boolean } {
   const now = standIn;
   // The version in effect in the month, as a new change from it would copy it.
   const request: OpeningRequest | null = categoryId ? { categoryId, month, from: month, newChange: true } : null;
   const page = usePageData<TargetOpening>("targetFields", request && paramsOf(request), request && !now ? (signal) => targetOpening(budget, request, signal) : null, [budget]);
-  return request && now ? now(budget, request).kindWords : request ? page.data?.kindWords : undefined;
+  if (!request || now) return { kind: request && now ? now(budget, request).kindWords : undefined, ready: true };
+  return { kind: page.data?.kindWords, ready: page.data !== undefined || !!page.error };
 }
 
 export function TargetFields({

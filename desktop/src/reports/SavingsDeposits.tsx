@@ -5,10 +5,10 @@ import { formatDate, money, monthName } from "../format";
 import { formatCount, t, tc } from "../i18n";
 import { Goal } from "../TermDeposits";
 import type { Budget, Portfolio } from "../types";
-import { Held, PageProgress, Placeholder, type PageData } from "../ui";
+import { Held, PageProgress, Steady, type PageData } from "../ui";
 import { usePoint, PointControls } from "./Inspection";
 import { usePortfolio } from "./portfolio";
-import { FigureRows, Panel, ReportTable, SERIES, Tiles, fmt, signed, toned } from "./shared";
+import { FigureRows, Panel, ReportRoom, ReportTable, SERIES, Tiles, fmt, signed, toned } from "./shared";
 import "../term-deposits.css";
 
 type Props = { budget: Budget; filter: { from: string; to: string; accountIds: string[] }; onOpenAccount?: (id: string) => void };
@@ -17,16 +17,19 @@ const range = (r: { from: string; to: string }) => (r.from === r.to ? monthName(
 const AccountLink = ({ id, name, open }: { id: string; name: string; open: Props["onOpenAccount"] }) =>
   open ? <button className="link-button cell-link" onClick={() => open(id)}>{name}</button> : <>{name}</>;
 
-function Report<T>({ page, children }: { page: PageData<T>; children: (data: T) => ReactNode }) {
+function Report<T>({ page, view, children }: { page: PageData<T>; view: string; children: (data: T) => ReactNode }) {
   if (page.error) return <p className="form-error" role="alert">{page.error} <button className="link-button" onClick={page.reload}>{t("Retry report")}</button></p>;
-  if (!page.data) return <Placeholder />;
-  return <><PageProgress active={page.slow && !page.current} /><Held when={!page.current}><div className="report-body">{children(page.data)}</div></Held></>;
+  return (
+    <Steady waiting={!page.data} room={<ReportRoom view={view} />}>
+      {page.data && <><PageProgress active={page.slow && !page.current} /><Held when={!page.current}><div className="report-body">{children(page.data)}</div></Held></>}
+    </Steady>
+  );
 }
 
 /** Savings and certificates together: what there is today, how it grew, what it earned and what's coming. */
 export function SavingsDeposits({ budget, filter, onOpenAccount }: Props) {
   const page = useSavingsReport(budget, filter);
-  return <Report page={page}>{(r) => <SavingsBody budget={budget} r={r} onOpenAccount={onOpenAccount} />}</Report>;
+  return <Report page={page} view="savingsDeposits">{(r) => <SavingsBody budget={budget} r={r} onOpenAccount={onOpenAccount} />}</Report>;
 }
 
 function SavingsBody({ budget, r, onOpenAccount }: { budget: Budget; r: SavingsReport; onOpenAccount: Props["onOpenAccount"] }) {
@@ -112,7 +115,7 @@ function SavingsBody({ budget, r, onOpenAccount }: { budget: Budget; r: SavingsR
 export function DepositsReport({ budget, filter, onOpenAccount }: Props) {
   const page = useDepositReport(budget, filter);
   return (
-    <Report page={page}>
+    <Report page={page} view="deposits">
       {(r) => <DepositsBody r={r} onOpenAccount={onOpenAccount} />}
     </Report>
   );

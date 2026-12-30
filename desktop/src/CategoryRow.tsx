@@ -6,7 +6,6 @@ import { NEEDS_CATEGORY } from "./uncategorized";
 import { HIDDEN_GROUP } from "./categories";
 import { formatCount, t, tn, useLanguage } from "./i18n";
 import { startEdge } from "./ui/Popover";
-import { useChanged } from "./ui/page";
 import { forMonth } from "./effectiveTarget";
 import { snoozedWords } from "./Snooze";
 import { PrivateAmountInput, useAmountsHidden } from "./ui/privacy";
@@ -54,8 +53,6 @@ type RowState = ReturnType<typeof categoryState>;
 
 /** A single, non-interactive mark inside the existing Move funds button. */
 export function AvailableMark({ indicator, progress }: Pick<RowState, "indicator" | "progress">) {
-  // A mark that turns into another (funded, overspent) pops in; the first one shown just shows.
-  const changed = useChanged(indicator);
   if (indicator === "none") return null;
   const mark = () => {
     switch (indicator) {
@@ -79,7 +76,7 @@ export function AvailableMark({ indicator, progress }: Pick<RowState, "indicator
     }
   };
   return (
-    <span key={indicator} className={`available-indicator${changed ? " changed" : ""}`} aria-hidden="true" data-indicator={indicator}>
+    <span className="available-indicator" aria-hidden="true" data-indicator={indicator}>
       {mark()}
     </span>
   );

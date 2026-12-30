@@ -6,9 +6,9 @@ import { formatDate, money, shiftDate } from "./format";
 import { t, tc } from "./i18n";
 import { dayTick } from "./reports/Forecast";
 import { PointControls, usePoint } from "./reports/Inspection";
-import { Panel, ReportTable, SERIES, Tiles, fmt } from "./reports/shared";
+import { Panel, ReportRoom, ReportTable, SERIES, Tiles, fmt } from "./reports/shared";
 import type { Budget } from "./types";
-import { Held, PageProgress, Placeholder } from "./ui";
+import { Held, PageProgress, Steady } from "./ui";
 import { useAmountsHidden } from "./ui/privacy";
 import "./term-deposits.css";
 
@@ -41,8 +41,11 @@ export function LockedStat({ budget, onOpen }: Opens) {
 export function Liquidity({ budget }: { budget: Budget }) {
   const page = useLiquidity(budget);
   if (page.error) return <p className="form-error" role="alert">{page.error} <button className="link-button" onClick={page.reload}>{t("Retry report")}</button></p>;
-  if (!page.data) return <Placeholder />;
-  return <><PageProgress active={page.slow && !page.current} /><Held when={!page.current}><div className="report-body"><LiquidityBody r={page.data} /></div></Held></>;
+  return (
+    <Steady waiting={!page.data} room={<ReportRoom view="liquidity" />}>
+      {page.data && <><PageProgress active={page.slow && !page.current} /><Held when={!page.current}><div className="report-body"><LiquidityBody r={page.data} /></div></Held></>}
+    </Steady>
+  );
 }
 
 function LiquidityBody({ r }: { r: LiquidityReport }) {

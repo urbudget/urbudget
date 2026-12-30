@@ -7,6 +7,7 @@ vi.mock("./bridge", () => ({
     reports: vi.fn(async () => ({ ageOfMoney: 23 })),
     guideTip: vi.fn(async () => null),
     guideJourney: vi.fn(async () => null),
+    guideExplain: vi.fn(async () => null),
     needsCategory: vi.fn(async (_b: unknown, asOfDate: string) => ({ asOfDate, count: 0, amount: 0, byAccount: {}, transactions: [] })),
   },
   engineRead: vi.fn(),
@@ -354,7 +355,7 @@ it("words a category's Activity lines: a split line's memo, and a transfer by th
   answerActivity("wording");
   setup(wordingBudget());
   fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
-  const popover = screen.getByRole("dialog", { name: "Groceries activity" });
+  const popover = await screen.findByRole("dialog", { name: "Groceries activity" });
   await within(popover).findByText("Market");
   const lines = [...popover.querySelectorAll<HTMLElement>(".activity-line")];
   expect(lines.map((l) => l.querySelector("[title]")?.getAttribute("title"))).toEqual([
@@ -372,7 +373,7 @@ it("shows a category's transactions from its Activity and opens them in the regi
   answerActivity("demo");
   const { onOpenRegister } = setup();
   fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
-  const popover = screen.getByRole("dialog", { name: "Groceries activity" });
+  const popover = await screen.findByRole("dialog", { name: "Groceries activity" });
   expect(await within(popover).findAllByText("The neighborhood market")).toHaveLength(2);
   expect(within(popover).getByText("-479.75 SAR")).toBeTruthy();
   fireEvent.click(within(popover).getByRole("button", { name: /View in register/ }));
@@ -398,8 +399,10 @@ it("shows Spending by subcategory in a category's Activity, and the register ope
     ],
   } } }));
   const { onOpenRegister } = setup(marketBudget());
-  fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
-  const popover = screen.getByRole("dialog", { name: "Groceries activity" });
+  // The page opens with its subcategories' rows, not without them a moment before.
+  expect(screen.queryByRole("button", { name: /activity in Groceries/ })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: /activity in Groceries/ }));
+  const popover = await screen.findByRole("dialog", { name: "Groceries activity" });
   const rows = await within(popover).findByRole("group", { name: "Spending by Subcategory" });
   expect(engineRead).toHaveBeenCalledWith(expect.anything(), "subcategoryActivity", { month }, expect.anything());
   // The Activity total and lines are as before; Spending is its own, narrower subtotal.
@@ -424,7 +427,7 @@ it("reads no breakdown for a category without subcategories", async () => {
   answerActivity("demo");
   setup();
   fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
-  const popover = screen.getByRole("dialog", { name: "Groceries activity" });
+  const popover = await screen.findByRole("dialog", { name: "Groceries activity" });
   await within(popover).findAllByText("The neighborhood market");
   expect(within(popover).queryByRole("group", { name: "Spending by Subcategory" })).toBeNull();
   expect(vi.mocked(engineRead).mock.calls.map((c) => c[1])).toEqual(["categoryActivity"]);
@@ -441,7 +444,7 @@ it("creates, changes and removes a target from the inspector", async () => {
   fireEvent.click(screen.getAllByRole("button").find((b) => b.textContent?.startsWith("Coffee"))!);
   const inspector = screen.getByRole("complementary", { name: "Details" });
   const before = coffee().target;
-  fireEvent.click(within(inspector).getByRole("button", { name: before ? "Edit target" : "Create target" }));
+  fireEvent.click(await within(inspector).findByRole("button", { name: before ? "Edit target" : "Create target" }));
   fireEvent.change(within(inspector).getByLabelText("Amount"), { target: { value: "50*3" } });
   fireEvent.change(within(inspector).getByLabelText("Target behavior"), { target: { value: "refill" } });
   await act(async () => void fireEvent.click(within(inspector).getByRole("button", { name: "Save target" })));
@@ -464,17 +467,19 @@ it("asks before another selection loses what was typed in the target editor", as
   const amount = () => within(inspector).queryByLabelText("Amount") as HTMLInputElement | null;
   const question = () => screen.queryByRole("dialog", { name: "Discard your changes?" });
   const answer = (name: string) => fireEvent.click(within(question()!).getByRole("button", { name }));
-  const open = () => {
+  const open = async () => {
     fireEvent.click(named("Coffee"));
+    // The panel comes with what's said of the category.
+    await within(inspector).findByRole("heading", { name: /^Coffee/ });
     fireEvent.click(within(inspector).getByRole("button", { name: /^(Edit|Create) target$/ }));
   };
   // Nothing typed: the click goes straight on, and the editor is closed.
-  open();
+  await open();
   fireEvent.click(named("Groceries"));
   expect(question()).toBeNull();
-  expect(within(inspector).getByRole("heading", { name: "Groceries" })).toBeTruthy();
+  expect(await within(inspector).findByRole("heading", { name: "Groceries" })).toBeTruthy();
   expect(amount()).toBeNull();
-  open();
+  await open();
   expect(amount()).toBeTruthy();
   fireEvent.change(amount()!, { target: { value: "777" } });
   const ways = [
@@ -498,9 +503,10 @@ it("asks before another selection loses what was typed in the target editor", as
   ways[0]();
   answer("Discard");
   expect(question()).toBeNull();
-  expect(within(inspector).getByRole("heading", { name: "Groceries" })).toBeTruthy();
+  expect(await within(inspector).findByRole("heading", { name: "Groceries" })).toBeTruthy();
   // What was typed is gone, and its editor with it.
   fireEvent.click(named("Coffee"));
+  expect(await within(inspector).findByRole("heading", { name: /^Coffee/ })).toBeTruthy();
   expect(amount()).toBeNull();
 });
 
@@ -529,7 +535,7 @@ it("shows this month's spending with no category as YNAB's Uncategorized row, ov
 it.each([
   { credit: 0 },
   { credit: 2500 },
-])("includes uncategorized spending once in monthly totals, credit=$credit", ({ credit }) => {
+])("includes uncategorized spending once in monthly totals, credit=$credit", async ({ credit }) => {
   const budget = demoBudget();
   setup(budget, {
     assigned: 10000, activity: -1000, available: 11000,
@@ -561,7 +567,7 @@ it.each([
   expect(total()).toEqual(["100.00 SAR", "-35.00 SAR", "85.00 SAR"]);
   fireEvent.click(screen.getByRole("checkbox", { name: "Select Groceries" }));
   const inspector = screen.getByRole("complementary", { name: "Details" });
-  expect(within(inspector).getByText("-10.00 SAR")).toBeTruthy();
+  expect(await within(inspector).findByText("-10.00 SAR")).toBeTruthy();
   expect(inspector.querySelector(".inspector-amount")?.textContent).toContain("110.00 SAR");
 });
 
@@ -761,4 +767,25 @@ it("comes back from a trip through search with its view and selection (Request 5
   act(() => requestBudgetAction({ kind: "restore", state: { view: "underfunded", members: { view: "underfunded", month, ids: ["rent"] }, selected: ["gone", "rent"] } }));
   await vi.waitFor(() => expect(rows()).toEqual(["rent"]));
   expect(states.at(-1)?.selected).toEqual(["rent"]);
+});
+
+it("brings another category's details in whole, or without what's said of it when that takes a while", async () => {
+  // What's said of each category takes a moment: Groceries' never comes.
+  const says = (text: string) => ({ title: "", lines: [], total: { label: "", amount: 0 }, says: [{ text, amounts: [], months: [] }], lesson: "overspending" });
+  vi.mocked(api.guideExplain).mockImplementation((_b, _m, subject) =>
+    (subject as { id: string }).id === "groceries" ? new Promise(() => {}) : Promise.resolve(says("Said of Coffee.") as never));
+  setup();
+  const named = (name: string) => screen.getAllByRole("button").find((b) => b.textContent?.startsWith(name))!;
+  const inspector = screen.getByRole("complementary", { name: "Details" });
+  fireEvent.click(named("Coffee"));
+  // Not its figures first and the words after, moving what's under them.
+  expect(within(inspector).queryByRole("heading", { name: /^Coffee/ })).toBeNull();
+  await within(inspector).findByRole("heading", { name: /^Coffee/ });
+  expect(within(inspector).getByText("Said of Coffee.")).toBeTruthy();
+  // One that takes long enough to notice shows without them.
+  fireEvent.click(named("Groceries"));
+  expect(within(inspector).getByRole("heading", { name: /^Coffee/ })).toBeTruthy();
+  await within(inspector).findByRole("heading", { name: "Groceries" });
+  expect(within(inspector).queryByText("Said of Coffee.")).toBeNull();
+  vi.mocked(api.guideExplain).mockImplementation(async () => null as never);
 });

@@ -128,7 +128,7 @@ it("A24: no rows, and no read, for a category without subcategories", async () =
   const b = a4();
   render(<ToastProvider><Reports budgetId="test" month="2026-10" onInspect={vi.fn()} budget={{ ...b, subcategories: b.subcategories!.filter((s) => s.categoryId !== "dining") }} /></ToastProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Inspect Dining" }));
-  expect(within(screen.getByRole("dialog", { name: "Dining" })).queryByRole("group", { name: "Subcategories" })).toBeNull();
+  expect(within(await screen.findByRole("dialog", { name: "Dining" })).queryByRole("group", { name: "Subcategories" })).toBeNull();
   expect(read.mock.calls.some((c) => c[1] === "subcategoryBreakdown")).toBe(false);
 });
 

@@ -1,5 +1,5 @@
 import { api } from "./bridge";
-import { usePageData } from "./ui/page";
+import { usePageData, warmPage, type WarmNext, type WarmOptions } from "./ui/page";
 import type { Budget, Transaction } from "./types";
 
 /**
@@ -43,19 +43,27 @@ export type Payees = { payees: PayeeRow[]; detail: PayeeDetail | null };
 export type PayeeRuleSuggestion = { match: string | null; seen: { text: string; match: string }[] };
 export type SuggestionRequest = { payee: string; text?: string; limit?: number };
 
-/**
- * The payees as the engine lists them for this revision of the budget, with `payee`'s detail when
- * one is named; undefined until it's in. One read per revision and payee, shared by every picker
- * that asks; while a new revision is read, the last one's answer is shown.
- */
-export function usePayees(budget: Budget | null | undefined, payee?: string): Payees | undefined {
-  return usePageData<Payees>(
-    "payees",
-    payee ?? null,
-    !budget ? null : (signal) => api.engineRead<Payees>(budget, "payees", payee === undefined ? {} : { payee }, signal),
-    [budget],
-  ).data;
-}
+const LIST = "payees";
+const DETAIL = "payeeDetail";
+const readList = (budget: Budget) => async (signal: AbortSignal) => (await api.engineRead<Payees>(budget, "payees", {}, signal)).payees;
+const readDetail = (budget: Budget, payee: string) => async (signal: AbortSignal) =>
+  (await api.engineRead<Payees>(budget, "payees", { payee, list: false }, signal)).detail;
+
+/** The payees as the engine lists them for this revision of the budget, as a page of its own reads
+ * them. One read per revision, shared by every picker that asks (usePayees). */
+export const usePayeeList = (budget: Budget | null | undefined) =>
+  usePageData<PayeeRow[]>(LIST, null, budget ? readList(budget) : null, [budget]);
+/** The payees; undefined until they're in. While a new revision is read, the last one's are shown. */
+export const usePayees = (budget: Budget | null | undefined): PayeeRow[] | undefined => usePayeeList(budget).data;
+/** One payee's total, latest transactions and usage (none asked for with null). */
+export const usePayeeDetail = (budget: Budget, payee: string | null) =>
+  usePageData<PayeeDetail | null>(DETAIL, payee, payee === null ? null : readDetail(budget, payee), [budget]);
+
+/** Works the payees out ahead (warmPage), then `then` for them. */
+export const warmPayeeList = (budget: Budget, options: WarmOptions | undefined, then: WarmNext<PayeeRow[]>) =>
+  warmPage(LIST, null, readList(budget), [budget], options, then);
+export const warmPayeeDetail = (budget: Budget, payee: string, options?: WarmOptions) =>
+  warmPage(DETAIL, payee, readDetail(budget, payee), [budget], options);
 
 /** The rule text a payee's bank text could be remembered by (payee_rules/suggestion.rs). */
 export const payeeRuleSuggestion = (budget: Budget, request: SuggestionRequest, signal?: AbortSignal): Promise<PayeeRuleSuggestion> =>

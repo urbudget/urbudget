@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useEditorCheckpoint } from "./editorCheckpoint";
 import { LeaveGuard } from "./forms";
@@ -10,9 +10,9 @@ import { normalizePayee, placeholder as placeholderCategory } from "./bankNames"
 import { ChildSelect, pairLabel } from "./ChildSelect";
 import { subcategoryIndex, subcategoryName, subcategoryPath } from "./categories";
 import type { PayeeRulePreview } from "./engineReads";
-import { payeeRuleSuggestion, usePayees, type PayeeRow, type PayeeUsage, type RecentLine } from "./payees";
+import { payeeRuleSuggestion, usePayeeDetail, usePayeeList, warmPayeeDetail, warmPayeeList, type PayeeRow, type PayeeUsage, type RecentLine } from "./payees";
 import { NEEDS_CATEGORY } from "./uncategorized";
-import { usePageData } from "./ui/page";
+import { Bar, Steady, usePageData, warmPage, type WarmOptions } from "./ui/page";
 import { CategoryPicker, Combobox, PayeeInput, READY_TO_ASSIGN, Reveal, Tabs, useToast, useVirtualRows } from "./ui";
 import { errorText, formatDate, money, tone } from "./format";
 import { codeOf } from "./engineCall";
@@ -36,19 +36,46 @@ type Rule = NonNullable<Budget["payeeRules"]>[number];
 const num = formatCount;
 const transactions = (n: number) => tn(n, "{count} transaction", "{count} transactions", { count: num(n) });
 
+const rulePreview = (budget: Budget, ruleIds?: string[]) =>
+  [
+    "payeeRulePreview",
+    ruleIds?.join("\n") ?? null,
+    (signal: AbortSignal) => api.payeeRulePreview(budget, ruleIds ? { ruleIds } : {}, signal),
+    [budget.transactions, budget.payeeRules, budget.payees, budget.subcategories, budget.categories],
+  ] as const;
+const bankTexts = (budget: Budget, payee: string) =>
+  ["payeeRuleSuggestion", payee, (signal: AbortSignal) => payeeRuleSuggestion(budget, { payee }, signal), [budget]] as const;
+const rulesFor = (budget: Budget, payee: string | null) => (budget.payeeRules ?? []).filter((r) => r.payee === payee);
+
+/**
+ * Works the page out ahead (App, once the window settles), so it opens whole: the payees, the first
+ * one's details, and what the rules would change. Returns what stops it.
+ */
+export function warmPayees(budget: Budget, options?: WarmOptions): () => void {
+  const first = ([payee]: PayeeRow[]) => {
+    if (!payee) return [];
+    const ruleIds = rulesFor(budget, payee.name).map((r) => r.id);
+    const next = { ...options, after: 0 };
+    return [
+      warmPayeeDetail(budget, payee.name, next),
+      warmPage(...bankTexts(budget, payee.name), next),
+      ...(ruleIds.length ? [warmPage(...rulePreview(budget, ruleIds), next)] : []),
+    ];
+  };
+  const stops = [warmPayeeList(budget, options, first), warmPage(...rulePreview(budget), options)];
+  return () => stops.forEach((stop) => stop());
+}
+
 /**
  * What running the rules again (only `ruleIds`, if given) would change, from the engine's one
  * logic (payee_rules.rs), read again as the budget changes, or when asked (`reread`, after the
  * engine refused a count gone stale). Null until read, and for no rules.
  */
 function useRulePreview(budget: Budget, ruleIds?: string[]) {
-  const read = usePageData(
-    "payeeRulePreview",
-    ruleIds?.join("\n") ?? null,
-    ruleIds && !ruleIds.length ? null : (signal) => api.payeeRulePreview(budget, ruleIds ? { ruleIds } : {}, signal),
-    [budget.transactions, budget.payeeRules, budget.payees, budget.subcategories, budget.categories],
-  );
-  return [read.error ? null : (read.data ?? null), read.reload] as const;
+  const [name, scope, load, deps] = rulePreview(budget, ruleIds);
+  const read = usePageData(name, scope, ruleIds && !ruleIds.length ? null : load, deps);
+  const known = (ruleIds && !ruleIds.length) || !!read.data || !!read.error;
+  return [read.error ? null : (read.data ?? null), read.reload, known] as const;
 }
 
 /** Runs the payee rules again over earlier transactions (only `ruleIds`, if given), as the
@@ -82,8 +109,11 @@ const describeUsage = (u: PayeeUsage) =>
 export function Payees(props: Props) {
   const { budget } = props;
   const [tab, setTab] = useState<"payees" | "rules">("payees");
-  const listed = usePayees(budget)?.payees;
-  const payees = useMemo(() => listed ?? [], [listed]);
+  const list = usePayeeList(budget);
+  // What the rules would change is read with the page, so their tab opens with it.
+  const pending = useRulePreview(budget);
+  // A budget with nothing in it has nobody to wait for.
+  const payees = list.data ?? (budget.transactions.length || budget.payees?.length ? undefined : NOBODY);
   return (
     <div className="page payees-page">
       <div className="page-intro">
@@ -94,16 +124,27 @@ export function Payees(props: Props) {
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: "payees", label: t("Payees"), count: payees.length },
+          { id: "payees", label: t("Payees"), count: payees?.length ?? null },
           { id: "rules", label: t("Import rules"), count: budget.payeeRules?.length ?? 0 },
         ]}
       />
-      {tab === "payees" ? <PayeeManager {...props} payees={payees} /> : <RuleList {...props} />}
+      {tab === "rules" ? (
+        <RuleList {...props} pending={pending} />
+      ) : list.error && !list.data ? (
+        <p className="form-error" role="alert">
+          {list.error} <button className="link-button" onClick={list.reload}>{t("Try again")}</button>
+        </p>
+      ) : (
+        <PayeeManager {...props} listed={payees} />
+      )}
     </div>
   );
 }
 
-function PayeeManager({ budgetId = "", budget, transform, undo, onOpen, payees }: Props & { payees: PayeeRow[] }) {
+const NOBODY: PayeeRow[] = [];
+/** `listed`: undefined until they're read, when the page is laid out as it will be. */
+function PayeeManager({ budgetId = "", budget, transform, undo, onOpen, listed }: Props & { listed: PayeeRow[] | undefined }) {
+  const payees = listed ?? NOBODY;
   const toast = useToast();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -133,7 +174,8 @@ function PayeeManager({ budgetId = "", budget, transform, undo, onOpen, payees }
   const categoryName = useMemo(() => new Map(budget.categories.map((c) => [c.id, c.name])), [budget.categories]);
   const accountName = useMemo(() => new Map(budget.accounts.map((a) => [a.id, a.name])), [budget.accounts]);
   // The payee's total, latest transactions and what renaming it would change, from the engine.
-  const detail = usePayees(budget, current?.name)?.detail;
+  const read = usePayeeDetail(budget, current?.name ?? null);
+  const detail = read.data;
   const shownDetail = detail && detail.name === current?.name ? detail : null;
   const recent = shownDetail?.recent ?? [];
   // A recent transaction's category as the register names its line: with its subcategory, or what
@@ -152,6 +194,12 @@ function PayeeManager({ budgetId = "", budget, transform, undo, onOpen, payees }
     return child ? subcategoryPath(parent, subcategoryName(index, child)) : parent;
   };
   const stored = budget.payees?.find((p) => p.name === current?.name);
+  // What its bank names come with, read here so that the payee shows once, whole.
+  const names = useBankNames(budget, current?.name ?? null);
+  // Only a payee just picked is waited for: an edit to the one on screen shows as it's made.
+  const whole = useRef<string | null>(null);
+  if (current && (shownDetail || read.error) && names.ready) whole.current = current.name;
+  const arriving = !listed || (!!current && whole.current !== current.name);
   const pick = (name: string) => {
     setSelected(name);
     setNewName("");
@@ -249,11 +297,13 @@ function PayeeManager({ budgetId = "", budget, transform, undo, onOpen, payees }
             </li>
           ))}
           {inView.after > 0 && <li role="presentation" aria-hidden className="payee-spacer" style={{ height: inView.after }} />}
-          {!shown.length && <li className="muted empty">{t("No payees match.")}</li>}
+          {!listed && <PayeeRows most={Math.max(budget.transactions.length, budget.payees?.length ?? 0)} height={rowHeight} />}
+          {listed && !shown.length && <li className="muted empty">{t("No payees match.")}</li>}
         </ul>
       </section>
-      {current ? (
-        <section className="payee-detail panel" aria-label={t("Payee {name}", { name: current.name })}>
+      {current || !listed ? (
+        <Steady waiting={arriving} room={<PayeeRoom />}>
+        {current && <section className="payee-detail panel" aria-label={t("Payee {name}", { name: current.name })}>
           <div className="payee-head">
             <h2>{current.name}</h2>
             <span className="muted">
@@ -309,7 +359,7 @@ function PayeeManager({ budgetId = "", budget, transform, undo, onOpen, payees }
           )}
 
           {/* Another payee is another set of names: what opens and folds in it starts afresh. */}
-          <BankNames key={current.name} budgetId={budgetId} budget={budget} transform={transform} undo={undo} payee={current.name} />
+          <BankNames key={current.name} budgetId={budgetId} budget={budget} transform={transform} undo={undo} payee={current.name} names={names} />
 
           <form
             className="field"
@@ -362,7 +412,11 @@ function PayeeManager({ budgetId = "", budget, transform, undo, onOpen, payees }
 
           <div className="payee-recent">
             <h3>{t("Recent transactions")}</h3>
-            {recent.length ? (
+            {read.error && !shownDetail ? (
+              <p className="form-error" role="alert">
+                {read.error} <button className="link-button" onClick={read.reload}>{t("Try again")}</button>
+              </p>
+            ) : recent.length ? (
               <table className="data-table">
                 <tbody>
                   {recent.map((tx) => (
@@ -387,7 +441,8 @@ function PayeeManager({ budgetId = "", budget, transform, undo, onOpen, payees }
               <p className="muted">{t("No transactions yet.")}</p>
             ) : null}
           </div>
-        </section>
+        </section>}
+        </Steady>
       ) : (
         <section className="panel empty-state compact">
           <h2>{t("No payees yet")}</h2>
@@ -398,23 +453,83 @@ function PayeeManager({ budgetId = "", budget, transform, undo, onOpen, payees }
   );
 }
 
+/** Rows for payees on their way, no more than there can be (`most`) or the list shows at once. */
+function PayeeRows({ most, height }: { most: number; height: number }) {
+  return Array.from({ length: Math.min(most, 24) }, (_, i) => (
+    <li key={i} className="empty" role="presentation" style={{ height }}>
+      <span><Bar width={[128, 96, 144, 112][i % 4]} /></span>
+      <small><Bar width={[148, 140, 152, 144][i % 4]} /></small>
+    </li>
+  ));
+}
+
+/** A payee's panel before the first one is in: its form as it will be, with nothing in it yet. */
+function PayeeRoom() {
+  const field = (label: string, says?: string, action?: ReactNode, help?: ReactNode) => (
+    <div className="field">
+      <span>{label}</span>
+      <div className="inline-form">
+        <input disabled aria-hidden placeholder={says} />
+        {action && <button className="secondary" disabled>{action}</button>}
+      </div>
+      {help && <small className="help">{help}</small>}
+    </div>
+  );
+  return (
+    <section className="payee-detail panel" aria-hidden>
+      <div className="payee-head">
+        <h2><Bar width={150} /></h2>
+        <span className="muted"><Bar width={170} /></span>
+      </div>
+      {field(t("Default category"), undefined, undefined, t("Filled in when you enter a transaction for this payee. Without one, the category you used last time is suggested."))}
+      {field(t("Bank names"), t("Text the bank uses, e.g. AMZN MKTP"), <><Plus size={14} /> {t("Add")}</>, <><Bar width="96%" /><br /><Bar width="72%" /></>)}
+      {field(t("Rename"), undefined, <><Pencil size={14} /> {t("Rename")}</>)}
+      {field(t("Merge into another payee"), t("Choose a payee"), t("Merge"))}
+      <div className="payee-recent">
+        <h3>{t("Recent transactions")}</h3>
+        <table className="data-table" aria-hidden>
+          <tbody>
+            {[120, 96, 132, 108, 124, 100].map((width, i) => (
+              <tr key={i}>
+                <td><Bar width={72} /></td>
+                <td className="payee-account"><Bar width={96} /></td>
+                <td><Bar width={width} /></td>
+                <td className="num"><Bar width={64} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The rules that give a payee its name, the bank text on its transactions that the rules would name
+ * something else, each with the rule text that would name it this payee (the engine's suggestion),
+ * and what running its rules again would change. `ready` once all of it is in.
+ */
+function useBankNames(budget: Budget, payee: string | null) {
+  const rules = useMemo(() => rulesFor(budget, payee), [budget.payeeRules, payee]);
+  const ruleIds = useMemo(() => rules.map((r) => r.id), [rules]);
+  const [name, scope, load, deps] = bankTexts(budget, payee ?? "");
+  const suggestion = usePageData(name, scope, payee === null ? null : load, deps);
+  const [preview, reread, read] = useRulePreview(budget, ruleIds);
+  return { rules, ruleIds, seen: suggestion.data?.seen ?? [], preview, reread, ready: (!!suggestion.data || !!suggestion.error) && read };
+}
+
 /**
  * The names a payee goes by in bank files: the rules that give it this name, the bank text on
  * its transactions that no rule covers yet, and a way to apply them to earlier transactions.
  */
-function BankNames({ budgetId = "", budget, transform, undo, payee }: Omit<Props, "edit"> & { payee: string }) {
+function BankNames({ budgetId = "", budget, transform, undo, payee, names }: Omit<Props, "edit"> & { payee: string; names: ReturnType<typeof useBankNames> }) {
   const toast = useToast();
   const reapply = useReapply({ transform, undo });
   const [text, setText] = useState("");
   useEditorCheckpoint(budgetId, text ? "bankNames" : null, {payee}, e => toast({message:errorText(e),tone:"error"}), {payee,text}, ".bank-names input");
   const [error, setError] = useState("");
-  const rules = useMemo(() => (budget.payeeRules ?? []).filter((r) => r.payee === payee), [budget.payeeRules, payee]);
+  const { rules, ruleIds, seen, preview: shown, reread } = names;
   const categoryName = (id: string) => budget.categories.find((c) => c.id === id)?.name ?? t("Deleted category");
-  // Bank text on this payee's transactions that the rules would name something else, each with
-  // the rule text that would name it this payee (the engine's suggestion).
-  const seen = usePageData("payeeRuleSuggestion", payee, (signal) => payeeRuleSuggestion(budget, { payee }, signal), [budget]).data?.seen ?? [];
-  const ruleIds = useMemo(() => rules.map((r) => r.id), [rules]);
-  const [shown, reread] = useRulePreview(budget, ruleIds);
   const pending = shown?.count ?? 0;
   const add = async (match: string) => {
     const taken = (budget.payeeRules ?? []).find((r) => normalizePayee(r.match) === normalizePayee(match));
@@ -616,12 +731,11 @@ function RuleEditor({
   );
 }
 
-function RuleList({ budgetId = "", budget, transform, undo }: Props) {
+function RuleList({ budgetId = "", budget, transform, undo, pending: [shown, reread] }: Props & { pending: ReturnType<typeof useRulePreview> }) {
   const toast = useToast();
   const reapply = useReapply({ transform, undo });
   const [editing, setEditing] = useState<string | null>(null);
   const rules = budget.payeeRules ?? [];
-  const [shown, reread] = useRulePreview(budget);
   const pending = shown?.count ?? 0;
   const save = async (rule: Rule) => void (await transform([workflow({ type: "savePayeeRule", rule })]));
   const columns = useColumns("rules", { match: 240, payee: 240, category: 220 });
@@ -642,7 +756,8 @@ function RuleList({ budgetId = "", budget, transform, undo }: Props) {
         </p>
         <RuleEditor budgetId={budgetId} budget={budget} onSave={save} />
       </section>
-      {pending > 0 && (
+      {/* It opens and folds as rules and transactions change, rather than jumping the table down. */}
+      <Reveal open={pending > 0}>
         <div className="notice rule-apply">
           <span>
             {tn(
@@ -656,7 +771,7 @@ function RuleList({ budgetId = "", budget, transform, undo }: Props) {
             {tn(pending, "Apply to {count} transaction", "Apply to {count} transactions", { count: num(pending) })}
           </button>
         </div>
-      )}
+      </Reveal>
       {rules.length ? (
         <div className="panel flush table-scroll">
           <table className="data-table fixed rules-table" style={{ minWidth: tableWidth(colWidths) }}>

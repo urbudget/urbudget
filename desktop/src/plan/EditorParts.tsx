@@ -1,14 +1,14 @@
 // What the month editor (TargetEditor) and a category's plan tools (CategoryPlan's PlanTools) share,
-// so a target is changed the same way wherever it's changed: the amount with − and + beside it, and
-// what the change does to the category's Available, worked out as it's typed (Request 73).
+// so a target is changed the same way wherever it's changed: the amount with − and + in its field, and
+// what the change does to the category's Available, worked out as it's typed (Request 73). Nothing
+// here comes, goes or changes size from one key to the next: a figure has its place before anything's
+// typed, holds the last one worked out until the next is in, and changes where it stands.
 import { ArrowRight, Minus, Plus } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { editableAmount, monthName } from "../format";
 import { ltr, t, tc } from "../i18n";
 import type { Category } from "../types";
-import { SlowSpinner } from "../ui";
 import { PrivateAmountInput, useMoney } from "../ui/privacy";
-import { Tick } from "./Tick";
 import { rowOf, stepped, type Plan, type Shortfall } from "./model";
 
 /**
@@ -40,9 +40,6 @@ export function AmountStepper({
   const step = (up: boolean) => onText(editableAmount(stepped(value ?? from, up)));
   return (
     <div className="stepper">
-      <button type="button" className="icon-button bordered" aria-label={t("Less")} onClick={() => step(false)}>
-        <Minus size={14} />
-      </button>
       <PrivateAmountInput
         data-autofocus={autoFocus === "popover" ? true : undefined}
         autoFocus={autoFocus === "now"}
@@ -63,7 +60,10 @@ export function AmountStepper({
         }}
         onChange={(e) => onText(e.target.value)}
       />
-      <button type="button" className="icon-button bordered" aria-label={tc("amount", "More")} onClick={() => step(true)}>
+      <button type="button" aria-label={t("Less")} onClick={() => step(false)}>
+        <Minus size={14} />
+      </button>
+      <button type="button" aria-label={tc("amount", "More")} onClick={() => step(true)}>
         <Plus size={14} />
       </button>
     </div>
@@ -93,12 +93,27 @@ export function QuickAmounts({ choices, value, onPick }: { choices: { label: str
   );
 }
 
-/** A figure going from one amount to another: the old one quiet, an arrow, the new one in bold. */
+/** One of an editor's figures: a line of its list (`.editor-figures`). `live`: read out as it changes, being what a change is made for. */
+export function Line({ label, title, className, live, children }: { label: string; title?: string; className?: string; live?: boolean; children: ReactNode }) {
+  return (
+    <div className={className} aria-live={live ? "polite" : undefined} aria-atomic={live}>
+      <dt title={title}>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+/** A figure going from one amount to another: the old one quiet, an arrow, the new one in bold. Alone while it's the same. */
 export function Change({ from, to }: { from: string; to: string }) {
   return (
-    <span className="editor-change">
-      <b className="from">{from}</b> <ArrowRight size={12} aria-hidden /> <Tick text={to} className="to" />
-    </span>
+    <>
+      {from !== to && (
+        <>
+          <span className="from">{from}</span> <ArrowRight size={12} aria-hidden />{" "}
+        </>
+      )}
+      <b>{to}</b>
+    </>
   );
 }
 
@@ -108,25 +123,50 @@ export const coverWords = (short: Shortfall) =>
     ? t("Cover it in {month}", { month: monthName(short.month, "short") })
     : t("Cover it, {from} to {month}", { from: monthName(short.from, "short"), month: monthName(short.month, "short") });
 
-/** Where the category's Available ends up in the plan, and the first later month it ends short (the engine's, as the category's plan says it). */
-const outcome = (p: Plan, category: Category, current: string) => {
-  const rows = p.months.filter((m) => m.month > current).map((m) => ({ month: m.month, row: rowOf(m, category.id) })).filter((x) => x.row);
-  return { end: rows[rows.length - 1], short: p.shortfalls.find((s) => s.categoryId === category.id) };
-};
+/** Where the category's Available ends up in the plan (its last month, if it's a later one), and the first later month it ends short (the engine's, as the category's plan says it). */
+export function outcome(p: Plan, category: Category, current: string) {
+  const last = p.months.filter((m) => m.month > current && rowOf(m, category.id)).at(-1);
+  return { end: last && { month: last.month, available: rowOf(last, category.id)!.available }, short: p.shortfalls.find((s) => s.categoryId === category.id) };
+}
+type Short = ReturnType<typeof outcome>["short"];
 
 /**
- * What a change being tried does, under the fields: `lead` (what it changes, if the form says it)
- * and the category's Available at the plan's end before and after, with the month it would end
- * short, or the shortfall it covers. Quiet while nothing's tried: `idle`, or nothing at all.
+ * The later month a category ends short in, or that what's tried covers it, with the way out
+ * (`children`) under it. Once it has shown, its room stays: a figure on its way to another passes
+ * through amounts that run short, and what's under it doesn't jump each time.
+ */
+export function ShortNote({ was, now, children }: { was: Short; now: Short; children?: ReactNode }) {
+  const money = useMoney();
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(0);
+  useLayoutEffect(() => {
+    const tall = box.current?.offsetHeight ?? 0;
+    if (tall > room) setRoom(tall);
+  });
+  const words = now
+    ? t("In {month}, Available would be {amount} short.", { month: monthName(now.month), amount: money(now.amount) })
+    : was && t("That covers the shortfall in {month}.", { month: monthName(was.month) });
+  return (
+    <div className="editor-note-room" aria-live="polite" style={room ? { minHeight: room } : undefined}>
+      {words && (
+        <div ref={box} className={`editor-note ${now ? "short" : "covers"}`}>
+          <span>{words}</span>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What a change being tried does, under a plan tool's fields: `lead` (the target it changes) and the
+ * category's Available at the plan's end, before and after, with the month it would end short.
  */
 export function Outcome({
   category,
   current,
   before,
   plan,
-  trying,
-  working,
-  idle,
   lead,
 }: {
   category: Category;
@@ -134,41 +174,24 @@ export function Outcome({
   /** The plan before the change, and the plan shown now (with it, once it's worked out). */
   before: Plan;
   plan: Plan;
-  /** A change is being tried. */
-  trying: boolean;
-  working: boolean;
-  idle?: string;
   lead?: ReactNode;
 }) {
   const money = useMoney();
   const was = outcome(before, category, current);
   const now = outcome(plan, category, current);
   return (
-    <div className={`editor-outcome${trying ? " on" : ""}${trying && !working ? (now.short ? " short" : was.short ? " covers" : "") : ""}`} aria-live="polite">
-      {!trying ? (
-        idle && <span>{idle}</span>
-      ) : (
-        <>
+    <>
+      {(lead || now.end) && (
+        <dl className="editor-figures">
           {lead}
-          {working ? (
-            <SlowSpinner className="working">{t("Working it out…")}</SlowSpinner>
-          ) : (
-            <>
-              {was.end && now.end && (
-                <span className="editor-line">
-                  <span>{t("Available at the end of {month}", { month: monthName(now.end.month, "short") })}</span>
-                  <Change from={money(was.end.row!.available)} to={money(now.end.row!.available)} />
-                </span>
-              )}
-              {now.short ? (
-                <span>{t("In {month}, Available would be {amount} short.", { month: monthName(now.short.month), amount: money(now.short.amount) })}</span>
-              ) : (
-                was.short && <span>{t("That covers the shortfall in {month}.", { month: monthName(was.short.month) })}</span>
-              )}
-            </>
+          {was.end && now.end && (
+            <Line label={t("Available at the end of {month}", { month: monthName(now.end.month, "short") })} className={now.end.available < 0 ? "negative" : undefined} live>
+              <Change from={money(was.end.available)} to={money(now.end.available)} />
+            </Line>
           )}
-        </>
+        </dl>
       )}
-    </div>
+      <ShortNote was={was.short} now={now.short} />
+    </>
   );
 }

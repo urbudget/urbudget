@@ -4523,4 +4523,6 @@
     <string name="bank_reverse_signs">Käufe kommen als Einnahmen an</string>
     <string name="category_usage_savings_goals">Sparziele</string>
     <string name="account_type_term_deposit_one">Festgeldkonto</string>
+    <string name="section_accrued_income">Aufgelaufene Erträge</string>
+    <string name="section_broker_cash">Guthaben beim Broker</string>
 </resources>

@@ -1091,20 +1091,49 @@ pub fn bank_text(t: &Transaction) -> &str {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(&t.payee)
 }
-/// The rule for some bank text: of the rules whose text it contains (ignoring case and
-/// punctuation, from the start of a word), the longest, so "Uber Eats" wins over "Uber".
-/// Rules of the same length go in list order.
-pub fn payee_rule<'a>(b: &'a Budget, text: &str) -> Option<&'a Value> {
-    let text = normalize_payee(text);
-    let mut best: Option<(&Value, usize)> = None;
-    for r in b.extra.get("payeeRules").and_then(Value::as_array)? {
-        let pattern = normalize_payee(r["match"].as_str().unwrap_or(""));
-        let length = pattern.chars().count();
-        if at_word_start(&text, &pattern) && best.is_none_or(|(_, n)| length > n) {
-            best = Some((r, length));
+/// The payee rules ready to match many bank texts: each rule's text read once, kept by its first
+/// letter, as a rule matches only from the start of a word.
+pub struct PayeeRules<'a>(HashMap<char, Vec<Pattern<'a>>>);
+struct Pattern<'a> {
+    text: String,
+    length: usize,
+    /// Its place in the list.
+    place: usize,
+    rule: &'a Value,
+}
+impl<'a> PayeeRules<'a> {
+    pub fn new(b: &'a Budget) -> Self {
+        let mut by: HashMap<char, Vec<Pattern<'a>>> = HashMap::new();
+        for (place, rule) in b.extra.get("payeeRules").and_then(Value::as_array).into_iter().flatten().enumerate() {
+            let text = normalize_payee(rule["match"].as_str().unwrap_or(""));
+            if let Some(first) = text.chars().next() {
+                by.entry(first).or_default().push(Pattern { length: text.chars().count(), text, place, rule });
+            }
         }
+        Self(by)
     }
-    best.map(|(r, _)| r)
+    /// The rule for some bank text: of the rules whose text it contains (ignoring case and
+    /// punctuation, from the start of a word), the longest, so "Uber Eats" wins over "Uber".
+    /// Rules of the same length go in list order.
+    pub fn best(&self, text: &str) -> Option<&'a Value> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let text = normalize_payee(text);
+        let starts = std::iter::once(0).chain(text.match_indices(' ').map(|(at, _)| at + 1));
+        starts
+            .flat_map(|at| {
+                let rest = &text[at..];
+                let first = rest.chars().next();
+                first.and_then(|c| self.0.get(&c)).into_iter().flatten().filter(move |p| rest.starts_with(p.text.as_str()))
+            })
+            .max_by_key(|p| (p.length, std::cmp::Reverse(p.place)))
+            .map(|p| p.rule)
+    }
+}
+/// The rule for one bank text (`PayeeRules::best`).
+pub fn payee_rule<'a>(b: &'a Budget, text: &str) -> Option<&'a Value> {
+    PayeeRules::new(b).best(text)
 }
 
 /// One past transaction's category for a payee: the day, how much it was for (without its sign)
@@ -1494,6 +1523,33 @@ mod tests {
         assert_eq!(changed.extra["schedules"][0]["transaction"]["splits"][0]["payee"], "New name");
     }
 
+    #[test]
+    fn rules_read_once_match_as_each_rule_read_alone() {
+        // As the rules are defined: the longest whose text starts a word of the bank's, the first
+        // of those as long.
+        fn plainly<'a>(b: &'a Budget, text: &str) -> Option<&'a Value> {
+            let text = normalize_payee(text);
+            let mut best: Option<(&Value, usize)> = None;
+            for r in b.extra["payeeRules"].as_array().unwrap() {
+                let pattern = normalize_payee(r["match"].as_str().unwrap_or(""));
+                let length = pattern.chars().count();
+                if at_word_start(&text, &pattern) && best.is_none_or(|(_, n)| length > n) {
+                    best = Some((r, length));
+                }
+            }
+            best.map(|(r, _)| r)
+        }
+        let matches = ["uber", "Uber Eats", "EATS", "uber e", "صالون", "صالون الورد", "7", "7-Eleven", "", "  ", "é", "Éclair", "sq *blue", "blue", "BLUE", "ue b", "ß", "ub"];
+        let mut b = sample();
+        b.extra.insert("payeeRules".into(), json!(matches.iter().enumerate().map(|(i, m)| json!({"id": format!("r{i}"), "match": m, "payee": "P"})).collect::<Vec<_>>()));
+        let texts = ["UBER *EATS 12", "ubereats", "kuber", "SQ *BLUE-BOTTLE #12", "Blue Uber", "صالون الورد ١٢", "محل صالون", "7 ELEVEN 2231", "ÉCLAIR", "eclair", "", " ", "***", "STRASSE ß", "x  uber   e", "true blue"];
+        let rules = PayeeRules::new(&b);
+        for text in texts {
+            assert_eq!(rules.best(text).map(|r| &r["id"]), plainly(&b, text).map(|r| &r["id"]), "{text}");
+        }
+        b.extra.remove("payeeRules");
+        assert!(payee_rule(&b, "Uber").is_none());
+    }
     #[test]
     fn payee_rule_reordering_changes_ties_and_validates_identity() {
         let mut b = sample();

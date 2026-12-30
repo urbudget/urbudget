@@ -340,6 +340,49 @@ final class PlannerTests: XCTestCase {
         XCTAssertFalse(planner.ready, "it waits for Apply, with what was added to it")
     }
 
+    /// What's over a month gets smaller as its list goes up, whole again at its start, and stands the same over the next one.
+    func testTheHeadFoldsAsItsPageScrollsAndTheNextPageTakesItAsItIs() async throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        func list(_ tall: CGFloat) -> UIScrollView {
+            let list = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+            list.contentSize = CGSize(width: 390, height: tall)
+            window.addSubview(list)
+            return list
+        }
+        let head = FoldingHead(), january = list(2000), february = list(2000), short = list(500)
+        head.measured(.room, 60); head.measured(.title, 30); head.measured(.rest, 20); head.measured(.caption, 24); head.measured(.bars, 118)
+        // The sentence but its first line, small; the caption; and most of the bars.
+        let saves = 60 - 30 * FoldingHead.title + 24 + 118 - FoldingHead.bars
+        XCTAssertEqual(head.saves, saves, accuracy: 0.01)
+        head.stands(270)
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(head.least, 270 - saves, accuracy: 0.51)
+        head.show("2027-01")
+        head.put("2027-01", january); head.put("2027-02", february); head.put("year", short)
+        try await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(head.amount, 0)
+
+        january.contentOffset.y = saves / 2
+        XCTAssertEqual(head.amount, 0.5, accuracy: 0.01)
+        XCTAssertFalse(head.over)
+        january.contentOffset.y = saves + 300
+        XCTAssertEqual(head.amount, 1)
+        XCTAssertTrue(head.over)
+
+        // Once it's still, the page beside it starts right under the small head.
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(february.contentOffset.y, saves, accuracy: 1)
+        head.show("2027-02")
+        XCTAssertEqual(head.amount, 1, accuracy: 0.01)
+        XCTAssertFalse(head.over)
+        // One with nothing to scroll has it whole.
+        head.show("year")
+        XCTAssertEqual(head.amount, 0)
+        head.show("2027-02")
+        february.contentOffset.y = 0
+        XCTAssertEqual(head.amount, 0)
+    }
+
     func testHowAWindowIsLaidOut() {
         XCTAssertEqual(PlanLayout.of(span: WindowSpan(width: 402), fold: FoldState()), .page)
         guard case .grid = PlanLayout.of(span: WindowSpan(width: 1210), fold: FoldState()) else { return XCTFail("an iPad has the grid") }

@@ -293,8 +293,9 @@ nav > .nav-reveal {
   gap: 2px;
   min-width: 0;
 }
+/* As wide as the year's longest month, so the arrows stay under the pointer from month to month. */
 .month-nav h1 {
-  min-width: 148px;
+  min-width: max(148px, var(--month-width, 0px));
   text-align: center;
 }
 .month-nav .month-short {

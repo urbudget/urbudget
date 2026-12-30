@@ -67,26 +67,58 @@ function askInLanguage<T>(method: string, params: Record<string, unknown> = {}):
 // Rust holds the open budget. `synced` is the budget object it matches: the saved budget, as
 // the window last received it (a load, an edit's reply). A read sends the difference between its
 // budget and `synced`, so one made on a budget the window hasn't saved yet (an edit waiting to be
-// sent) reads that budget, and one on the saved budget sends nothing. Every call goes through one
-// queue, keeping edits and reads in order. When Rust's state is unknown (a reset failed), the next
-// read loads the budget again first.
+// sent) reads that budget, and one on the saved budget sends nothing. When Rust's state is unknown
+// (a reset failed), the next read loads the budget again first.
 let synced: Budget | null = null;
+// Every call takes its turn, keeping edits and reads in order. The engine's reads change nothing, so
+// those asked for between two edits go side by side (`beside`), a few at once: one that takes a while
+// on a large budget doesn't hold up the rest of the page. Everything else goes alone (`queue`), after
+// all that was asked for before it and before all that's asked for after.
+const SIDE_BY_SIDE = 4;
+const done = () => {};
+/** The last call that goes alone. */
 let tail: Promise<unknown> = Promise.resolve();
+/** The reads asked for since. */
+const reads = new Set<Promise<unknown>>();
+let running = 0;
+const waiting: (() => void)[] = [];
 function queue<T>(job: () => Promise<T>): Promise<T> {
-  const run = tail.then(job, job);
-  tail = run.catch(() => {});
+  const run = Promise.all([tail, ...reads]).then(job);
+  tail = run.then(done, done);
+  return run;
+}
+function beside<T>(job: () => Promise<T>): Promise<T> {
+  const run = tail.then(async () => {
+    if (running < SIDE_BY_SIDE) running++;
+    else await new Promise<void>((go) => waiting.push(go));
+    try {
+      return await job();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  });
+  const over: Promise<unknown> = run.then(done, done).then(() => reads.delete(over));
+  reads.add(over);
   return run;
 }
 const loadArgs = () => ({ light: true, legacyBackupKeep: getPref("keepBackups") });
+let loading: Promise<void> | null = null;
 async function relative(budget: Budget): Promise<Patch | null> {
-  if (!synced) synced = (await engineCall<OpenSnapshot>("load_budget", loadArgs())).budget;
+  if (!synced) {
+    loading ??= engineCall<OpenSnapshot>("load_budget", loadArgs())
+      .then((opened) => void (synced = opened.budget))
+      .finally(() => (loading = null));
+    await loading;
+  }
   return synced && diff(synced, budget);
 }
-/** `budget`'s difference from the saved budget, then `run` with it, in the queue. Obsolete queued
- * reads never reach Rust. An already-running command still completes before the queue advances,
+/** `budget`'s difference from the saved budget, then `run` with it, in its turn. Obsolete reads still
+ * waiting never reach Rust. An already-running command still completes before an edit goes,
  * preserving the order of reads and saves. */
-const drafted = <T>(budget: Budget, run: (patch: Patch | null) => Promise<T>, signal?: AbortSignal) =>
-  queue(async () => {
+const drafted = <T>(budget: Budget, run: (patch: Patch | null) => Promise<T>, signal?: AbortSignal, turn = queue) =>
+  turn(async () => {
     signal?.throwIfAborted();
     const patch = await relative(budget);
     signal?.throwIfAborted();
@@ -102,7 +134,9 @@ export const read = <T>(budget: Budget, command: string, args: Record<string, un
  * the method's parameters as `patch`, or under `draftKey` (search_refresh's `draftPatch`, whose
  * own `patch` is something else). */
 export const engineAsk = <T>(budget: Budget, method: string, params: Record<string, unknown> = {}, signal?: AbortSignal, draftKey = "patch") =>
-  drafted(budget, (patch) => engineCall<T>(method, { ...params, [draftKey]: patch }), signal);
+  drafted(budget, (patch) => engineCall<T>(method, { ...params, [draftKey]: patch }), signal, READS.has(method) ? beside : queue);
+/** The methods that only read the budget they're asked about, so they can go side by side. */
+const READS = new Set(["query_budget", "budget_plan", "register_prepare"]);
 /**
  * One of the engine's reads (`commands::read`, as the phones ask them with `query_budget`) of
  * `budget`. With `steps`, of the budget they would make: what a form shows before it saves them.

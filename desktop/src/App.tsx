@@ -27,7 +27,7 @@ import { AssistantBoundary, AssistantPanel, useAssistantWidth, type Request as A
 import { assistant, type Card, type Proposal } from "./assistant/api";
 import { hasUnsent } from "./assistant/composer";
 import { LoanActionsContext, loanTerms, type LoanActions } from "./Planning";
-import { InvestmentActionsContext, useDailyIbkrSync, type InvestmentActions } from "./Investments";
+import { InvestmentActionsContext, useDailyIbkrSync, warmHoldings, type InvestmentActions } from "./Investments";
 import { LoanPlanner } from "./LoanPlanner";
 import { LoanPaymentForm } from "./LoanPayment";
 import { LoanCompare } from "./LoanCompare";
@@ -37,7 +37,9 @@ import { ImportPage, type ImportState } from "./import/ImportPage";
 import { applyToLatest, fixesNote } from "./import/model";
 import { NeedsCategory } from "./BankCategories";
 import { BankSync, BankSyncDetails, syncHelpText } from "./BankSync";
-import { Payees } from "./PayeesPage";
+import { Payees, warmPayees } from "./PayeesPage";
+import { warmDepositAccounts } from "./deposits";
+import { warmPlan } from "./plan/model";
 import { Reports, warmReports } from "./Reports";
 import { BudgetPage } from "./BudgetPage";
 import type { PlannerDrafts } from "./Planner";
@@ -80,6 +82,7 @@ import { getDirection, list, msg, t, tn, useLanguage } from "./i18n";
 import type { Leaving } from "./Unsaved";
 import { id, today, type Account, type Budget, type Category, type Transaction } from "./types";
 import type { RegisterFilter } from "./Register";
+import { textWidth } from "./ui/columns";
 import { HideAmountsButton, useAmountsHidden, useHidAmountsNotice } from "./ui/privacy";
 import { remaskForBudget } from "./privacy";
 import { PrivacyPrompt } from "./PrivacyPrompt";
@@ -87,6 +90,12 @@ import "./shell.css";
 
 /** How long after the last change the window counts as quiet, for work done ahead. */
 const QUIET_AFTER = 3000;
+/** The month title's room: as wide as the widest of its year's months. */
+const monthWidth = (month: string) => {
+  if (!month) return undefined;
+  const names = Array.from({ length: 12 }, (_, i) => monthName(`${month.slice(0, 4)}-${String(i + 1).padStart(2, "0")}`));
+  return { "--month-width": `${Math.ceil(Math.max(...names.map((name) => textWidth(name, 17, 600))))}px` } as CSSProperties;
+};
 
 // `guided`: opened from the guide (its first month, the check-in, a tip), so the form's tour
 // starts by itself the first time (GuideTour.tsx).
@@ -334,13 +343,6 @@ export default function App() {
   const summary = currentSummary ?? model.displaySummary;
   // The month the Budget page shows: the one asked for once its figures are in, the last one until then.
   const shownMonth = currentSummary ? month : model.displayMonth;
-  // Which way the last step went, for the month's name to slide in from that side.
-  const lastShown = useRef(shownMonth);
-  const stepFrom = useRef<"end" | "start" | null>(null);
-  if (lastShown.current !== shownMonth) {
-    stepFrom.current = shownMonth > lastShown.current ? "end" : "start";
-    lastShown.current = shownMonth;
-  }
   // What the window shows of a save in progress: nothing for a quick one (most take ~50 ms), so
   // adding a transaction doesn't flash a dialog, a spinner and greyed-out buttons.
   const operation = useSteady(model.operation, (o) => !!o);
@@ -390,9 +392,10 @@ export default function App() {
   useUsageCounts();
   const startPage = (): Page => (getPref("startPage") === "transactions" ? "transactions" : "budget");
   const [page, setPage] = useState<Page>(startPage);
-  // Reports' overview is worked out ahead, so opening it finds its figures: once for the budget
-  // and language (an edit since leaves them held, worked out again in place when Reports opens),
-  // never while Reports is open, which reads its own, and only while the window is quiet, so it
+  // Reports, Payees, the Budget calendar and the accounts with a page of their own (savings,
+  // certificates, investments) are worked out ahead, so opening one, or a report's tab, finds the figures:
+  // once for the budget, month and language (an edit since leaves them held, worked out again in
+  // place when the page opens), never by the page that's open, which reads its own, and only while the window is quiet, so it
   // never goes ahead of a save or a recalculation in the engine's one queue. (The register's
   // default view and the sidebar read nothing that isn't already in the budget; the budget
   // switcher reads its list as the budget opens.)
@@ -405,9 +408,17 @@ export default function App() {
   const opened = useRef(budget);
   opened.current = budget;
   useEffect(() => {
-    if (!opened.current || page === "reports") return;
-    return warmReports(opened.current, budgetId, { settled: () => quiet.current() });
-  }, [budgetId, page, language, !!budget]);
+    if (!opened.current) return;
+    const options = { settled: () => quiet.current() };
+    const stops = [
+      ...(page === "payees" ? [] : [warmPayees(opened.current, options)]),
+      ...warmDepositAccounts(opened.current, options),
+      ...warmHoldings(opened.current, options),
+      warmPlan(opened.current, options),
+      ...(page === "reports" ? [] : [warmReports(opened.current, budgetId, month, options)]),
+    ];
+    return () => stops.forEach((stop) => stop());
+  }, [budgetId, page, month, language, !!budget]);
   // A bank file being imported is kept while someone looks elsewhere.
   /** The assistant has a message being written or sent (AssistantPanel's onWorking). */
   const assistantWorking = useRef(false);
@@ -1273,25 +1284,22 @@ export default function App() {
     page === "budget" && plannerOpen ? (
       <h1>{t("Budget")}</h1>
     ) : page === "budget" ? (
-      <div className="month-nav" data-tour="month">
+      <div className="month-nav" data-tour="month" style={monthWidth(shownMonth)}>
         <button className="icon-button" aria-label={t("Previous month")} onClick={() => goToMonth(shiftMonth(month, -1))}>
           <ChevronLeft size={16} />
         </button>
         <h1>
-          <span key={shownMonth} className={stepFrom.current ? `period-text from-${stepFrom.current}` : undefined}>
-            <span className="month-long">{monthName(shownMonth)}</span>
-            <span className="month-short">{monthName(shownMonth, "short")}</span>
-          </span>
+          <span className="month-long">{monthName(shownMonth)}</span>
+          <span className="month-short">{monthName(shownMonth, "short")}</span>
         </h1>
         <button className="icon-button" aria-label={t("Next month")} onClick={() => goToMonth(shiftMonth(month, 1))}>
           <ChevronRight size={16} />
         </button>
         <MonthPicker value={month} onChange={goToMonth} label={t("Choose budget month")} />
-        {month !== thisMonth && (
-          <button className="link-button" onClick={() => goToMonth(thisMonth)}>
-            {t("Today")}
-          </button>
-        )}
+        {/* Always there, so going to another month doesn't push the note beside it along. */}
+        <button className="link-button" disabled={month === thisMonth} onClick={() => goToMonth(thisMonth)}>
+          {t("Today")}
+        </button>
       </div>
     ) : page === "transactions" ? (
       <>

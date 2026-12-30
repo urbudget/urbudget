@@ -550,7 +550,7 @@ export function OverTime({ scope }: { scope: Scope }) {
             <PointControls point={point}>{point.selected && <>{t("Spending")} {money(totals[point.index])}</>}</PointControls>
             {/* The pinned month's categories, largest first, each opening its transactions that month. */}
             {picked.length > 0 && (
-              <div className="point-breakdown" key={point.selected}>
+              <div className="point-breakdown">
                 <BarList
                   label={t("Spending by Category")}
                   signed={hasRefund}

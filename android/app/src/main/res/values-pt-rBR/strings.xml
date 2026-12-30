@@ -4569,4 +4569,6 @@
     <string name="bank_reverse_signs">Compras chegam como dinheiro recebido</string>
     <string name="category_usage_savings_goals">Objetivos de poupança</string>
     <string name="account_type_term_deposit_one">Depósito a prazo</string>
+    <string name="section_accrued_income">Receita acumulada</string>
+    <string name="section_broker_cash">Dinheiro na corretora</string>
 </resources>

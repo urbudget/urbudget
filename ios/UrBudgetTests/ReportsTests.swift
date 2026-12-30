@@ -881,10 +881,10 @@ final class ReportsTests: XCTestCase {
 
     /// The engine keys the balance sheet's sections; the app names them, a kind of holding as the Holdings page does.
     func testBalanceSheetSectionsAreNamedFromTheEnginesKeys() {
-        let assets = ["cash", "Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs", "Other investments",
+        let assets = ["cash", "brokerCash", "accruedIncome", "Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs", "Other investments",
                       "property", "vehicles", "receivables", "otherAssets", "inCredit"]
         XCTAssertEqual(assets.map(ReportMath.sectionName),
-                       ["Cash and bank", "Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs", "Other investments",
+                       ["Cash and bank", "Cash at brokers", "Accrued income", "Stocks", "Funds", "Bonds", "Options", "Futures", "Currencies", "Crypto", "Commodities", "CFDs", "Other investments",
                         "Property", "Vehicles", "Receivables", "Other assets", "Accounts in credit"])
         XCTAssertEqual(["creditCards", "linesOfCredit", "mortgages", "loans", "otherDebts", "overdrawn"].map(ReportMath.sectionName),
                        ["Credit cards", "Lines of credit", "Mortgages", "Loans", "Other debts", "Overdrawn accounts"])
@@ -1690,8 +1690,8 @@ final class ReportsTests: XCTestCase {
             { "key": "inv:kind:Stocks", "accountId": "inv", "section": "Stocks", "part": "kind", "asOf": "2026-10-20", "start": null, "end": 600000 },
             { "key": "inv:kind:Bonds", "accountId": "inv", "section": "Bonds", "part": "kind", "asOf": "2026-10-20", "start": null, "end": 250000 },
             { "key": "inv:kind:Other investments", "accountId": "inv", "section": "Other investments", "part": "kind", "asOf": "2026-10-20", "start": null, "end": 30000 },
-            { "key": "inv:cash", "accountId": "inv", "section": "cash", "part": "cash", "asOf": "2026-10-20", "start": null, "end": 100000 },
-            { "key": "inv:accrued", "accountId": "inv", "section": "receivables", "part": "accrued", "asOf": "2026-10-20", "start": null, "end": 5000 },
+            { "key": "inv:cash", "accountId": "inv", "section": "brokerCash", "part": "cash", "asOf": "2026-10-20", "start": null, "end": 100000 },
+            { "key": "inv:accrued", "accountId": "inv", "section": "accruedIncome", "part": "accrued", "asOf": "2026-10-20", "start": null, "end": 5000 },
             { "key": "inv:rest", "accountId": "inv", "section": "Other investments", "part": "rest", "asOf": "2026-10-20", "start": null, "end": 15000 },
             { "key": "pen", "accountId": "pen", "section": "Other investments", "part": "whole", "asOf": null, "start": 0, "end": 100000 },
             { "key": "old", "accountId": "old", "section": "Other investments", "part": "whole", "asOf": null, "start": 0, "end": 0 },
@@ -1699,9 +1699,10 @@ final class ReportsTests: XCTestCase {
           "debts": [ { "key": "visa", "accountId": "visa", "section": "creditCards", "part": "whole", "asOf": null, "start": 100000, "end": 200000 } ],
           "apart": [],
           "sections": {
-            "assets": [ { "section": "cash", "start": null, "end": 600000 }, { "section": "Stocks", "start": null, "end": 600000 },
-                        { "section": "Bonds", "start": null, "end": 250000 }, { "section": "Other investments", "start": null, "end": 145000 },
-                        { "section": "property", "start": 30000000, "end": 30000000 }, { "section": "receivables", "start": null, "end": 5000 } ],
+            "assets": [ { "section": "cash", "start": 400000, "end": 500000 }, { "section": "brokerCash", "start": null, "end": 100000 },
+                        { "section": "Stocks", "start": null, "end": 600000 }, { "section": "Bonds", "start": null, "end": 250000 },
+                        { "section": "Other investments", "start": null, "end": 145000 }, { "section": "accruedIncome", "start": null, "end": 5000 },
+                        { "section": "property", "start": 30000000, "end": 30000000 } ],
             "debts": [ { "section": "creditCards", "start": 100000, "end": 200000 } ] },
           "totals": { "assets": { "start": 31300000, "end": 31600000 }, "debts": { "start": 100000, "end": 200000 },
                       "netWorth": { "start": 31200000, "end": 31400000 } },
@@ -1710,7 +1711,8 @@ final class ReportsTests: XCTestCase {
                     "covered": { "tenths": 50, "months": 5, "moreThanTenYears": false } },
           "investments": { "start": 900000, "put": 150000, "gain": 50000, "end": 1100000,
                            "firstTracked": [ { "accountId": "pen", "joined": "2026-10-01" } ], "balances": 200000, "difference": 0 },
-          "held": {}, "portfolio": null }
+          "held": {}, "portfolio": null,
+          "byAccount": [ { "accountId": "inv", "start": 900000, "end": 1000000, "change": 100000 } ] }
         """))
         sheet.portfolio = try portfolio()
         return sheet
@@ -1720,8 +1722,8 @@ final class ReportsTests: XCTestCase {
         let sheet = try investingSheet()
         XCTAssertEqual(sheet.assets.count, 10)
         XCTAssertEqual(sheet.assets[1], ReportSheetLine(key: "inv:kind:Stocks", accountId: "inv", section: "Stocks", part: "kind", asOf: "2026-10-20", start: nil, end: 600_000))
-        XCTAssertEqual(sheet.assetSections.map(\.section), ["cash", "Stocks", "Bonds", "Other investments", "property", "receivables"])
-        XCTAssertEqual(sheet.assetSections[4], ReportSheetSection(section: "property", start: 30_000_000, end: 30_000_000))
+        XCTAssertEqual(sheet.assetSections.map(\.section), ["cash", "brokerCash", "Stocks", "Bonds", "Other investments", "accruedIncome", "property"])
+        XCTAssertEqual(sheet.assetSections[6], ReportSheetSection(section: "property", start: 30_000_000, end: 30_000_000))
         XCTAssertEqual([sheet.assetsStart, sheet.assetsEnd, sheet.debtsStart, sheet.debtsEnd, sheet.netStart, sheet.netEnd],
                        [31_300_000, 31_600_000, 100_000, 200_000, 31_200_000, 31_400_000])
         XCTAssertEqual([sheet.liquid, sheet.budgetCash, sheet.brokerCash, sheet.otherCash], [600_000, 500_000, 100_000, 0])
@@ -1753,7 +1755,7 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(view.cash?.rows.map(\.title), ["Budget Cash", "Broker Cash"])
         XCTAssertEqual(view.cash?.rows.map(\.value), ["5,000.00", "1,000.00"])
         XCTAssertEqual(view.cash?.footnote, "Budget cash covers 5 months of budget spending.")
-        XCTAssertEqual(view.own.map(\.label), ["Cash and bank", "Stocks", "Bonds", "Other investments", "Property", "Receivables"])
+        XCTAssertEqual(view.own.map(\.label), ["Cash and bank", "Cash at brokers", "Stocks", "Bonds", "Other investments", "Accrued income", "Property"])
         // The broker's account has a line in each section it has something in, each named for what it is.
         let broker = view.statement.filter { $0.key.hasPrefix("inv:") }
         XCTAssertEqual(broker.map(\.key), ["inv:cash", "inv:kind:Stocks", "inv:kind:Bonds", "inv:kind:Other investments", "inv:rest", "inv:accrued"])
@@ -1762,7 +1764,9 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(row("inv:kind:Stocks")?.subtitle, "1.9% of assets")
         XCTAssertEqual(row("s:Assets:Stocks")?.subtitle, "1.9% of assets")
         XCTAssertEqual(row("s:Assets:cash")?.title, "Cash and bank")
-        XCTAssertEqual(row("s:Assets:cash")?.subtitle, "1.9% of assets")
+        // The bank's start is known, whatever isn't of the broker's cash.
+        XCTAssertEqual(row("s:Assets:cash")?.subtitle, "From 4,000.00 · Change 1,000.00 · 1.6%")
+        XCTAssertEqual(row("s:Assets:brokerCash")?.subtitle, "0.3% of assets")
         XCTAssertEqual(row("inv:cash")?.subtitle, "0.3% of assets")
         XCTAssertEqual(row("chk")?.subtitle, "From 4,000.00 · Change 1,000.00 · 1.6%")
         XCTAssertEqual(row("pen")?.subtitle, "From 0.00 · Change 1,000.00 · 0.3%")
@@ -1782,12 +1786,12 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(change.footnote, "First valued in this period, with that value counted as net contributions: Pension.")
         XCTAssertFalse(view.statement.contains { $0.style == .note })
         XCTAssertEqual(view.performance, ReportPerformanceScope(from: "2026-09", to: "2026-10", accounts: ["inv", "old", "pen"]))
-        XCTAssertTrue(view.help.contains("Start and change not shown by type, because what was held then isn't kept: Broker."))
+        XCTAssertTrue(view.help.contains("Start and change not shown by type, because what was held then isn't kept: Broker (9,000.00)."))
         XCTAssertTrue(view.help.hasSuffix("Not broken down, because what was held then isn't kept: Pension."))
         // By account: the broker's lines under it, each named for its section, its start unknown.
         let byBroker = view.byAccount.drop { $0.key != "group:inv" }.prefix(7)
-        XCTAssertEqual(byBroker.map(\.title), ["Broker", "Stocks", "Bonds", "Other investments", "Cash and bank", "Receivables", "Other investments"])
-        XCTAssertEqual(byBroker.first?.subtitle, "3.2% of assets")
+        XCTAssertEqual(byBroker.map(\.title), ["Broker", "Stocks", "Bonds", "Other investments", "Cash at brokers", "Accrued income", "Other investments"])
+        XCTAssertEqual(byBroker.first?.subtitle, "From 9,000.00 · Change 1,000.00 · 3.2%")
         XCTAssertNil(view.securities["IE00B4L5Y983"])
 
         // A difference between the balances' change and the money put in and gained is said too.
@@ -1891,7 +1895,7 @@ final class ReportsTests: XCTestCase {
         XCTAssertTrue(ReportMath.foldRuns(before.statement).allSatisfy { !$0.folds })
         // By account, the broker's holdings stand in for its lines of their kinds; ending this month, each is a security to open.
         let byBroker = view.byAccount.drop { $0.key != "group:inv" }.prefix(7).map(\.title)
-        XCTAssertEqual(byBroker, ["Broker", "World Fund", "T 4 1/4", "Private fund", "Old note", "Cash and bank", "Receivables"])
+        XCTAssertEqual(byBroker, ["Broker", "World Fund", "T 4 1/4", "Private fund", "Old note", "Cash at brokers", "Accrued income"])
         XCTAssertNotNil(view.securities["IE00B4L5Y983"])
 
         // Ten holdings of one kind fold to six; with another account holding investments, each names its accounts.

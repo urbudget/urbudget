@@ -403,7 +403,6 @@ td.negative .cell-edit {
   border-start-end-radius: 3px;
   filter: drop-shadow(0 0 0.75px var(--surface));
   pointer-events: none;
-  animation: plan-flag 0.3s var(--ease);
 }
 .plan-cell.drafted::after {
   border-start-end-radius: 5px;
@@ -417,12 +416,6 @@ td.negative .cell-edit {
   border-block-start-width: 10px;
   border-inline-start-width: 10px;
   border-start-end-radius: 0;
-}
-@keyframes plan-flag {
-  from {
-    opacity: 0;
-    transform: scale(0.4);
-  }
 }
 .draft-mark {
   display: inline-block;
@@ -497,10 +490,15 @@ td.negative .cell-edit {
   font-size: 12px;
   color: var(--muted);
 }
-@keyframes plan-fade-in {
-  from {
-    opacity: 0;
-  }
+/* The calendar before its months are in (CalendarRoom): where its switches and squares will be. */
+.calendar-room-switch {
+  max-width: 100%;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.calendar-room .plan-cell {
+  cursor: default;
 }
 /* How the months ahead stand, in one line over the squares, in the Budget page's card. */
 .calendar-outlook {
@@ -513,7 +511,6 @@ td.negative .cell-edit {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  animation: plan-fade-in 0.2s var(--ease);
 }
 .calendar-outlook > svg {
   flex: none;
@@ -922,11 +919,10 @@ td.negative .cell-edit {
   color: var(--text-2);
 }
 
-/* A month day by day. */
+/* A month day by day (MonthDays): the month and, beside it, how it or the day picked adds up. One
+   card of one height, whatever the month and the day, so stepping and picking move nothing. */
 .month-days {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  container: month-days / inline-size;
   padding-top: 8px;
 }
 .month-days-head {
@@ -934,191 +930,299 @@ td.negative .cell-edit {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-bottom: 10px;
 }
 .month-days-nav {
   display: inline-flex;
   gap: 4px;
 }
-/* The income a month's days have none of, asked for where the balance would be. */
-.month-days-ask {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
-  padding: 14px 16px;
+.days-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  height: 352px;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
 }
-.month-days-ask h4 {
+.days-card > .page-placeholder {
+  grid-column: 1 / -1;
+}
+.days-month {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.days-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  flex: none;
+  padding-block: 7px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--muted);
+  text-align: center;
+}
+.days-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.day {
+  all: unset;
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 5px;
+  border-top: 1px solid var(--border);
+  border-inline-start: 1px solid var(--border);
+  font-size: 12px;
+  cursor: pointer;
+}
+.day:nth-child(7n + 1) {
+  border-inline-start-color: transparent;
+}
+.day.none {
+  cursor: default;
+  background: var(--surface-2);
+}
+.day-number {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.day.past .day-number {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.day.today .day-number {
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+}
+.day-lowest {
+  flex: none;
+  margin-top: 5px;
+  color: var(--warning);
+}
+/* What came in and went out, at the day's far corner, one over the other. */
+.day-sums {
+  position: absolute;
+  inset-block-end: 5px;
+  inset-inline-end: 7px;
+  display: grid;
+  justify-items: end;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.day.below {
+  background: var(--negative-soft);
+}
+.day.below .day-lowest {
+  color: var(--negative);
+}
+button.day:hover {
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+.day[aria-pressed="true"] {
+  background-color: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.day:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Beside the month: what adds up to its balance, or to the day's. Longer than the card, it scrolls. */
+.days-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px;
+  border-inline-start: 1px solid var(--border);
+}
+.days-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+}
+.days-side-head h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   margin: 0;
   font-size: 14px;
   font-weight: 650;
 }
-.month-days-ask p {
-  margin: 3px 0 0;
-  color: var(--text-2);
-}
-.days-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 6px;
-}
-.weekday {
-  font-size: 11.5px;
-  color: var(--muted);
-  text-align: center;
-}
-.day {
-  min-height: 92px;
-  padding: 6px 7px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 11.5px;
-  min-width: 0;
-}
-.day.past {
-  background: var(--surface-2);
-}
-.day.today {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-.day.below {
-  border-color: var(--negative);
-  background: var(--negative-soft);
-}
-.day.lowest:not(.below) {
-  border-color: var(--warning);
-}
-.day-tags {
-  display: inline-flex;
-  gap: 6px;
-}
-.day-number em.lowest {
-  color: var(--warning);
-}
-.day.below .day-number em.lowest {
-  color: var(--negative);
-}
-.day-number {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-weight: 600;
-  font-size: 12.5px;
-}
-.day-number em {
-  font-style: normal;
-  font-size: 10.5px;
-  font-weight: 600;
+.days-side-head small {
+  font-size: 12px;
+  font-weight: 500;
   color: var(--accent);
 }
-/* A name with no room beside its amount has a line of its own, rather than two letters of it. */
-.day-chip {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  column-gap: 6px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--zero-soft);
-  color: var(--text-2);
-  min-width: 0;
+/* Its cross ends where the amounts under it do. */
+.days-side-head .icon-button {
+  margin-inline-end: -5px;
 }
-.day-chip > span {
-  flex: 1 1 60px;
+.days-side p {
+  margin: 0;
+}
+.days-side > .help {
+  margin-top: auto;
+}
+.day-lines {
+  display: grid;
+  margin: 0;
+  font-size: 13px;
+}
+.day-lines + .day-lines {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.day-lines > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 4px;
+}
+.day-lines dt {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* Cut at its own end, whichever way the page reads. */
-  unicode-bidi: plaintext;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.day-lines dt small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.day-lines dt .link-button {
+  padding: 0;
   text-align: start;
 }
-.day-chip b {
-  margin-inline-start: auto;
+.day-lines dd {
+  flex: none;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.day-lines .result {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-weight: 650;
+}
+.day-lines .result dt {
+  color: var(--text);
+}
+/* The month's lowest day, said as a line that goes to it. */
+.day-lowest-line {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  background: var(--zero-soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+.day-lowest-line > svg:first-child {
+  flex: none;
+  color: var(--warning);
+}
+.day-lowest-line > span {
+  flex: 1;
+  min-width: 0;
+}
+.day-lowest-line small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.day-lowest-line b {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
-.day-chip.in {
-  background: var(--positive-soft);
-}
-.day-chip.in b {
-  color: var(--positive);
-}
-.day-chip.bill {
-  background: var(--warning-soft);
-}
-.day-more {
+.day-lowest-line > svg:last-child {
+  flex: none;
   color: var(--muted);
 }
-/* Never cut: right to left, that would take a figure's first digits. It wraps under its word. */
-.day-left {
-  margin-top: auto;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
-.day.below .day-left {
+.day-lowest-line.below :is(b, svg:first-child) {
   color: var(--negative);
-  font-weight: 600;
 }
-/* The day view's figures, none left alone on a row: two in twos, four, seven or eight in fours, else in threes. */
-.month-days .plan-figures {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.day-lowest-line:hover {
+  box-shadow: inset 0 0 0 100vmax var(--hover);
 }
-.month-days .plan-figures.columns-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.day-lowest-line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
-.month-days .plan-figures.columns-4 {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+/* The income a month's days have none of, asked for where the balance would be. */
+.month-days-ask {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
 }
-/* In fours a long label takes a second line rather than being cut. */
-.month-days .plan-figures dt {
-  white-space: normal;
+.month-days-ask h5 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.month-days-ask p {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.month-days-ask button {
+  margin-top: 4px;
+}
+/* No room for both side by side: what adds up goes under the month. */
+@container month-days (max-width: 860px) {
+  .days-card {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .days-month {
+    height: 352px;
+  }
+  .days-side {
+    min-height: 300px;
+    border-inline-start: 0;
+    border-top: 1px solid var(--border);
+  }
+}
+@container month-days (max-width: 560px) {
+  .day {
+    font-size: 11px;
+  }
 }
 
 /* Moving and choosing: the plan as it changes, squares chosen, the month editor. */
 .planner {
   --cross: color-mix(in srgb, var(--text) 5%, transparent);
 }
-.planner-body {
-  animation: plan-body-in 0.22s var(--ease);
-}
-@keyframes plan-body-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
+/* The figures of a plan being worked out again, dimmed only once that takes long enough to notice. */
 .planner-held {
-  transition: opacity 0.2s var(--ease);
-}
-/* A figure that changes rises into place. */
-.tick {
-  display: inline-block;
-  animation: plan-tick 0.28s var(--ease);
-}
-@keyframes plan-tick {
-  from {
-    opacity: 0.15;
-    transform: translateY(40%);
-  }
-}
-.plan-calendar tbody tr {
-  animation: plan-row-in 0.3s var(--ease) both;
-  animation-delay: calc(var(--i, 0) * 14ms);
-}
-@keyframes plan-row-in {
-  from {
-    opacity: 0;
-  }
+  transition: opacity 0.2s var(--ease) 0.3s;
 }
 /* The row under the pointer, and (BudgetCalendar's own rule) its month. */
 .plan-calendar tbody tr:not(.plan-group):hover > *,
@@ -1252,9 +1356,6 @@ tr:hover .plan-open svg,
 .plan-tools {
   gap: 10px;
 }
-.plan-form {
-  animation: plan-open-down 0.2s var(--ease);
-}
 .plan-form > :nth-child(2) {
   width: auto;
 }
@@ -1289,14 +1390,9 @@ tr:hover .plan-open svg,
   gap: 6px;
 }
 .plan-tool-month .month-input input {
-  height: 34px;
+  height: 36px;
 }
-@keyframes plan-open-down {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-}
+
 .plan-notice-actions button {
   transition:
     transform 0.12s var(--ease),
@@ -1306,17 +1402,27 @@ tr:hover .plan-open svg,
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
-/* A month's (or months') target, changed where it's clicked. */
+/* A month's (or months') target, changed where it's clicked. In a window too short for it, it
+   scrolls with its buttons in sight. */
 .popover.month-editor {
-  max-height: min(660px, calc(100vh - 16px));
-  transform-origin: top center;
-  animation: plan-editor-in 0.16s var(--ease);
+  max-height: calc(100vh - 16px);
 }
-@keyframes plan-editor-in {
-  from {
-    opacity: 0;
-    transform: scale(0.96) translateY(-4px);
-  }
+.month-editor .plan-popover-actions {
+  position: sticky;
+  bottom: 0;
+  margin-bottom: -14px;
+  padding-bottom: 14px;
+  background: var(--surface);
+}
+/* What's under them as it scrolls fades out, rather than being cut. */
+.month-editor .plan-popover-actions::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: 12px;
+  background: linear-gradient(to top, var(--surface), transparent);
+  pointer-events: none;
 }
 .month-editor form {
   width: 344px;
@@ -1374,7 +1480,8 @@ tr:hover .plan-open svg,
   color: var(--accent);
   background: var(--accent-soft);
 }
-/* The month's target, then how Available adds up, one figure a line, read top to bottom. */
+/* The month's target, then how Available adds up, one figure a line, read top to bottom. Each
+   figure has room to grow in, so a label beside it wraps from the start or not at all. */
 .editor-figures {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1395,10 +1502,29 @@ tr:hover .plan-open svg,
   color: var(--text-2);
 }
 .editor-figures dd {
+  flex: none;
+  min-width: 92px;
   margin: 0;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  text-align: end;
   white-space: nowrap;
+}
+.editor-figures b {
+  font-weight: inherit;
+}
+.editor-figures .from,
+.editor-figures svg {
+  color: var(--text-2);
+}
+.editor-figures .from {
+  font-weight: 500;
+}
+.editor-figures svg {
+  vertical-align: -1px;
+}
+[dir="rtl"] .editor-figures svg {
+  transform: scaleX(-1);
 }
 .editor-figures .negative dd {
   color: var(--negative);
@@ -1407,8 +1533,9 @@ tr:hover .plan-open svg,
 .editor-figures > div.target {
   margin-bottom: 4px;
 }
-/* Available, what the others add up to, under a line. */
-.editor-figures .total {
+/* Available, what the others add up to, under a line; where the plan ends, under another. */
+.editor-figures .total,
+.editor-figures .total + .ending {
   padding-top: 7px;
   border-top: 1px solid var(--border);
 }
@@ -1469,7 +1596,6 @@ tr:hover .plan-open svg,
   gap: 12px;
   padding: 12px;
   border-top: 1px solid var(--border);
-  animation: plan-open-down 0.18s var(--ease);
 }
 .editor-fields label {
   display: grid;
@@ -1498,10 +1624,6 @@ tr:hover .plan-open svg,
   justify-self: start;
   padding-inline: 0;
 }
-.editor-outcome > .secondary {
-  justify-self: stretch;
-  margin-top: 6px;
-}
 /* What else there is to do with the month: snooze it, open its plan, take its change away. The
    buttons fill each line they're on, so both ends line up with what's over them. */
 .editor-tools {
@@ -1515,30 +1637,58 @@ tr:hover .plan-open svg,
   flex: 1 1 auto;
   justify-content: center;
 }
+/* The amount with − and + in one field. It's typed from its start, so the digits stay where they
+   were put as more follow (centred, they'd all shift at every key). */
 .stepper {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  height: 36px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition:
+    border-color 0.12s var(--ease),
+    box-shadow 0.12s var(--ease);
 }
-.stepper input {
+.stepper:hover {
+  border-color: color-mix(in srgb, var(--border-strong) 60%, var(--muted));
+}
+.stepper:has(input:focus) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.stepper input,
+.stepper input:focus {
   flex: 1;
   min-width: 0;
-  height: 34px;
+  height: 100%;
+  padding-inline: 12px;
+  border: none;
+  background: none;
+  box-shadow: none;
   font-size: 16px;
   font-weight: 600;
-  text-align: center;
   font-variant-numeric: tabular-nums;
 }
-/* Centred between its buttons right to left too, where fields otherwise keep to the right. */
-[dir="rtl"] .stepper input[inputmode="decimal"] {
-  text-align: center;
+.stepper button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-inline-start: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  color: var(--text-2);
 }
-.stepper .icon-button.bordered {
-  width: 34px;
-  height: 34px;
+.stepper button:last-child {
+  border-start-end-radius: calc(var(--radius) - 1px);
+  border-end-end-radius: calc(var(--radius) - 1px);
 }
-.stepper .icon-button:active {
-  transform: scale(0.92);
+.stepper button:hover {
+  background: var(--hover);
+  color: var(--text);
 }
 .editor-chips {
   display: flex;
@@ -1575,78 +1725,27 @@ tr:hover .plan-open svg,
 .month-editor .segmented button {
   flex: 1;
   justify-content: center;
-  transition:
-    background-color 0.15s var(--ease),
-    color 0.15s var(--ease),
-    box-shadow 0.15s var(--ease);
 }
-.editor-outcome {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-height: 38px;
-  justify-content: center;
-  padding: 8px 10px;
-  border-radius: var(--radius);
-  font-size: 12.5px;
-  color: var(--text-2);
-  background: var(--zero-soft);
-  transition:
-    background-color 0.25s var(--ease),
-    color 0.25s var(--ease);
+/* A later month it ends short in, or that what's typed covers it, with the way out of it. */
+.editor-note-room {
+  display: grid;
+  align-items: start;
 }
-.editor-outcome:empty {
+.editor-note-room:empty:not([style]) {
   display: none;
 }
-.editor-outcome:not(.on) {
-  min-height: 0;
-  padding: 0;
-  background: none;
+.editor-note {
+  display: grid;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  font-size: 12.5px;
 }
-.editor-outcome.on {
-  color: var(--text);
-  background: var(--accent-soft);
-}
-.editor-outcome.short {
+.editor-note.short {
   background: var(--negative-soft);
 }
-.editor-outcome.covers {
+.editor-note.covers {
   background: var(--positive-soft);
-}
-.editor-outcome b {
-  font-variant-numeric: tabular-nums;
-}
-.editor-outcome .from {
-  font-weight: 500;
-  color: var(--text-2);
-}
-.editor-outcome .to {
-  font-weight: 700;
-}
-.editor-outcome svg {
-  vertical-align: -1px;
-  color: var(--text-2);
-}
-[dir="rtl"] .editor-outcome svg {
-  transform: scaleX(-1);
-}
-.editor-line {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 2px 8px;
-}
-.editor-change {
-  margin-inline-start: auto;
-  white-space: nowrap;
-}
-.editor-outcome .working {
-  animation: plan-working 1s ease-in-out infinite alternate;
-}
-@keyframes plan-working {
-  to {
-    opacity: 0.45;
-  }
 }
 /* The changes not applied yet come up from the bottom; the day view opens down. */
 .draft-dock {
@@ -1657,9 +1756,6 @@ tr:hover .plan-open svg,
     opacity: 0;
     transform: translateY(16px);
   }
-}
-.month-days {
-  animation: plan-open-down 0.24s var(--ease);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1696,15 +1792,4 @@ tr:hover .plan-open svg,
 .plan-income:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-/* This month's Available at its end, once what's expected is spent: under Available, lighter. */
-.editor-figures .ending dt {
-  font-size: 12.5px;
-}
-.editor-figures .ending dd {
-  font-weight: 500;
-  color: var(--text-2);
-}
-.editor-figures .ending.negative dd {
-  color: var(--negative);
 }
