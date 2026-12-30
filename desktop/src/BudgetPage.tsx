@@ -42,7 +42,7 @@ import { addToList, checkinReturn, openExplain, usePracticeId } from "./guideSta
 import type { KeepRoute } from "./setup";
 import { autoAssignAction, type UnderfundedChoice } from "./QuickAssign";
 import { MoveMoneyPopover } from "./MoneyPopovers";
-import { ActivityPopover, monthDetail } from "./ActivityPopover";
+import { ActivityPopover, monthDetail, useMonthSpending, useMonthSpendingAhead } from "./ActivityPopover";
 import { SubcategoryRows } from "./SubcategoryRows";
 import { archiveSubcategory, renameSubcategory, useAddSubcategory } from "./SubcategoryManager";
 import { ReviewDeclined } from "./EditReview";
@@ -65,10 +65,12 @@ import {
   Menu,
   READY_TO_ASSIGN,
   Reveal,
+  RevealsOf,
+  useOpenWhenReady,
   SlowSpinner,
   Tabs,
-  useChanged,
   useHeldView,
+  useMeanwhile,
   usePageData,
   usePinnedBars,
   useToast,
@@ -109,7 +111,8 @@ function useAgeOfMoney(budget: Budget, month: string, enabled: boolean) {
     return () => stops.forEach((stop) => stop());
     // `deps` are the budget's transactions and accounts.
   }, [enabled, age.current, month, budget.transactions, budget.accounts]);
-  return age;
+  // Another month's stays until this one's is in, rather than blinking out and back.
+  return { ...age, data: useMeanwhile(age) };
 }
 
 type View = BudgetView;
@@ -154,7 +157,25 @@ function MonthNote({ budget, month, edit }: { budget: Budget; month: string; edi
   );
 }
 
-export function BudgetPage({
+/** Which categories' subcategory rows are closed, on this device. */
+const closedRowsKey = (budgetId: string) => `lb:budget:subcategories-closed:${budgetId}`;
+
+export function BudgetPage(props: Parameters<typeof BudgetTable>[0]) {
+  const { budget, budgetId = "", month } = props;
+  // The table opens with the rows of its open categories: a moment later than without them, rather
+  // than spreading apart as they come in. From then on the rows read their own.
+  const opened = useRef(false);
+  const [rowed] = useState(() => {
+    const closed = new Set(store.get(closedRowsKey(budgetId)) ?? []);
+    const shown = new Set(budget.categories.filter((c) => !c.hidden && !closed.has(c.id)).map((c) => c.id));
+    return !!budget.subcategories?.some((s) => !s.archived && shown.has(s.categoryId));
+  });
+  const { data, error } = useMonthSpending(budget, rowed && !opened.current ? month : null);
+  opened.current = useOpenWhenReady(!rowed || !!data || !!error);
+  return opened.current ? <BudgetTable {...props} /> : null;
+}
+
+function BudgetTable({
   planDrafts,
   budget,
   budgetId = "",
@@ -216,7 +237,7 @@ export function BudgetPage({
   const collapsedKey = `lb:budget:collapsed:${budgetId}`;
   // Categories whose subcategory rows are closed (Request 35): open by default, remembered per
   // category on this device, like the groups. A local preference, never part of the budget.
-  const closedSubcategoriesKey = `lb:budget:subcategories-closed:${budgetId}`;
+  const closedSubcategoriesKey = closedRowsKey(budgetId);
   const [closedSubcategories, setClosedSubcategories] = useState<Set<string>>(() => new Set(store.get(closedSubcategoriesKey) ?? []));
   /** The category whose Add subcategory field is open, and the subcategory renamed in its row. */
   const [addingSubcategory, setAddingSubcategory] = useState<string | null>(null);
@@ -284,6 +305,7 @@ export function BudgetPage({
     }
     return counts;
   }, [detail, budget.categories, subcategories]);
+  useMonthSpendingAhead(budget, month, withRows.size > 0);
   const available = useMemo(() => new Map(summary.categories.map((c) => [c.id, c.available])), [summary.categories]);
   const groups = useMemo(
     () => orderedGroups(budget, { empty: true }),
@@ -828,9 +850,6 @@ export function BudgetPage({
   const cardsFree = tipShown === null;
   const rtaRef = useRef(rta);
   rtaRef.current = rta;
-  // The month's figures fade in when they change; the first ones the page opens on simply show.
-  const figuresChanged = useChanged(`${month}|${rta}|${summary.assigned}|${monthActivity}|${monthAvailable}`);
-  const fresh = figuresChanged ? "fresh" : undefined;
   // Spending with no category yet: overspending until it has one, as in YNAB.
   // How many, and how much: the one Needs-a-category set through today (needsCategory.ts).
   const needs = useNeedsCategory(budget);
@@ -944,6 +963,8 @@ export function BudgetPage({
       </div>
     );
   return (
+    // The notices are the month's: another month shows its own in one step with its figures.
+    <RevealsOf value={month}>
     <div className="budget-layout">
       {/* The column scrolls as one, so its scrollbar runs from the top; the summary and toolbar
           (its bars) stay at the top, and under them the table's header and the name of the group
@@ -966,8 +987,7 @@ export function BudgetPage({
               >
                 <span className="rta-figure">
                   <span>{t("Unassigned")}</span>
-                  {/* Another month's figure fades in where the last one was. */}
-                  <strong key={rta} className={fresh}>{money(rta, { symbol: true })}</strong>
+                  <strong>{money(rta, { symbol: true })}</strong>
                 </span>
                 <small className="rta-hint">
                   {rta < 0
@@ -985,15 +1005,15 @@ export function BudgetPage({
             <dl className="stats" style={statWidth}>
               <div>
                 <dt>{t("Assigned")}</dt>
-                <dd key={summary.assigned} className={fresh}>{money(summary.assigned)}</dd>
+                <dd>{money(summary.assigned)}</dd>
               </div>
               <div>
                 <dt title={t("Changes to category balances, including uncategorized spending and credit-card payment reserves. See Reports for spending totals.")}>{t("Activity")}</dt>
-                <dd key={monthActivity} className={fresh}>{money(monthActivity)}</dd>
+                <dd>{money(monthActivity)}</dd>
               </div>
               <div>
                 <dt>{t("Available")}</dt>
-                <dd key={monthAvailable} className={fresh}>{money(monthAvailable)}</dd>
+                <dd>{money(monthAvailable)}</dd>
               </div>
               {showAgeOfMoney && (
                 <div title={t("How long your money waits before you spend it: the average age, in days, of the money in your last 10 payments from cash accounts, spending the oldest money first. Until there are 10, the missing ones count as 0 days. An estimate.")}>
@@ -1004,7 +1024,8 @@ export function BudgetPage({
                     ) : ageOfMoney.data === null ? (
                       "—"
                     ) : (
-                      tn(ageOfMoney.data, "{count} day", "{count} days")
+                      // Another month's, or from before an edit, says so once this one's is slow.
+                      <span className={ageOfMoney.slow ? "held-late" : undefined}>{tn(ageOfMoney.data, "{count} day", "{count} days")}</span>
                     )}
                     {/* Working it out (again) failed: the last figure stays, and a mark says why, to try again. */}
                     {ageOfMoney.error && (
@@ -1394,6 +1415,7 @@ export function BudgetPage({
         />
       )}
     </div>
+    </RevealsOf>
   );
 }
 

@@ -5003,4 +5003,6 @@
     <string name="bank_reverse_signs">Zakupy przychodzą jako wpływy</string>
     <string name="category_usage_savings_goals">Cele oszczędnościowe</string>
     <string name="account_type_term_deposit_one">Konto lokat</string>
+    <string name="section_accrued_income">Naliczone przychody</string>
+    <string name="section_broker_cash">Gotówka u brokera</string>
 </resources>

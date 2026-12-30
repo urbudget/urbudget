@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { configureFormat, monthName, shiftMonth } from "./format";
+import { configureFormat, formatDate, money, monthName, shiftMonth } from "./format";
 import { setAmountsHidden } from "./privacy";
 import { today, type Budget, type Category } from "./types";
 import { engineRow } from "./summary.fixture";
@@ -20,8 +20,7 @@ import { Planner, cellState } from "./Planner";
 import { actionsOf, stepsOf } from "./engineSteps.fixture";
 import type { Step } from "./steps";
 import type { Work } from "./useBudget";
-import { perMonthFor, raise, setTarget, stepFor, stepped } from "./plan/model";
-import { figureColumns } from "./plan/BudgetCalendar";
+import { perMonthFor, raise, setTarget, stepFor, stepped, warmPlan } from "./plan/model";
 
 const NOW = today().slice(0, 7);
 const at = (n: number) => shiftMonth(NOW, n);
@@ -179,8 +178,8 @@ it("shows every category's months, and a square opens its month in place, with t
   // Income: what's come in this month, what's expected in later months; Unassigned runs on.
   const income = within(table).getByText("Income").closest("tr")!;
   expect([...income.querySelectorAll("td")].map((td) => [td.textContent, td.title])).toEqual([
-    ["1.2K", "$1,180.00 · Expected income: $1,200.00"],
-    ...Array(3).fill(["1.2K", "$1,200.00"]),
+    ["1,180", "$1,180.00 · Expected income: $1,200.00"],
+    ...Array(3).fill(["1,200", "$1,200.00"]),
   ]);
   const ready = within(table).getByText("Unassigned").closest("tr")!;
   expect([...ready.querySelectorAll("td")].map((td) => td.textContent)).toEqual(["50", "100", "150", "200"]);
@@ -216,10 +215,6 @@ it("totals every category under the calendar, whichever categories the filter sh
   fireEvent.click(screen.getByRole("tab", { name: /Needs attention/ }));
   expect(within(screen.getByRole("table")).queryByText("Rent")).toBeNull();
   expect(totals()).toEqual(all);
-});
-
-it("lays the day view's figures out with none alone on a row", () => {
-  expect([2, 3, 4, 5, 6, 7, 8].map(figureColumns)).toEqual([2, 3, 4, 3, 3, 4, 4]);
 });
 
 // The mask hides the figure and its sign; the better/worse colour is a status and stays (the
@@ -279,7 +274,7 @@ it("changes a later month's target in its cell, for that month only or from it o
   const editor = await screen.findByRole("dialog", { name: `Insurance, ${monthName(at(2))}` });
   fireEvent.change(within(editor).getByRole("textbox", { name: "Target" }), { target: { value: "300" } });
   fireEvent.click(within(editor).getByRole("radio", { name: `From ${monthName(at(2), "short")} on` }));
-  fireEvent.click(within(editor).getByRole("button", { name: "Keep this change" }));
+  fireEvent.click(within(editor).getByRole("button", { name: "Done" }));
   const drafts = await bar();
   fireEvent.click(within(drafts).getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(actions()).toContainEqual({ type: "setTargetChange", categoryId: "ins", from: at(2), target: 30000 }));
@@ -295,7 +290,7 @@ it("changes a target that has a kind through the editor's form, with only the am
   const editor = await screen.findByRole("dialog", { name: `Insurance, ${monthName(at(2))}` });
   fireEvent.change(within(editor).getByRole("textbox", { name: "Target" }), { target: { value: "300" } });
   fireEvent.click(within(editor).getByRole("radio", { name: `From ${monthName(at(2), "short")} on` }));
-  fireEvent.click(within(editor).getByRole("button", { name: "Keep this change" }));
+  fireEvent.click(within(editor).getByRole("button", { name: "Done" }));
   fireEvent.click(within(await bar()).getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(formFor(at(2))).toBeTruthy());
   const form = formFor(at(2))!;
@@ -311,10 +306,10 @@ it("tries what's typed in a square in the plan as it's typed: Escape takes it ba
   let editor = await screen.findByRole("dialog", { name: `Insurance, ${monthName(at(1))}` });
   const field = within(editor).getByRole("textbox", { name: "Target" });
   fireEvent.change(field, { target: { value: "225" } });
-  // The plan behind is read with the change in it, and the editor says what it does.
-  await waitFor(() => expect(within(editor).getByText(/Available at the end of/)).toBeTruthy());
-  expect(actions()).toContainEqual({ type: "setTargetChange", categoryId: "ins", from: at(1), target: 22500 });
-  expect(square().className).toContain("drafted");
+  // The plan behind is read with the change in it, and the editor says where Available ends up.
+  await waitFor(() => expect(actions()).toContainEqual({ type: "setTargetChange", categoryId: "ins", from: at(1), target: 22500 }));
+  await waitFor(() => expect(square().className).toContain("drafted"));
+  expect(within(editor).getByText(/Available at the end of/)).toBeTruthy();
   // Escape: nothing kept, and the squares go back to the saved plan.
   fireEvent.keyDown(field, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -353,6 +348,30 @@ it("says when what's typed covers the shortfall, and opens a month where a chang
   editor = await screen.findByRole("dialog", { name: `Fun, ${monthName(at(0))}` });
   expect(within(editor).getByText("Activity")).toBeTruthy();
   expect(within(editor).queryByText("Spending")).toBeNull();
+});
+
+it("holds still as an amount is typed and cleared: what answers it has its place from the start", async () => {
+  open({});
+  await screen.findByRole("table");
+  const square = () => within(screen.getByRole("table")).getByRole("button", { name: new RegExp(`^Insurance, ${monthName(at(1))}:`) });
+  fireEvent.click(square());
+  const editor = await screen.findByRole("dialog", { name: `Insurance, ${monthName(at(1))}` });
+  await waitFor(() => expect((within(editor).getByTitle("Target behavior") as HTMLButtonElement).disabled).toBe(false));
+  // Its parts, in order, whatever the figures in them say.
+  const parts = () => [...editor.querySelectorAll("form > *, form dl > *, form button, form dt")].map((e) => `${e.tagName}.${e.className}${/^(DT|BUTTON)$/.test(e.tagName) ? ` ${e.textContent}` : ""}`);
+  const opened = parts();
+  const field = within(editor).getByRole("textbox", { name: "Target" });
+  for (const typed of ["2", "22", "225", ""]) {
+    fireEvent.change(field, { target: { value: typed } });
+    expect(parts()).toEqual(opened);
+    if (typed === "225") await waitFor(() => expect(square().className).toContain("drafted"));
+    expect(parts()).toEqual(opened);
+  }
+  // Nor does a figure on the page behind move into place: they change where they stand.
+  expect(document.querySelectorAll(".tick")).toHaveLength(0);
+  fireEvent.keyDown(field, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.querySelectorAll(".tick")).toHaveLength(0);
 });
 
 it("keeps the field's focus key by key, and gives it back to the square the editor was opened from", async () => {
@@ -401,7 +420,7 @@ it("changes several later months at once: Shift-click from the month opened", as
   expect(editor.textContent).toContain("3 months");
   expect([1, 2, 3].map((n) => square(n).className.includes("marked"))).toEqual([true, true, true]);
   fireEvent.change(within(editor).getByRole("textbox", { name: "Target each month" }), { target: { value: "200" } });
-  fireEvent.click(within(editor).getByRole("button", { name: "Keep this change" }));
+  fireEvent.click(within(editor).getByRole("button", { name: "Done" }));
   fireEvent.click(within(await bar()).getByRole("button", { name: "Apply" }));
   await waitFor(() =>
     expect(actions().slice(-2)).toEqual([
@@ -478,12 +497,12 @@ it("adds a one-off and saving up as drafts, and takes back the last one", async 
   open({ categoryId: "ins" });
   fireEvent.click(await screen.findByRole("button", { name: /Add a one-off/ }));
   fireEvent.change(screen.getByLabelText("Extra in that month"), { target: { value: "200" } });
-  fireEvent.click(screen.getByRole("button", { name: "Keep this change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect((await bar()).textContent).toContain("1 change not applied yet");
   fireEvent.click(screen.getByRole("button", { name: /Save up for something/ }));
   fireEvent.change(screen.getByLabelText("What it costs"), { target: { value: "600" } });
   expect(screen.getByText(new RegExp(`\\$100\\.00 more a month from ${monthName(at(1), "short")} through ${monthName(at(6), "short")}`))).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Keep this change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect((await bar()).textContent).toContain("2 changes not applied yet");
   fireEvent.click(screen.getByRole("button", { name: /Take back the last one/ }));
   expect((await bar()).textContent).toContain("1 change not applied yet");
@@ -511,7 +530,7 @@ it("changes the target from a month as the month editor does: from the target it
   const line = screen.getByText(`From ${monthName(at(1), "short")} on`).parentElement!;
   expect(line.textContent).toContain("$150.00");
   expect(line.textContent).toContain("$165.00");
-  fireEvent.click(screen.getByRole("button", { name: "Keep this change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect((await bar()).textContent).toContain("1 change not applied yet");
   fireEvent.click(within(await bar()).getByRole("button", { name: "Apply" }));
   await waitFor(() => expect(actions().at(-1)).toEqual({ type: "setTargetChange", categoryId: "ins", from: at(1), target: 16500 }));
@@ -698,11 +717,15 @@ const falling = (over: Parameters<typeof assumed>[0] = {}, pay = false) => {
     ahead: assumed({ change: line.map((_, i) => -i * 5000), ...over }),
   });
 };
+/** A day's box, and the lines beside the month: each one's words and amount. */
+const dayOf = (days: HTMLElement, date: string) => days.querySelector<HTMLElement>(`[data-day="${date}"]`)!;
+const linesOf = (days: HTMLElement) => [...days.querySelectorAll(".day-lines > div")].map((l) => [l.querySelector("dt")!.textContent, l.querySelector("dd")!.textContent]);
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 const daysOf = async (month: string) => {
   await screen.findByRole("table");
   fireEvent.click(screen.getByTitle(`Show ${monthName(month)} day by day`));
   const days = await screen.findByRole("region", { name: `${monthName(month)} day by day` });
-  await within(days).findByText("Known Cash Out");
+  await within(days).findByText(/Everyday spending|everyday spending/);
   return days;
 };
 
@@ -712,9 +735,13 @@ it("asks for income where a later month's days would have none, rather than a ba
   const days = await daysOf(at(1));
   expect(within(days).getByRole("heading", { name: "What do you expect to earn?" })).toBeTruthy();
   // What goes out is still there, and nothing says what's left of it.
-  expect(within(days).getByText("Landlord")).toBeTruthy();
-  expect([...days.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["Known Cash In", "Known Cash Out", "Everyday spending"]);
-  expect(days.querySelector(".below, .lowest, .day-left, .plan-hint")).toBeNull();
+  expect([...days.querySelectorAll("dt")].map((d) => d.textContent)).toEqual(["Known Cash Out", "Everyday spending"]);
+  expect(days.querySelector(".below, .lowest, .result")).toBeNull();
+  const rent = dayOf(days, `${at(1)}-05`);
+  expect(rent.title).toBe(`${formatDate(`${at(1)}-05`)} · Out $100.00`);
+  fireEvent.click(rent);
+  expect(linesOf(days)).toEqual([["Landlordentered", "-$100.00"], ["Everyday spendingspread evenly over the days", "-$50.00"]]);
+  fireEvent.click(rent);
   // The budget's own is what's asked for, saved at once.
   fireEvent.click(within(days).getByRole("button", { name: "Add income" }));
   const editor = await screen.findByRole("dialog", { name: "Expected income" });
@@ -730,7 +757,65 @@ it("keeps this month's balance with no income: it starts from what's in the acco
   const days = await daysOf(NOW);
   expect(within(days).getByRole("heading", { name: "What do you expect to earn?" })).toBeTruthy();
   expect(within(days).getByText("Balance at the end")).toBeTruthy();
-  expect(days.querySelector(".day.today .day-left")!.textContent).toContain("1,000.00");
+  expect(dayOf(days, today()).title).toContain("Balance $1,000.00");
+});
+
+it("says what a day's balance is made of when it's picked, and the month's again when it's let go", async () => {
+  // Next month: a wage on the 1st, rent on the 5th, a bill from Insurance's target there too, and $50 of everyday spending a day.
+  const base = falling({ incomeSource: "expected" }, true);
+  const fifth = `${at(1)}-05`;
+  const i = daysBetween(today(), fifth);
+  const line = base.line.map((v, d) => v + (d >= i ? -12000 : 0));
+  engineRead.mockResolvedValue({
+    ...base, line,
+    comingUp: [...base.comingUp, { date: fifth, amount: -2000, planned: 0, balance: 0 }],
+    ahead: { ...base.ahead, planned: [{ date: fifth, amount: -2000, categoryId: "ins", kind: "bill" }], change: base.ahead.change.map((v, d) => v + (d >= i ? -2000 : 0)) },
+  });
+  const { onFocus } = open({});
+  const days = await daysOf(at(1));
+  const box = dayOf(days, fifth);
+  expect(box.textContent).toBe("5-120");
+  expect(box.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(box);
+  expect(box.getAttribute("aria-pressed")).toBe("true");
+  expect(linesOf(days)).toEqual([
+    ["Balance the day before", money(line[i - 1])],
+    ["Landlordentered", "-$100.00"],
+    ["Insurancetarget", "-$20.00"],
+    ["Everyday spendingspread evenly over the days", "-$50.00"],
+    ["Balance that day", money(line[i])],
+  ]);
+  expect(line[i - 1] - 10000 - 2000 - 5000).toBe(line[i]);
+  // The next day with the keys, as in any calendar, and out with Escape.
+  fireEvent.keyDown(box, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(dayOf(days, `${at(1)}-06`));
+  expect(linesOf(days).map(([label]) => label)).toEqual(["Balance the day before", "Everyday spendingspread evenly over the days", "Balance that day"]);
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+  // A bill goes to the plan it's from.
+  fireEvent.click(within(days).getByRole("button", { name: "Insurance" }));
+  expect(onFocus).toHaveBeenCalledWith({ categoryId: "ins", month: at(1), origin: "calendar" });
+  fireEvent.keyDown(box, { key: "Escape" });
+  expect(within(days).getByText("Balance at the end")).toBeTruthy();
+  expect(days.querySelector("[aria-pressed=true]")).toBeNull();
+});
+
+it("says what came in and went out on a day gone by, money in first and the largest next", async () => {
+  const day = today();
+  const entry = (transactionId: string, payee: string, amount: number, more = {}) => ({ transactionId, payee, amount, accountId: "a", ...more });
+  engineRead.mockResolvedValue({
+    ...falling(),
+    pastDays: [{ date: day, moneyIn: 50000, moneyOut: 20040, entries: [entry("t1", "Cafe", -40, { categoryId: "fun" }), entry("t2", "", -20000, { peerId: "gone" }), entry("t3", "Work", 50000)] }],
+  });
+  open({});
+  const days = await daysOf(NOW);
+  const box = dayOf(days, day);
+  // In short in its box, a figure under one in full, and all of it in the tooltip.
+  expect(box.textContent).toBe(`${Number(day.slice(8))}+500-200`);
+  expect(box.title).toBe(`${formatDate(day)} · Today · In $500.00 · Out $200.40 · Balance $1,000.00`);
+  fireEvent.click(box);
+  // Today's balance has today's entries in it: the day before, it was without them.
+  expect(linesOf(days).map(([, amount]) => amount)).toEqual(["$700.40", "+$500.00", "-$200.00", "-$0.40", "$1,000.00"]);
+  expect(linesOf(days)[3][0]).toContain("Cafe");
 });
 
 it.each([
@@ -753,7 +838,7 @@ it("saves up with what it's for, so the plan spends it in the month it's needed"
   open({ categoryId: "ins" });
   fireEvent.click(await screen.findByRole("button", { name: /Save up for something/ }));
   fireEvent.change(screen.getByLabelText("What it costs"), { target: { value: "600" } });
-  fireEvent.click(screen.getByRole("button", { name: "Keep this change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   fireEvent.click(within(await bar()).getByRole("button", { name: "Apply" }));
   await waitFor(() =>
     expect(actions().find((a) => a.from === at(1))).toEqual({ type: "setTargetChange", categoryId: "ins", from: at(1), target: 25000, purchase: { amount: 60000, month: at(6) } }),
@@ -806,4 +891,38 @@ it("puts the switch on the calendar only when a category has recent months to go
   // Another budget: the plan read for this one is kept for the page.
   open({}, { ...budget } as Budget);
   expect(await screen.findByRole("tablist", { name: "Plan everyday spending" })).toBeTruthy();
+});
+
+it("opens on the calendar's own rows and months while the plan is worked out, and keeps the months on screen for another way of planning", async () => {
+  let answer: ((plan: Plan) => void)[] = [];
+  api.budgetPlan.mockImplementation(() => new Promise<Plan>((resolve) => void answer.push(resolve)));
+  open({}, { ...budget });
+  const room = document.querySelector(".calendar-room")!;
+  expect([...room.querySelectorAll("tbody .plan-name")].map((n) => n.textContent)).toEqual(["Bills", "Rent", "Insurance", "Wants", "Fun"]);
+  expect(room.querySelectorAll("thead th").length).toBeGreaterThan(12);
+  // It's room, not figures: nothing in it to read or press.
+  expect(room.getAttribute("aria-hidden")).toBe("true");
+  expect(room.querySelector("button")).toBeNull();
+  await act(async () => answer.splice(0).forEach((a) => a({ ...PLAN, usual: [{ categoryId: "fun", months: [], amount: 6000, overRunning: 0 }] } as Plan)));
+  expect(document.querySelector(".calendar-room")).toBeNull();
+  const square = () => document.querySelectorAll(".plan-calendar tbody td button").length;
+  const squares = square();
+  expect(squares).toBeGreaterThan(0);
+  answer = [];
+  fireEvent.click(screen.getByRole("tab", { name: "As recent months went" }));
+  await waitFor(() => expect(answer.length).toBeGreaterThan(0));
+  expect(square()).toBe(squares);
+  expect(document.querySelector(".calendar-room")).toBeNull();
+});
+
+it("works the calendar's months out ahead, as it opens on them", async () => {
+  const b = { ...budget };
+  const stop = warmPlan(b, { after: 0 });
+  await waitFor(() => expect(api.budgetPlan).toHaveBeenCalledTimes(1));
+  await act(async () => { await Promise.resolve(); });
+  open({}, b);
+  expect(document.querySelector(".calendar-room")).toBeNull();
+  expect(document.querySelectorAll(".plan-calendar tbody td button").length).toBeGreaterThan(0);
+  expect(api.budgetPlan).toHaveBeenCalledTimes(1);
+  stop();
 });

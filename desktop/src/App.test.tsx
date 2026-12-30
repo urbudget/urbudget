@@ -582,7 +582,7 @@ it("asks before another month loses what was typed in the target editor", async 
   const month = at();
   fireEvent.click(table.querySelector<HTMLElement>('[data-category="groceries"] .category-name')!);
   const inspector = screen.getByRole("complementary", { name: "Details" });
-  fireEvent.click(within(inspector).getByRole("button", { name: /^(Edit|Create) target$/ }));
+  fireEvent.click(await within(inspector).findByRole("button", { name: /^(Edit|Create) target$/ }));
   const amount = () => within(inspector).getByLabelText("Amount") as HTMLInputElement;
   fireEvent.change(amount(), { target: { value: "777" } });
   const answer = (name: string) =>
@@ -602,7 +602,7 @@ it("asks before another page loses what was typed in the target editor", async (
   const title = () => document.querySelector(".app-header h1")?.textContent;
   fireEvent.click(table.querySelector<HTMLElement>('[data-category="groceries"] .category-name')!);
   const inspector = screen.getByRole("complementary", { name: "Details" });
-  fireEvent.click(within(inspector).getByRole("button", { name: /^(Edit|Create) target$/ }));
+  fireEvent.click(await within(inspector).findByRole("button", { name: /^(Edit|Create) target$/ }));
   fireEvent.change(within(inspector).getByLabelText("Amount"), { target: { value: "777" } });
   const answer = (name: string) =>
     fireEvent.click(within(screen.getByRole("dialog", { name: "Discard your changes?" })).getByRole("button", { name }));

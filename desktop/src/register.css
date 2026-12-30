@@ -1120,9 +1120,15 @@
 .editor-added {
   flex: none;
 }
+/* A key takes the line with a pixel to spare on both sides, whatever its font (Windows' is taller),
+   so the cut at the line's end never reaches its border. */
 .editor-hint kbd {
+  height: 18px;
+  margin-block: 1px;
   padding: 0 4px;
   font-size: 11px;
+  line-height: 15px;
+  vertical-align: top;
 }
 .compact .editor-hint {
   display: none;

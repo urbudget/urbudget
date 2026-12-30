@@ -67,7 +67,7 @@ const editor = async (name: string, n: number) => {
   return screen.findByRole("dialog");
 };
 const type = (within_: HTMLElement, value: string) => fireEvent.change(within(within_).getByRole("textbox", { name: /^Target/ }), { target: { value } });
-const keep = (editor: HTMLElement) => fireEvent.click(within(editor).getByRole("button", { name: "Keep this change" }));
+const keep = (editor: HTMLElement) => fireEvent.click(within(editor).getByRole("button", { name: "Done" }));
 const apply = async (transform: { sent: unknown[] }) => {
   const button = await screen.findByRole("button", { name: "Apply" });
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
@@ -127,7 +127,7 @@ it("opens a target's kind and dates in place, and says how it reads before it's 
   fireEvent.change(within(dialog).getByRole("combobox", { name: "Target behavior" }), { target: { value: "refill" } });
   await within(dialog).findByRole("button", { name: "Refill up to each month" });
   // Another kind is that kind from its month on.
-  expect(within(dialog).queryByRole("radio")).toBeNull();
+  expect(within(dialog).getAllByRole("radio").map((r) => [r.getAttribute("aria-checked"), (r as HTMLButtonElement).disabled])).toEqual([["false", true], ["true", false]]);
   keep(dialog);
   await apply(transform);
   expect(saved("food").target).toBe(30000);
@@ -170,7 +170,8 @@ it("covers every category that runs short in one step, asking for no more than e
   await screen.findByRole("table");
   expect(await screen.findByText("2 categories run short")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Cover them all" }));
-  await screen.findByText(`Every category is covered through ${monthName(at(12))}.`);
+  // Several engine reads in turn: more than the usual second when the whole suite runs at once.
+  await screen.findByText(`Every category is covered through ${monthName(at(12))}.`, {}, { timeout: 4000 });
   expect(screen.getByText("1 change not applied yet")).toBeTruthy();
   await apply(transform);
   // Short by the same amount every month: one change that lasts, back to the target after the plan's end.

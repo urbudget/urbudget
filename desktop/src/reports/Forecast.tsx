@@ -5,11 +5,11 @@ import { engineRead } from "../bridge";
 import { workflow, type Step } from "../steps";
 import { Legend, LinesChart } from "../charts/Charts";
 import { editableAmount, evaluateAmount, formatDate, money, ordinal, shiftDate } from "../format";
-import { Held, PageProgress, Placeholder, Tabs, useKeptRoom, usePageData, useVirtualRows, warmPage, type WarmOptions } from "../ui";
+import { Held, PageProgress, Placeholder, Tabs, useMeanwhile, usePageData, useVirtualRows, warmPage, type WarmOptions } from "../ui";
 import { PrivateAmountInput } from "../ui/privacy";
 import { today, type Budget } from "../types";
 import type { RegisterFilter } from "../Register";
-import { Panel, SERIES, Tiles, fmt, signed, useReportColumns } from "./shared";
+import { Panel, SERIES, Tiles, TilesRoom, fmt, signed, useReportColumns } from "./shared";
 import { getLanguage, monthNames, t, tn } from "../i18n";
 import { NEEDS_CATEGORY } from "../uncategorized";
 
@@ -120,9 +120,11 @@ export type ForecastData = {
   monthEnds: Point[];
   comingUp: ComingUp[];
   /** Asked for `from` a day: each day from it through today on which money came in or went out
-   * (forecast_past.rs), moves between the accounts left out. */
-  pastDays?: { date: string; moneyIn: number; moneyOut: number }[];
+   * (forecast_past.rs), moves between the accounts left out, and the entries that adds up from. */
+  pastDays?: { date: string; moneyIn: number; moneyOut: number; entries?: PastEntry[] }[];
 };
+/** What an entry brought into (+) or took out of (-) an account, on a day up to today. */
+export type PastEntry = { transactionId: string; payee: string; amount: number; accountId: string; peerId?: string; categoryId?: string };
 /** A line of Coming up: a known transaction, or a planned bill or income, and the balance after it. */
 type Row = { date: string; amount: number; balance: number; event?: Event; planned?: Planned };
 const ROW = 37;
@@ -225,7 +227,7 @@ function AssumedAmount({ label, amount, disabled, onSave }: { label: string; amo
 }
 
 /** Where the everyday spending comes from, in a sentence. */
-function everydayHelp(a: Ahead) {
+export function everydayHelp(a: Ahead) {
   const figures = { recent: fmt(a.historySpending), covered: fmt(a.covered), suggested: fmt(a.suggested), count: a.historyMonths };
   switch (a.everydaySource) {
     case "targets":
@@ -264,7 +266,7 @@ function incomeHelp(a: Ahead) {
 }
 const dayName = (day: number) => (getLanguage() === "en" ? ordinal(day) : String(day));
 /** "due 17 Dec", or "3 due since 10 Oct" for several. */
-const dueLabel = (date: string, count: number) =>
+export const dueLabel = (date: string, count: number) =>
   count > 1 ? tn(count, "{count} due since {date}", "{count} due since {date}", { date: formatDate(date) }) : t("due {date}", { date: formatDate(date) });
 
 /**
@@ -327,12 +329,17 @@ export function Forecast({
   const [pending, setPending] = useState<{ everyday?: number; typed?: boolean; income?: number | null }>({});
   const start = today();
   const through = shiftDate(start, 0, Number(ahead));
-  const { data, current, slow, error, retry } = useForecast(budget, accounts, start, through);
+  const read = useForecast(budget, accounts, start, through);
+  const { current, slow, error, retry } = read;
+  const accountKey = [...accounts].sort().join();
+  // Another span's figures take the last one's place in one step, with the span they're of.
+  const shown = useMeanwhile({ error, data: read.data && { forecast: read.data, span: ahead } }, accountKey);
+  const data = shown?.forecast;
+  const span = Number(shown?.span ?? ahead);
   // Clear the prior snapshot's draft before the replacement becomes interactive.
   // A deferred reset could discard the first edit made immediately after loading.
   useLayoutEffect(() => setPending({}), [data]);
   // Once this span is in, the others are worked out ahead, so switching between them doesn't wait.
-  const accountKey = [...accounts].sort().join();
   useEffect(() => {
     if (!current) return;
     const stops = (["3", "6", "12"] as const)
@@ -340,8 +347,6 @@ export function Forecast({
       .map((span) => warmForecast(budget, accounts, start, shiftDate(start, 0, Number(span))));
     return () => stops.forEach((stop) => stop());
   }, [budget, current, ahead, accountKey, start]);
-  // Another span's figures can't stand in while these are read: their room is kept.
-  const room = useKeptRoom<HTMLDivElement>(!data && !error);
   const view = useMemo(() => (data ? forecastView(data, start) : null), [data, start]);
 
   const [showKnown, setShowKnown] = useState(true);
@@ -376,10 +381,12 @@ export function Forecast({
   const loanActions = useLoanActions();
   if (!view || !data)
     return (
-      <div className="report-body" ref={room.ref} style={room.style}>
+      <div className="report-body">
+        <PageProgress active={slow} />
+        {!error && <TilesRoom count={5} />}
         <Panel title={t("Projected Balance")} aside={rangeControl}>
           {error ? <p className="form-error" role="alert">{error} <button className="link-button" onClick={retry}>{t("Retry forecast")}</button></p>
-            : <Placeholder height={280} />}
+            : <Placeholder height={460} />}
         </Panel>
       </div>
     );
@@ -426,7 +433,7 @@ export function Forecast({
   // ahead to look can always be chosen. Reading them again failed: they stay, and it says so.
   const held = !current;
   return (
-    <div className="report-body" ref={room.ref}>
+    <div className="report-body">
       <PageProgress active={slow} />
       {error && (
         <p className="form-error" role="alert">
@@ -448,7 +455,7 @@ export function Forecast({
             note: lowest.date === start ? t("today") : formatDate(lowest.date),
           },
           {
-            label: tn(Number(ahead), "In {count} month", "In {count} months"),
+            label: tn(span, "In {count} month", "In {count} months"),
             value: fmt(end),
             tone: end < 0 ? "negative" : undefined,
             note: t("{amount} from today", { amount: signed(end - view.opening) }),
@@ -471,7 +478,7 @@ export function Forecast({
             ...(showKnown ? [{ key: "known", label: t("Only what's scheduled"), color: SERIES(1), values: view.known, dashed: true }] : []),
           ]}
           label={tn(
-            Number(ahead),
+            span,
             "Forecast balance of budget accounts for the next {count} month",
             "Forecast balance of budget accounts for the next {count} months",
           )}

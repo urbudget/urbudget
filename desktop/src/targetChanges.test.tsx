@@ -762,7 +762,7 @@ describe("on the budget page", () => {
     const view = render(page());
     fireEvent.click(screen.getAllByRole("button").find((b) => b.textContent?.startsWith("Rent"))!);
     const details = screen.getByRole("complementary", { name: "Details" });
-    fireEvent.click(within(details).getByRole("button", { name: "Edit target" }));
+    fireEvent.click(await within(details).findByRole("button", { name: "Edit target" }));
     fireEvent.click(within(details).getByRole("button", { name: "Change from a later month…" }));
     fireEvent.change(within(details).getByRole("textbox", { name: "Amount" }), { target: { value: "1650" } });
     await act(async () => void fireEvent.click(within(details).getByRole("button", { name: "Save target" })));

@@ -3,7 +3,6 @@ import { compactMoney, compactMoneyBy, heatLevels, linear, monthTick, niceTicks,
 import { activeFormat, monthName } from "../format";
 import { list, ltr, monthNames, rtlRun, t, tc, weekdayNames } from "../i18n";
 import { textWidth } from "../ui/columns";
-import { useChanged } from "../ui/page";
 import { ConcealedChart, useMasked } from "../ui/privacy";
 
 // Hand-written SVG charts. Marks follow the data-viz method: bars at most 24px wide
@@ -832,8 +831,6 @@ export function Donut({
   // Pointing previews another slice even while one is picked.
   const hover = pointed ?? linked ?? selected ?? null;
   const setHover = (key: string | null) => { setPointed(key); onPreview?.(key); };
-  // The total fades in when it changes; the first one simply shows.
-  const totalChanged = useChanged(center.value);
   const shown = slices.filter((s) => s.value > 0);
   const total = shown.reduce((n, s) => n + s.value, 0);
   const c = size / 2,
@@ -889,7 +886,7 @@ export function Donut({
         {!arcs.length && <circle cx={c} cy={c} r={(outer + inner) / 2} fill="none" className="donut-empty" strokeWidth={outer - inner} />}
       </svg>
       <div className="donut-center" aria-hidden>
-        <strong key={center.value} className={totalChanged ? "fresh" : undefined} style={{ fontSize: valueSize, maxWidth: room }}>
+        <strong style={{ fontSize: valueSize, maxWidth: room }}>
           {center.value}
         </strong>
         <span style={{ maxWidth: room }}>{center.label}</span>

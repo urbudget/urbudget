@@ -193,7 +193,7 @@ export function ReimburseForm({
   const done = !!details && remaining <= 0;
   const share = spent > 0 ? Math.min(100, (reimbursed / spent) * 100) : 0;
   return (
-    <Modal title={t("Reimburse")} close={close} className="reimburse-dialog">
+    <Modal title={t("Reimburse")} close={close} className="reimburse-dialog" ready={!!details || !!loadError}>
       {!!details && !done && <Unsaved draft={[mode, partial, source, chosen, account, date, from, memo]} />}
       <form
         ref={form}

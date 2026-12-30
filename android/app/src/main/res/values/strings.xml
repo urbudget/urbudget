@@ -4995,4 +4995,6 @@
     <string name="bank_reverse_signs">Purchases arrive as money in</string>
     <string name="category_usage_savings_goals">Savings goals</string>
     <string name="account_type_term_deposit_one">Term deposit</string>
+    <string name="section_accrued_income">Accrued income</string>
+    <string name="section_broker_cash">Cash at brokers</string>
 </resources>

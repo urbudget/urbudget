@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./bridge";
 import { Modal } from "./forms";
-import { usePageData } from "./ui";
+import { useMeanwhile, usePageData } from "./ui";
 import { editableAmount, evaluateAmount, monthName, money } from "./format";
 import { percent, useLoanActions } from "./Planning";
 import { span } from "./LoanPlanner";
@@ -49,7 +49,10 @@ export function LoanCompare({ budget, close }: { budget: Budget; close: () => vo
     if (required !== undefined) setMinimums(required);
   }, [required]);
   const invalid = !empty && limit === null;
-  const c = !invalid && page.current && !page.error && !(empty && minimums === null) ? page.data : undefined;
+  // The last comparison stays while an amount is typed: its figures change in place.
+  // The first read only says what the minimums are: it's no comparison to go on showing.
+  const shown = useMeanwhile(page, minimums === null ? "minimums" : "typed");
+  const c = !invalid && !page.error && !(empty && minimums === null) ? shown : undefined;
   const byId = new Map(c?.debts.map((d) => [d.accountId, d]) ?? []);
   const ordered = c?.order.map((id) => byId.get(id)!).filter(Boolean) ?? [];
   const account = (id: string) => budget.accounts.find((a) => a.id === id);

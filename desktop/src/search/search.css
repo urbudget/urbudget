@@ -40,14 +40,15 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-/* The shortcut as a quiet key cap: no outline, the sidebar's grey behind it. */
+/* The shortcut as a quiet key cap, the sidebar's grey behind it. Its line is the cap's height less
+   its 1px and 2px borders, so the letters sit in its middle. */
 .search-launcher kbd {
   flex: none;
   height: 20px;
   padding: 0 6px;
   font: inherit;
   font-size: 11.5px;
-  line-height: 20px;
+  line-height: 17px;
   color: var(--muted);
   background: var(--sidebar);
   border-radius: 5px;
@@ -81,7 +82,7 @@
 }
 .titlebar-actions .search-launcher-top kbd {
   height: 18px;
-  line-height: 18px;
+  line-height: 15px;
 }
 
 /* The dialog: centred near the top, over an open popover (60), under toasts (70) and tooltips (80). */
@@ -101,7 +102,8 @@
   display: flex;
   flex-direction: column;
   width: min(640px, 100%);
-  max-height: calc(100vh - 96px);
+  /* One height, so it doesn't jump about as each letter finds more or less. */
+  height: min(560px, calc(100vh - 96px));
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -132,9 +134,13 @@
 }
 .search-scopes {
   display: flex;
+  gap: 8px;
+  padding: 8px 12px 0;
+}
+.search-scopes [role="tablist"] {
+  display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 8px 12px 0;
 }
 .search-scopes [role="tab"] {
   padding: 3px 10px;
@@ -156,6 +162,12 @@
 .search-close:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+.search-working {
+  align-self: center;
+  margin-inline: auto 4px;
+  color: var(--muted);
+  font-size: 12px;
 }
 .search-chips {
   display: flex;

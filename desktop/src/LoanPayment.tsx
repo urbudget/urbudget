@@ -3,7 +3,7 @@ import { HandCoins } from "lucide-react";
 import { api } from "./bridge";
 import { Modal } from "./forms";
 import { CancelButton, Unsaved } from "./Unsaved";
-import { CategoryPicker, DateInput, usePageData } from "./ui";
+import { CategoryPicker, DateInput, useMeanwhile, usePageData } from "./ui";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { installmentText, owedIncludesText, planOf, reviewText, useLoanQuote, type LoanRead } from "./loanQuote";
 import { accountIn, useAccountView } from "./accountView";
@@ -105,7 +105,10 @@ export function LoanPaymentForm({
     [budget],
     { typed: amount },
   );
-  const applied = preview.current && !preview.error ? preview.data : undefined;
+  // The last one stays while an amount is typed: its lines change in place.
+  const asked = !!planned && shown > 0 && !!date && !!from && !cost;
+  const held = useMeanwhile(preview, `${loan.id}:${asked}`);
+  const applied = asked && !preview.error ? held : undefined;
   const charges = !terms.monthlyFees
     ? t("The month's interest is added to the loan with its first payment that month.")
     : typeOf(loan) === "mortgage"

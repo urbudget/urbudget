@@ -95,12 +95,19 @@ it("splits each month's change in net worth into markets and everything else, wh
 it("leaves net worth as it was for a budget whose markets changed nothing", () => {
   drawn.columns = [];
   render(<NetWorth scope={scope(investingReport(false))} />);
-  expect(tile("Market Change")).toBeUndefined();
-  expect(document.querySelectorAll(".report-tiles > div")).toHaveLength(4);
+  // Its figure stays, as zero, so the others hold their places from one period to the next.
+  expect(tile("Market Change")?.textContent).toContain("$0.00");
+  expect(document.querySelectorAll(".report-tiles > div")).toHaveLength(5);
   expect(drawn.columns.some((c) => c.series.some((s) => s.key === "markets"))).toBe(false);
   const change = drawn.columns.find((c) => c.series.some((s) => s.key === "up"))!;
   expect(change.series.map((s) => s.label)).toEqual(["Grew", "Shrank"]);
   expect(screen.queryByText("Markets")).toBeNull();
+  // A budget with no investments has no such figure.
+  cleanup();
+  const plain = scope(investingReport(false));
+  render(<NetWorth scope={{ ...plain, budget: { ...plain.budget, investments: [] } }} />);
+  expect(tile("Market Change")).toBeUndefined();
+  expect(document.querySelectorAll(".report-tiles > div")).toHaveLength(4);
 });
 
 it("names a margin loan on the statement, with what the cash is in when the range ends this month", () => {
@@ -119,9 +126,9 @@ it("names a margin loan on the statement, with what the cash is in when the rang
   sheet.cash = { ...sheet.cash, liquid: 520_000, broker: 0 };
   statement(sheet);
   expandStatement();
-  expect(named("Margin loan at Broker")).toEqual({ line: "200.00 USD · -1,100.00 EUR", cells: ["", "$1,000.00", "", "76.9%"] });
+  expect(named("Margin loan at Broker")).toEqual({ line: "200.00 USD · -1,100.00 EUR", cells: ["—", "$1,000.00", "—", "76.9%"] });
   expect(named("Cash at Broker")).toBeNull();
-  expect(cells("Lines of credit")).toEqual(["", "$1,000.00", "", "76.9%"]);
+  expect(cells("Lines of credit")).toEqual(["—", "$1,000.00", "—", "76.9%"]);
   expect(cells("Total Assets")).toEqual(["$44,500.00", "$48,800.00", "$4,300.00", ""]);
   expect(cells("Total Debts")).toEqual(["$200.00", "$1,300.00", "$1,100.00", ""]);
   expect(cells("Net Worth")).toEqual(["$44,300.00", "$47,500.00", "$3,200.00", ""]);
@@ -144,12 +151,15 @@ it("draws the statement by what the money is in, leaving out what isn't known", 
   // The engine's sections, in its order, by their names.
   const bars = within(screen.getByRole("list", { name: "Assets by type" })).getAllByRole("listitem");
   expect(bars.map((b) => b.querySelector(".bar-list-label")?.textContent)).toEqual([
-    "Cash and bank", "Stocks", "Funds", "Bonds", "Other investments", "Property", "Receivables",
+    "Cash and bank", "Cash at brokers", "Stocks", "Funds", "Bonds", "Other investments", "Accrued income", "Property",
   ]);
-  expect(cells("Cash and bank")).toEqual(["", "$6,200.00", "", "13.0%"]);
-  expect(cells("Cash at Broker")).toEqual(["", "$1,000.00", "", "2.1%"]);
-  expect(cells("Accrued income at Broker")).toEqual(["", "$50.00", "", "0.1%"]);
-  expect(cells("Activity Since 2026-11-17 · Broker")).toEqual(["", "$200.00", "", "0.4%"]);
+  // The bank's start and change are known, whatever isn't of the broker's: a dash there says why.
+  expect(cells("Cash and bank")).toEqual(["$5,000.00", "$5,200.00", "$200.00", "10.9%"]);
+  expect(cells("Cash at brokers")).toEqual(["—", "$1,000.00", "—", "2.1%"]);
+  expect(screen.getAllByText("—")[0].title).toBe("Start and change not shown by type, because what was held then isn't kept: Broker ($9,000.00).");
+  expect(cells("Cash at Broker")).toEqual(["—", "$1,000.00", "—", "2.1%"]);
+  expect(cells("Accrued income at Broker")).toEqual(["—", "$50.00", "—", "0.1%"]);
+  expect(cells("Activity Since 2026-11-17 · Broker")).toEqual(["—", "$200.00", "—", "0.4%"]);
   expect(cells("Pension")).toEqual(["$0.00", "$2,100.00", "$2,100.00", "4.4%"]);
   expect(cells("Property")).toEqual(["$30,000.00", "$30,000.00", "$0.00", "62.8%"]);
   expect(cells("Credit cards")).toEqual(["$200.00", "$300.00", "$100.00", "100.0%"]);
@@ -160,7 +170,7 @@ it("draws the statement by what the money is in, leaving out what isn't known", 
   expect(card("Investment Change").rows).toEqual([
     ["Start", "$9,000.00"], ["Net Contributions", "+$2,400.00"], ["Gain", "+$700.00"], ["End", "$12,100.00"],
   ]);
-  expect(screen.getByText("Start and change not shown by type, because what was held then isn't kept: Broker.")).toBeTruthy();
+  expect(screen.getByText("Start and change not shown by type, because what was held then isn't kept: Broker ($9,000.00).")).toBeTruthy();
   expect(screen.queryByText(/^Not broken down/)).toBeNull();
   expect(screen.queryByText(/^Stocks and funds together/)).toBeNull();
 });
@@ -171,7 +181,7 @@ it("groups what is owned by account, each starting from its own balance", () => 
   expandStatement();
   // Broker's parts, under its own name, with its balance at the start.
   expect(cells("Broker")).toEqual(["$9,000.00", "$10,000.00", "$1,000.00", "20.9%"]);
-  expect(cells("Cash at Broker")).toEqual(["", "$1,000.00", "", "2.1%"]);
+  expect(cells("Cash at Broker")).toEqual(["—", "$1,000.00", "—", "2.1%"]);
   expect(cells("Total Assets")).toEqual(["$44,500.00", "$47,800.00", "$3,300.00", ""]);
 });
 
@@ -205,7 +215,7 @@ it("keeps the statement and inspected holding when a refresh fails, until retry 
   await screen.findByText("Statement");
   expandStatement();
   fireEvent.click(screen.getByRole("button", { name: "Apple Inc" }));
-  const dialog = screen.getByRole("dialog");
+  const dialog = await screen.findByRole("dialog");
   view.rerender(<BalanceSheet scope={refreshed} />);
   const retry = await screen.findByText("Retry report");
   expect(dialog.isConnected).toBe(true);
@@ -234,17 +244,17 @@ it("lists today's holdings in their sections where the engine lists them", () =>
   expandStatement();
   // Each holding: its name, then what it is, its symbol, its own-currency amount where that isn't
   // the budget's, and which account holds it, there being two; its value and share, no start or change.
-  expect(named("Vanguard FTSE All-World")).toEqual({ line: "ETF · VWRA · Broker, Pension", cells: ["", "$4,100.00", "", "8.6%"] });
-  expect(named("Apple Inc")).toEqual({ line: "Stock · AAPL · Broker", cells: ["", "$4,000.00", "", "8.4%"] });
+  expect(named("Vanguard FTSE All-World")).toEqual({ line: "ETF · VWRA · Broker, Pension", cells: ["—", "$4,100.00", "—", "8.6%"] });
+  expect(named("Apple Inc")).toEqual({ line: "Stock · AAPL · Broker", cells: ["—", "$4,000.00", "—", "8.4%"] });
   // A bond named by its symbol isn't named twice; a holding with no name goes by its symbol.
   expect(named("T 4 1/8 11/15/32")?.line).toBe("Government bond · Broker");
   expect(named("XYZ WT")?.line).toBe("Right · 230.00 EUR · Broker");
   // They stand in for the accounts' lines of their kind; the sections add up as before.
   expect(named("Pension")).toBeNull();
-  expect(named("Funds")?.cells).toEqual(["", "$4,100.00", "", "8.6%"]);
+  expect(named("Funds")?.cells).toEqual(["—", "$4,100.00", "—", "8.6%"]);
   expect(cells("Total Assets")).toEqual(["$44,500.00", "$47,800.00", "$3,300.00", ""]);
   // What the holdings don't explain stays the account's, and cash at the broker says its currencies.
-  expect(named("Activity Since 2026-11-17")?.cells).toEqual(["", "$200.00", "", "0.4%"]);
+  expect(named("Activity Since 2026-11-17")?.cells).toEqual(["—", "$200.00", "—", "0.4%"]);
   expect(named("Idle fund")?.cells).toEqual(["$500.00", "$500.00", "$0.00", "1.0%"]);
   expect(named("Cash at Broker")?.line).toBe("800.00 USD · 18,400.5 EUR");
   expect(named("Checking")?.line).toBeNull();
@@ -284,7 +294,7 @@ it("names no account for a holding when only one account holds investments, and 
   one.holdings = one.holdings.map((h) => (h.symbol === "VWRA" ? { ...h, value: 200_000, accounts: ["broker"] } : h));
   statement(balanceSheet(one, heldOf(one)));
   expandStatement();
-  expect(named("Vanguard FTSE All-World")).toEqual({ line: "ETF · VWRA", cells: ["", "$2,000.00", "", "4.2%"] });
+  expect(named("Vanguard FTSE All-World")).toEqual({ line: "ETF · VWRA", cells: ["—", "$2,000.00", "—", "4.2%"] });
 });
 
 it("folds a section of nine holdings or more to six", () => {
@@ -335,7 +345,7 @@ it("keeps excluded accounts out of linked performance until report settings are 
   read.mockReset().mockResolvedValueOnce(scoped).mockResolvedValueOnce(portfolio());
   render(<NetWorth scope={s} />);
   fireEvent.click(screen.getByRole("button", { name: "View performance" }));
-  const dialog = within(screen.getByRole("dialog"));
+  const dialog = within(await screen.findByRole("dialog"));
   await dialog.findByText("By Account");
   expect(read.mock.calls[0][2].accountIds).toEqual(["broker"]);
   const baseline = dialog.getByRole("button", { name: "Net Contributions" });
@@ -405,7 +415,7 @@ it("shows the saved file, and no scope reset when all accounts count in net wort
   api.reveal.mockResolvedValueOnce(undefined);
   render(<NetWorth scope={s} />);
   fireEvent.click(screen.getByRole("button", { name: "View performance" }));
-  const modal = within(screen.getByRole("dialog"));
+  const modal = within(await screen.findByRole("dialog"));
   // The report's settings would show the same accounts, so there's no way to them.
   expect(modal.queryByRole("button", { name: "Use report settings" })).toBeNull();
   expect(modal.getByText(/^From Net Worth · /)).toBeTruthy();

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Popover } from "./Popover";
 import { Menu } from "./Menu";
@@ -154,5 +154,46 @@ it("opens beside its anchor when it's too tall for above and below, and stays th
     expect([screen.getByRole("dialog").style.left, screen.getByRole("dialog").style.top]).toEqual(["500px", "434px"]);
   } finally {
     for (const spy of [rects, width, height]) spy.mockRestore();
+  }
+});
+
+it("stays where it opened as it's typed in, with room under it, and follows its anchor as the page scrolls", () => {
+  function Form() {
+    const [open, setOpen] = useState(false);
+    const anchor = useRef<HTMLButtonElement>(null);
+    return <><button ref={anchor} onClick={() => setOpen(true)}>Edit</button>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} hold={60}><input aria-label="Amount" /></Popover></>;
+  }
+  let tall = 300;
+  let at = new DOMRect(500, 360, 60, 30);
+  let grown = () => {};
+  vi.stubGlobal("ResizeObserver", class { constructor(f: () => void) { grown = f; } observe() {} disconnect() {} });
+  const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => at);
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(300);
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => tall);
+  const size = (h: number) => act(() => { tall = h; grown(); });
+  try {
+    render(<Form />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const top = () => screen.getByRole("dialog").style.top;
+    // 768 high: it fits below, with its room.
+    expect(top()).toBe("394px");
+    // A note shows in it, then goes; its anchor is lifted a pixel meanwhile: it hasn't moved.
+    at = new DOMRect(500, 359, 60, 30);
+    size(355);
+    expect(top()).toBe("394px");
+    size(300);
+    expect(top()).toBe("394px");
+    // Fields open in it: up by what no longer fits, not over to the other side of its anchor.
+    size(420);
+    expect(top()).toBe("340px");
+    size(300);
+    expect(top()).toBe("394px");
+    at = new DOMRect(500, 310, 60, 30);
+    fireEvent.scroll(window);
+    expect(top()).toBe("344px");
+  } finally {
+    for (const spy of [rects, width, height]) spy.mockRestore();
+    vi.unstubAllGlobals();
   }
 });

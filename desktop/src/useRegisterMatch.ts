@@ -51,7 +51,7 @@ const ASKED: RegisterMatch = { ...OFF, current: false };
 const LOADING: RegisterMatch = { ...OFF, state: "loading", current: false };
 
 type Index = { budget: Budget; prepared: RegisterPrepared };
-type Answer = { index: Index; key: string; matches: RegisterMatches };
+type Answer = { index: Index; account: string; key: string; matches: RegisterMatches };
 
 /** Each id's place in a prepare's list, worked out once per prepare. */
 const places = new WeakMap<string[], Map<string, number>>();
@@ -80,8 +80,12 @@ function read(index: Index, matches: RegisterMatches) {
   };
 }
 
-/** `query` null: nothing to match. `today` is the local day the query's dates and "needs a category" read. */
-export function useRegisterMatch(budget: Budget, account: string, query: RegisterQuery | null, today: string): RegisterMatch {
+/**
+ * `query` null: nothing to match. `today` is the local day the query's dates and "needs a category"
+ * read. `arriving`: the register opened on this query (the budget's Review, a saved view), so there
+ * is no list to keep while its matches are worked out: every row for a frame would be a flash.
+ */
+export function useRegisterMatch(budget: Budget, account: string, query: RegisterQuery | null, today: string, arriving = false): RegisterMatch {
   const reads = registerReads(api);
   const key = query ? JSON.stringify([account, today, query]) : "";
   const [index, setIndex] = useState<Index | null>(null);
@@ -119,7 +123,7 @@ export function useRegisterMatch(budget: Budget, account: string, query: Registe
     reads.query(index.prepared.handle, query, account === "all" ? "" : account, today).then(
       (matches) => {
         if (!live) return;
-        startTransition(() => setAnswer({ index, key, matches }));
+        startTransition(() => setAnswer({ index, account, key, matches }));
         // Older revisions' indexes go once this one has answered.
         for (const h of handles.current.filter((h) => h !== index.prepared.handle)) reads.release(h);
         handles.current = [index.prepared.handle];
@@ -134,10 +138,12 @@ export function useRegisterMatch(budget: Budget, account: string, query: Registe
   useEffect(() => () => handles.current.forEach((h) => reads.release(h)), []);
   // The matches themselves change only with an answer, so the register's list isn't worked out
   // again while the next is on its way.
-  const shown = useMemo(() => (answer ? read(answer.index, answer.matches) : null), [answer]);
+  const found = useMemo(() => (answer ? read(answer.index, answer.matches) : null), [answer]);
+  // Another account's matches say nothing about this one's rows.
+  const shown = answer?.account === account ? found : null;
   const fresh = !answer || answer.index.budget === budget;
   const asked = !!query && !!answer && answer.key === key;
-  const prepared = !!index;
+  const prepared = !!index && !arriving;
   return useMemo((): RegisterMatch => {
     if (now) {
       if (!query) return OFF;

@@ -1,23 +1,31 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 /**
  * For a page that scrolls as one, with a block at its top that stays put (the summary and
  * toolbar) while the rows scroll under it. Attach `ref` to that block, a direct child of the
  * scroll area: the area gets `--pinned` set to the block's height, so a table header can stick
  * just below it, and `height` holds it for code that scrolls rows into view.
+ *
+ * `of` is what the page is of (an account): another one's block is measured as it's drawn, so the
+ * rows under it are never placed by the last one's height.
  */
-export function usePinned() {
+export function usePinned(of: string) {
   const height = useRef(0);
+  const measure = useRef(() => {});
+  useLayoutEffect(() => measure.current(), [of]);
   const ref = useCallback((el: HTMLElement | null) => {
     if (!el) return;
-    const update = () => {
+    const update = (measure.current = () => {
       height.current = el.offsetHeight;
       el.parentElement?.style.setProperty("--pinned", `${height.current}px`);
-    };
+    });
     update();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
     observer?.observe(el);
-    return () => observer?.disconnect();
+    return () => {
+      observer?.disconnect();
+      measure.current = () => {};
+    };
   }, []);
   return { ref, height };
 }

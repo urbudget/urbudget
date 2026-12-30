@@ -538,6 +538,37 @@ describe("dialog", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
+  it("the best match is the active row as slower groups arrive; one that was moved to keeps its place", async () => {
+    const budget = await budgetOpen();
+    // The app's own pages answer first; the budget is still being read.
+    let state: "loading" | "complete" = "loading";
+    double.options.budgetState = () => state;
+    const both = () => screen.getAllByRole("row").some((r) => r.textContent?.includes("Groceries"));
+    const { unmount } = render(<Harness budget={budget} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "gro" } });
+    await waitFor(() => expect(activeRow()).toBeTruthy());
+    expect(both()).toBe(false);
+    const early = activeRow()!.textContent!;
+    state = "complete";
+    await waitFor(() => expect(both()).toBe(true));
+    // Nobody chose the row that happened to come first.
+    expect(activeRow()).toBe(document.querySelector(".search-row"));
+    expect(activeRow()!.textContent).not.toBe(early);
+    unmount();
+
+    state = "loading";
+    render(<Harness budget={budget} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "gro" } });
+    await waitFor(() => expect(activeRow()).toBeTruthy());
+    fireEvent.keyDown(field(), { key: "ArrowDown" });
+    const chosen = activeRow()!.textContent!;
+    state = "complete";
+    await waitFor(() => expect(both()).toBe(true));
+    expect(activeRow()!.textContent).toBe(chosen);
+  });
+
   it("cycles Tab and Shift+Tab through the field, the scope, the chips, Related and Close, inside the dialog", async () => {
     const budget = await budgetOpen();
     render(<Harness budget={budget} />);

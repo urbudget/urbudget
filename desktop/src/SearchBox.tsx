@@ -39,7 +39,7 @@ export function SearchBox({
   const [hidden, setHidden] = useState({ start: false, end: false });
   const [active, setActive] = useState(0);
   const expanded = used || terms.length > 0 || !!text;
-  const listed = usePayees(budget)?.payees;
+  const listed = usePayees(budget);
   const payees = useMemo(() => (listed ?? []).map((p) => p.name), [listed]);
   // Suggestions' labels are in the language in use.
   const language = useLanguage();

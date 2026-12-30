@@ -225,7 +225,7 @@ export function PayeeInput({
   className?: string;
   onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
 }) {
-  const listed = usePayees(budget)?.payees;
+  const listed = usePayees(budget);
   const payees = useMemo(() => listed ?? [], [listed]);
   // A name no payee has yet is kept as typed: the transaction makes it a payee once it's saved.
   const language = useLanguage();

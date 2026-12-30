@@ -71,7 +71,7 @@ export const SHOWCASE = {
       coffeeRegular: 'Catching up with a friend',
       groceriesRegular: 'Weekly groceries',
     },
-    smsSender: 'CITYBANK',
+    smsSender: 'YOURBANK',
     smsTemplate: '{sender}: Card ••4821 purchase of {amount} {currency} at {payee} on {shortDate}.',
   },
 
@@ -205,7 +205,7 @@ export const SHOWCASE = {
       coffeeRegular: 'Café con amigos',
       groceriesRegular: 'Compra semanal',
     },
-    smsSender: 'MIBANCO',
+    smsSender: 'TUBANCO',
     smsTemplate: '{sender}: Compra de {amount} {currency} en {payee} con tarjeta ••4821 el {shortDate}.',
   },
 
@@ -474,7 +474,7 @@ export const SHOWCASE = {
       coffeeRegular: '友人とのカフェ',
       groceriesRegular: '週末のまとめ買い',
     },
-    smsSender: 'シティ銀行',
+    smsSender: 'サンプル銀行',
     smsTemplate: '{sender}：カード末尾4821にて{shortDate}に{payee}で{amount} {currency}のご利用がありました。',
   },
 
@@ -542,7 +542,7 @@ export const SHOWCASE = {
       coffeeRegular: '친구와 커피 한잔',
       groceriesRegular: '주간 장보기',
     },
-    smsSender: '시티은행',
+    smsSender: '샘플은행',
     smsTemplate: '[{sender}] 4821카드 승인 {amount} {currency} {payee} ({shortDate})',
   },
 

@@ -5622,4 +5622,6 @@
     <string name="bank_reverse_signs">المشتريات تصل كأموال واردة</string>
     <string name="category_usage_savings_goals">أهداف الادخار</string>
     <string name="account_type_term_deposit_one">وديعة لأجل</string>
+    <string name="section_accrued_income">دخل مستحق</string>
+    <string name="section_broker_cash">النقد لدى الوسيط</string>
 </resources>

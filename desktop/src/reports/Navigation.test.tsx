@@ -171,13 +171,15 @@ it("shows a card for each report over the last six months", async () => {
 it("opens the overview on its figures worked out ahead, asking for none of them again", async () => {
   vi.useFakeTimers();
   const budget = investingBudget();
-  const stop = warmReports(budget, "test");
+  const stop = warmReports(budget, "test", today().slice(0, 7));
   await vi.advanceTimersByTimeAsync(WARM_AFTER - 1);
   expect(read).not.toHaveBeenCalled();
-  // The shared report, the investments' and the forecast's, one after another.
+  // The overview's first: the shared report, the investments' and the forecast's. Then what the
+  // reports themselves open on (this month, its strip, and the year), one after another.
   await vi.advanceTimersByTimeAsync(1);
   await vi.runAllTimersAsync();
-  expect(read.mock.calls.map((call) => call[1])).toEqual(["reports", "investmentsReport", "forecast"]);
+  const asked = read.mock.calls.map((call) => call[1]);
+  expect(asked).toEqual(["reports", "investmentsReport", "forecast", "reports", "reports", "balanceSheet", "investmentsReport"]);
   vi.useRealTimers();
   stop();
   open(budget);
@@ -185,7 +187,13 @@ it("opens the overview on its figures worked out ahead, asking for none of them 
   expect(document.querySelector(".report-card-waiting")).toBeNull();
   expect(card("Spending").textContent).toContain("$30.00");
   expect(card("Forecast").textContent).toContain("Lowest Projected Balance");
-  expect(read).toHaveBeenCalledTimes(3);
+  // Each report's tab opens on its figures too.
+  for (const tab of ["Spending", "Income", "Net Worth", "Investments"]) {
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
+    expect(document.querySelector(".report-body .bar-room")).toBeNull();
+    expect(document.querySelector(".report-tiles dd")!.textContent).toBeTruthy();
+  }
+  expect(read).toHaveBeenCalledTimes(asked.length);
 });
 
 it("leaves the investments card out without holdings, and says what the overview leaves out", async () => {
@@ -218,7 +226,8 @@ it("reselects eligible balance lines after a filter or budget change", async () 
   fireEvent.click(screen.getByRole("checkbox", { name: "Tracking" }));
   fireEvent.keyDown(document, { key: "Escape" });
   fireEvent.keyDown(document, { key: "Escape" });
-  expect((await checking()).getAttribute("aria-pressed")).toBe("true");
+  // The last accounts' lines stay for the moment these take.
+  await waitFor(async () => expect((await checking()).getAttribute("aria-pressed")).toBe("true"));
   await deselect();
   view.rerender(<Reports budget={{ ...budget }} budgetId="another" month={today().slice(0, 7)} onInspect={vi.fn()} />);
   expect((await checking()).getAttribute("aria-pressed")).toBe("true");
@@ -333,8 +342,10 @@ it("says how much money moved into or out of investments Spending and Income lea
   sessionStorage.setItem("lb:reports:place", "categories");
   const first = open();
   const line = await screen.findByText("$2,500.00 moved into investments isn't counted here.");
-  // Text in the row under the filter line, not a chip: there is nothing to put back.
-  const row = line.closest(".report-left-out")!;
+  // Text after what the report shows, not a chip: there is nothing to put back. It comes and goes
+  // with the period without a row of its own.
+  const row = line.closest(".report-blurb-note")!;
+  expect(row.closest(".report-blurb")).toBeTruthy();
   expect(row.querySelector(".chip")).toBeNull();
   expect(row.textContent).toBe("$2,500.00 moved into investments isn't counted here.");
   // Every view of Spending and of Income says it; the other reports don't.
@@ -353,13 +364,14 @@ it("says how much money moved into or out of investments Spending and Income lea
   expect(screen.queryByText(/into investments/)).toBeNull();
   first.unmount();
 
-  // More taken out than put in; and beside accounts left out, it joins their row.
+  // More taken out than put in; accounts left out have the row under it.
   invested = -40_000;
   localStorage.setItem("lb:reports:hidden:test", JSON.stringify({ accounts: ["card"], categories: [] }));
   sessionStorage.setItem("lb:reports:place", "incomeExpense");
   const second = open();
   const out = await screen.findByText("$400.00 taken out of investments isn't counted here.");
-  expect(out.closest(".report-left-out")!.textContent).toContain("Accounts left out:");
+  expect(out.closest(".report-blurb-note")).toBeTruthy();
+  expect(document.querySelector(".report-left-out")!.textContent).toContain("Accounts left out:");
   second.unmount();
 
   // None moved: nothing said.

@@ -15,13 +15,12 @@ import { today, type Budget, type Category } from "../types";
 import { MonthInput, usePageData } from "../ui";
 import { useMasked, useMoney } from "../ui/privacy";
 import type { Trying } from "./BudgetCalendar";
-import { AmountStepper, Change, Outcome, QuickAmounts, coverWords, tenPercent } from "./EditorParts";
+import { AmountStepper, Change, Line, Outcome, QuickAmounts, coverWords, tenPercent } from "./EditorParts";
 import { addsUpIn, changeAt, changeEntries, changesWith, drafted, expectedWords, monthly, notPlanned, ownsTarget, perMonthFor, raise, rowOf, snoozeEntries, type Draft, type Plan, type PlanMonth, type Row, type Span, type Spending } from "./model";
 import { Recent } from "./Recent";
 import { showMonth, useMonthsBox } from "./monthsBox";
 import { sameSpan, useSpans } from "./spans";
 import { TargetEditor } from "./TargetEditor";
-import { Tick } from "./Tick";
 
 type Month = PlanMonth & { row?: Row; was?: Row };
 const sum = (xs: number[]) => xs.reduce((n, x) => n + x, 0);
@@ -219,15 +218,15 @@ export function CategoryPlan({
         <Figure label={t("Target now")}>
           {plannable ? (
             <>
-              <Tick text={money(version.target)} />
+              {money(version.target)}
               <small className="note">{plainMonthly ? t("Each month") : summary}</small>
             </>
           ) : (
-            <Tick text={card ? t("Follows the card") : t("No target")} />
+            card ? t("Follows the card") : t("No target")
           )}
         </Figure>
         <Figure label={t("Assigned in later months")} delta={before && now.setAside - before.setAside} drafted={!!before && now.setAside !== before.setAside}>
-          <Tick text={money(now.setAside)} />
+          {money(now.setAside)}
         </Figure>
         <Figure
           label={card ? t("Activity in later months") : t("Spending in later months")}
@@ -235,7 +234,7 @@ export function CategoryPlan({
           drafted={!!before && now.spending !== before.spending}
           lessIsBetter={!card}
         >
-          <Tick text={money(card ? -now.spending : now.spending)} />
+          {money(card ? -now.spending : now.spending)}
         </Figure>
         <Figure
           label={
@@ -249,10 +248,10 @@ export function CategoryPlan({
           delta={before && now.lowest - before.lowest}
           drafted={!!before && now.lowest !== before.lowest}
         >
-          <Tick text={money(now.lowest)} />
+          {money(now.lowest)}
         </Figure>
         <Figure label={t("Available at the end")} tone={now.end < 0 ? "negative" : undefined} delta={before && now.end - before.end} drafted={!!before && now.end !== before.end}>
-          <Tick text={money(now.end)} />
+          {money(now.end)}
         </Figure>
       </dl>
 
@@ -424,7 +423,7 @@ export function CategoryPlan({
                             <MoonStar size={12} aria-hidden /> {t("Snoozed")}
                           </span>
                         ) : (
-                          <Tick text={money(value)} />
+                          money(value)
                         )}
                         {changes && <i className="change-mark" aria-hidden />}
                       </button>
@@ -442,13 +441,12 @@ export function CategoryPlan({
           </tbody>
         </table>
       </div>
-      {preview && (
-        <div className="plan-legend" aria-hidden>
-          <span>
-            <i className="plan-cell blank drafted" /> {t("Changed, not applied yet")}
-          </span>
-        </div>
-      )}
+      {/* Its room is there from the start: it comes with the first key typed in a month. */}
+      <div className="plan-legend" aria-hidden style={preview ? undefined : { visibility: "hidden" }}>
+        <span>
+          <i className="plan-cell blank drafted" /> {t("Changed, not applied yet")}
+        </span>
+      </div>
       <p className="plan-hint">
         {t("Later months are planned: each target funded, with what's scheduled, bills from targets and everyday spending as the Forecast expects them.")}
         {began && ` ${t("Your budget starts in {month}, so the months before it are empty.", { month: monthName(began) })}`}
@@ -465,7 +463,6 @@ export function CategoryPlan({
           current={current}
           before={editing.before}
           plan={plan}
-          working={trying.working}
           onTrial={trying.onTrial}
           onKeep={(instead) => close(true, instead)}
           onCancel={() => close(false)}
@@ -566,7 +563,7 @@ function PlanRow({ label, months, current, picked, value, tone, strong }: { labe
             className={`${cellClass(m, edited, current, picked)}${tone && v != null && v < 0 ? " negative" : ""}`}
             title={edited ? t("Was {amount}", { amount: money(was!) }) : undefined}
           >
-            {v == null ? "—" : <Tick text={money(v)} />}
+            {v == null ? "—" : money(v)}
           </td>
         );
       })}
@@ -579,7 +576,7 @@ type Tool = "change" | "oneOff" | "save";
  * Changing the target from a month, a one-off in one month, and saving up for something by a
  * month, worked as the month editor works (EditorParts): the amount with − and + beside it, and
  * under it what the change does to the target and to Available, tried in the plan as it's typed
- * (Planner's trial). "Keep this change" keeps it among the changes not applied yet.
+ * (Planner's trial). Done keeps it among the changes not applied yet.
  */
 function PlanTools({
   category,
@@ -674,17 +671,11 @@ function PlanTools({
   const amountLabel = tool === "change" ? t("New target") : tool === "oneOff" ? t("Extra in that month") : t("What it costs");
   const monthLabel = tool === "change" ? tc("target change", "From") : tool === "oneOff" ? t("Month") : t("Needed by");
   // What it does to the target, in the words of the month editor's choices.
-  const lead =
-    tool === "save" ? (
-      perMonth ? (
-        <span>{t("{amount} more a month from {from} through {month}, then back.", { amount: money(perMonth), from: monthName(next, "short"), month: monthName(month, "short") })}</span>
-      ) : null
-    ) : value !== null ? (
-      <span className="editor-line">
-        <span>{tool === "change" ? t("From {month} on", { month: monthName(month, "short") }) : t("Only {month}", { month: monthName(month, "short") })}</span>
-        <Change from={money(target)} to={money(tool === "change" ? value : target + value)} />
-      </span>
-    ) : null;
+  const lead = tool !== "save" && (
+    <Line label={tool === "change" ? t("From {month} on", { month: monthName(month, "short") }) : t("Only {month}", { month: monthName(month, "short") })}>
+      <Change from={money(target)} to={money(tool === "change" ? (value ?? target) : target + (value ?? 0))} />
+    </Line>
+  );
   return (
     <section className="plan-section plan-tools">
       <div className="plan-actions">
@@ -749,22 +740,20 @@ function PlanTools({
               {problem ?? (made as { problem: string }).problem}
             </p>
           )}
-          <Outcome
-            category={category}
-            current={current}
-            before={before}
-            plan={plan}
-            trying={!!drafts}
-            working={trying.working}
-            idle={t("The plan shows it as you type.")}
-            lead={lead}
-          />
+          {tool === "save" && (
+            <p className="plan-tool-what">
+              {perMonth
+                ? t("{amount} more a month from {from} through {month}, then back.", { amount: money(perMonth), from: monthName(next, "short"), month: monthName(month, "short") })
+                : t("The plan shows it as you type.")}
+            </p>
+          )}
+          <Outcome category={category} current={current} before={before} plan={plan} lead={lead} />
           <div className="plan-popover-actions">
             <button type="button" className="secondary" onClick={close}>
               {t("Cancel")}
             </button>
             <button className="primary" type="submit">
-              {drafts ? t("Keep this change") : t("Done")}
+              {t("Done")}
             </button>
           </div>
         </form>

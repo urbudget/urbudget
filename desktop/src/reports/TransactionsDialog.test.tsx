@@ -103,9 +103,11 @@ it("lists the engine's lines newest first, signed from the budget's side, with t
 it("shows no figures until the engine's lines are in, and says so when they can't be read", async () => {
   read.mockRejectedValue(new Error("The report couldn't be read."));
   render(<TransactionsDialog budget={budget()} title="Lulu" query={{ ...october, payee: "Lulu" }} onClose={vi.fn()} onOpenRegister={vi.fn()} />);
+  // It opens with its figures, or once it's plain they'll take a while: not empty, to grow.
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect((await screen.findByRole("alert")).textContent).toContain("The report couldn't be read.");
   expect(screen.getByText("Spent").parentElement?.querySelector("dd")?.textContent).toBe("—");
   expect(screen.queryByText("No transactions.")).toBeNull();
-  expect((await screen.findByRole("alert")).textContent).toContain("The report couldn't be read.");
   read.mockResolvedValue({ items: [], total: 0, transactionCount: 0, average: null });
   screen.getByRole("button", { name: "Try again" }).click();
   expect(await screen.findByText("No transactions.")).toBeTruthy();

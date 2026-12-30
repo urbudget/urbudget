@@ -1,8 +1,8 @@
 //! The bank name a payee could be remembered by (`payeeRuleSuggestion`): the rule text that would
 //! give an imported transaction's bank text this payee from now on, matched as the rules match it
-//! (`workflows::payee_rule`), for the bank-name flows to offer before a rule is made.
+//! (`workflows::PayeeRules`), for the bank-name flows to offer before a rule is made.
 use crate::domain::Budget;
-use crate::workflows::{normalize_payee, payee_rule};
+use crate::workflows::{normalize_payee, PayeeRules};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -50,11 +50,14 @@ pub fn suggest_match(raw: &str, payee: &str) -> String {
 /// do: the suggested text, else the bank's whole text. Either is offered only when it would win
 /// over every rule there: a longer rule wins, and of two as long the one already there.
 pub fn rule_for(b: &Budget, raw: &str, payee: &str) -> Option<String> {
+    rule_among(&PayeeRules::new(b), raw, payee)
+}
+fn rule_among(rules: &PayeeRules, raw: &str, payee: &str) -> Option<String> {
     let name = payee.trim();
     if raw.trim().is_empty() || name.is_empty() {
         return None;
     }
-    let winner = payee_rule(b, raw);
+    let winner = rules.best(raw);
     if winner.is_some_and(|r| r["payee"].as_str().unwrap_or("").trim() == name) {
         return None;
     }
@@ -89,6 +92,7 @@ pub struct Suggestion {
 /// another payee or none, each once whatever its case and punctuation, in the budget's order: the
 /// first `limit` of them, each with its rule text.
 pub fn seen(b: &Budget, payee: &str, limit: usize) -> Vec<Seen> {
+    let rules = PayeeRules::new(b);
     let mut tried = HashSet::new();
     let mut found = vec![];
     for t in b.transactions.iter().filter(|t| t.payee == payee) {
@@ -99,7 +103,7 @@ pub fn seen(b: &Budget, payee: &str, limit: usize) -> Vec<Seen> {
         if raw.is_empty() || !tried.insert(normalize_payee(raw)) {
             continue;
         }
-        if let Some(matched) = rule_for(b, raw, payee) {
+        if let Some(matched) = rule_among(&rules, raw, payee) {
             found.push(Seen { text: raw.to_owned(), matched });
         }
     }

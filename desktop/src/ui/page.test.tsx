@@ -519,6 +519,40 @@ it("works a scope out ahead once, not again for each edit since", async () => {
   expect(load).toHaveBeenCalledTimes(1);
 });
 
+it("keeps each page's data by itself: looking through many of one lets go of none of another's", async () => {
+  vi.useFakeTimers();
+  const budget = {};
+  const read = async (name: string, scope: string) => {
+    const page = renderHook(() => usePageData(name, scope, async () => `${name} ${scope}`, [budget]));
+    await settle();
+    page.unmount();
+  };
+  await read("reports", "the year");
+  for (let i = 0; i < 80; i++) await read("payeeDetail", `payee ${i}`);
+  const load = vi.fn(async () => "read again");
+  const again = renderHook(() => usePageData("reports", "the year", load, [budget]));
+  expect(again.result.current.data).toBe("reports the year");
+  // A page's own keep has an end: the first payees looked at are read again.
+  expect(renderHook(() => usePageData("payeeDetail", "payee 0", load, [budget])).result.current.data).toBeUndefined();
+});
+
+it("works out next what a page worked out ahead leads to, unless that's been stopped", async () => {
+  vi.useFakeTimers();
+  const budget = {};
+  const detail = vi.fn(async () => "Market's details");
+  const first = (names: string[]) => [warmPage("payeeDetail", names[0], detail, [budget], { after: 0 })];
+  const stop = warmPage("payees", null, async () => ["Market"], [budget], undefined, first);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(WARM_AFTER + 10)));
+  expect(detail).toHaveBeenCalledTimes(1);
+  expect(renderHook(() => usePageData("payeeDetail", "Market", detail, [budget])).result.current.data).toBe("Market's details");
+  stop();
+  forgetPages();
+  const late = warmPage("payees", null, async () => ["Market"], [budget], undefined, first);
+  late();
+  await act(async () => void (await vi.advanceTimersByTimeAsync(2 * WARM_AFTER)));
+  expect(detail).toHaveBeenCalledTimes(1);
+});
+
 it("waits to work ahead until the window is quiet", async () => {
   vi.useFakeTimers();
   let quiet = false;
@@ -549,4 +583,21 @@ it("says an action is under way only once it's slow", () => {
   act(() => vi.advanceTimersByTime(SLOW_MS));
   expect(container.textContent).toContain("Saving…");
   expect(container.querySelector(".spin")).not.toBeNull();
+});
+
+it("goes on to the next page worked out ahead when the one before is stopped and its read never comes back", async () => {
+  vi.useFakeTimers();
+  const budget = {};
+  const lost = vi.fn(() => new Promise<string>(() => {}));
+  const load = vi.fn(async () => "ready");
+  const stop = warmPage("test", "lost", lost, [budget], { after: 0 });
+  warmPage("test", "next", load, [budget], { after: 0 });
+  await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+  // One at a time: the second waits its turn.
+  expect(lost).toHaveBeenCalledTimes(1);
+  expect(load).not.toHaveBeenCalled();
+  stop();
+  await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+  expect(load).toHaveBeenCalledTimes(1);
+  vi.useRealTimers();
 });

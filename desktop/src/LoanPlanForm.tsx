@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./bridge";
-import { DateInput, usePageData } from "./ui";
+import { DateInput, useMeanwhile, usePageData } from "./ui";
 import { editableAmount, errorText, evaluateAmount, formatDate, money, monthName } from "./format";
 import { useLoanActions } from "./Planning";
 import { draftPlan, planOf, unavailableText, useLoanSchedule, type PayoffPlan, type PlanMode, type PlanSetup } from "./loanQuote";
@@ -26,7 +26,9 @@ function useSetup(budget: Budget, accountId: string, plan: PayoffPlan | null, ca
     api.engineRead<PlanSetup>(budget, "loanPlanSetup", { accountId, asOfDate, plan, ...(category ? { terms: { categoryId: category } } : {}) }, signal);
   const page = usePageData<PlanSetup>("loanPlanSetup", [accountId, ask], read, [budget, asOfDate], { typed });
   const setup = page.current && !page.error ? page.data : undefined;
-  return { setup, error: page.error ?? "", now: async () => setup ?? (await read()) };
+  // The last one read, while a draft is typed: what's shown changes in place, and a save asks `now`.
+  const last = useMeanwhile(page, accountId);
+  return { setup, shown: page.error ? undefined : last, error: page.error ?? "", now: async () => setup ?? (await read()) };
 }
 
 /**
@@ -110,9 +112,9 @@ export function LoanPlanForm({
       : null;
   const changes = useSetup(budget, account.id, draft, undefined, monthlyText);
   const preview = useLoanSchedule(budget, account.id, !!draft, { plan: draft }, monthlyText);
-  const estimate = preview.read?.quote.estimate;
-  const unavailable = preview.read?.quote.unavailable;
-  const funding = changes.setup?.funding ?? [];
+  const estimate = preview.shown?.quote.estimate;
+  const unavailable = preview.shown?.quote.unavailable;
+  const funding = changes.shown?.funding ?? [];
   const unconfirmed = funding.filter((f) => !confirmed.has(JSON.stringify(f)));
   const lateTransfer = transfer === "new" && transferDate && firstDue && transferDate > firstDue;
   const save = async () => {

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { ArrowLeftRight } from "lucide-react";
-import { Popover, usePageData, type Anchor } from "./ui";
+import { Popover, useOpenWhenReady, usePageData, type Anchor } from "./ui";
 import { money, monthName } from "./format";
 import { MASK } from "./privacy";
 import { Masked } from "./ui/privacy";
@@ -23,7 +23,9 @@ const signed = (n: number) => {
  * A category's moves in a month as the engine lists them (`categoryMoves`), named in the language
  * in use; none while they're read, or with no category. Read again when moves or assignments change.
  */
-export function useCategoryMoves(budget: Budget, categoryId: string | null, month: string): CategoryMove[] {
+export const useCategoryMoves = (budget: Budget, categoryId: string | null, month: string): CategoryMove[] => useMovesRead(budget, categoryId, month).lines;
+/** useCategoryMoves, and whether they're in (or can't be read). */
+function useMovesRead(budget: Budget, categoryId: string | null, month: string): { lines: CategoryMove[]; ready: boolean } {
   const language = useLanguage();
   const moves = usePageData<CategoryMovesRead>(
     "category-moves",
@@ -32,10 +34,11 @@ export function useCategoryMoves(budget: Budget, categoryId: string | null, mont
     [budget.moneyMoves, budget.assignments],
   );
   const data = categoryId ? moves.data : undefined;
-  return useMemo(
+  const lines = useMemo(
     () => (data ? moveLines(data, new Map(budget.categories.map((c) => [c.id, c.name]))) : []),
     [data, budget.categories, language],
   );
+  return { lines, ready: !!data || !!moves.error };
 }
 
 /** A category's moves: when, what (where the money came from or went), and the change. */
@@ -82,7 +85,9 @@ export function MovesPopover({
   onClose: () => void;
   onMoveFunds: () => void;
 }) {
-  const lines = useCategoryMoves(budget, categoryId, month);
+  const { lines, ready } = useMovesRead(budget, categoryId, month);
+  // It opens with its moves, as tall as they make it.
+  if (!useOpenWhenReady(ready)) return null;
   return (
     <Popover open onClose={onClose} anchor={anchor} placement="bottom-end" label={t("{name} moves", { name: categoryName })} className="activity-popover moves-popover">
       <div className="activity-head">

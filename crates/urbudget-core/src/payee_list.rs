@@ -109,6 +109,14 @@ fn records<'a>(b: &'a Budget, key: &str) -> impl Iterator<Item = &'a Value> {
     b.extra.get(key).and_then(Value::as_array).into_iter().flatten()
 }
 
+fn on_budget(b: &Budget) -> HashSet<&str> {
+    b.accounts.iter().filter(|a| a.on_budget()).map(|a| a.id.as_str()).collect()
+}
+/// The scheduled transactions.
+fn schedules(b: &Budget) -> Vec<&Value> {
+    records(b, "schedules").map(|s| &s["transaction"]).collect()
+}
+
 #[derive(Default)]
 struct Used<'a> {
     count: usize,
@@ -119,7 +127,7 @@ struct Used<'a> {
 
 /// Every payee, and `payee`'s detail with its latest `recent` transactions.
 pub fn read(b: &Budget, payee: Option<&str>, recent: usize) -> Payees {
-    let on_budget: HashSet<&str> = b.accounts.iter().filter(|a| a.on_budget()).map(|a| a.id.as_str()).collect();
+    let on_budget = on_budget(b);
     let mut order: Vec<&str> = vec![];
     let mut used: HashMap<&str, Used> = HashMap::new();
     for (i, t) in b.transactions.iter().enumerate() {
@@ -175,7 +183,7 @@ pub fn read(b: &Budget, payee: Option<&str>, recent: usize) -> Payees {
     payees.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(|| a.name.cmp(&b.name)));
 
     // Names nothing above lists: in split lines, schedules and payee rules only.
-    let schedules: Vec<&Value> = records(b, "schedules").map(|s| &s["transaction"]).collect();
+    let schedules = schedules(b);
     let lines = b.transactions.iter().flat_map(|t| &t.splits).filter_map(|s| s.extra.get("payee").and_then(Value::as_str));
     let named = schedules.iter().filter_map(|t| t["payee"].as_str()).chain(records(b, "payeeRules").filter_map(|r| r["payee"].as_str()));
     let mut others: Vec<&str> = lines.chain(named).map(str::trim).filter(|n| !n.is_empty() && !used.contains_key(n)).collect();
@@ -183,41 +191,45 @@ pub fn read(b: &Budget, payee: Option<&str>, recent: usize) -> Payees {
     others.dedup();
     payees.extend(others.into_iter().map(|name| PayeeRow { name: name.to_owned(), count: 0, last: None, last_used: None, default_category: None }));
 
-    let detail = payee.map(|name| {
-        let mut matching: Vec<&Transaction> = b.transactions.iter().filter(|t| t.payee == name).collect();
-        let (count, total) = (matching.len(), matching.iter().map(|t| t.amount).sum());
-        domain::sort_newest_first(&mut matching);
-        let (index, lines) = (Index::new(b), Lines::new(b));
-        let recent = matching
-            .iter()
-            .take(recent)
-            .map(|t| {
-                let first = t.splits.first();
-                RecentLine {
-                    transaction_id: t.id.clone(),
-                    date: t.date.clone(),
-                    account_id: t.account_id.clone(),
-                    lines: t.splits.len(),
-                    category_id: first.and_then(|s| s.category_id.clone()).filter(|c| !c.is_empty()),
-                    subcategory_id: match t.splits.as_slice() {
-                        [only] => index.line_child(&lines, t, only).map(|d| d.id.clone()),
-                        _ => None,
-                    },
-                    unassigned: first.is_some_and(|s| unassigned(&on_budget, t, s)),
-                    needs_category: first.is_some_and(|s| ledger::needs_category(b, t, s)),
-                    amount: t.amount,
-                }
-            })
-            .collect();
-        let has_line = |splits: Option<&Vec<Value>>| splits.into_iter().flatten().any(|s| line_payee(s) == Some(name));
-        let usage = Usage {
-            transactions: b.transactions.iter().filter(|t| t.payee == name || t.splits.iter().any(|s| s.extra.get("payee").and_then(Value::as_str) == Some(name))).count(),
-            schedules: schedules.iter().filter(|t| t["payee"].as_str() == Some(name) || has_line(t["splits"].as_array())).count(),
-            rules: records(b, "payeeRules").filter(|r| r["payee"].as_str() == Some(name)).count(),
-        };
-        PayeeDetail { name: name.to_owned(), count, total, recent, usage }
-    });
-    Payees { payees, detail }
+    Payees { payees, detail: payee.map(|name| detail(b, name, recent)) }
+}
+
+/// One payee: its total, its latest `recent` transactions and what renaming it would change.
+pub fn detail(b: &Budget, name: &str, recent: usize) -> PayeeDetail {
+    let on_budget = on_budget(b);
+    let schedules = schedules(b);
+    let mut matching: Vec<&Transaction> = b.transactions.iter().filter(|t| t.payee == name).collect();
+    let (count, total) = (matching.len(), matching.iter().map(|t| t.amount).sum());
+    domain::sort_newest_first(&mut matching);
+    let (index, lines) = (Index::new(b), Lines::new(b));
+    let recent = matching
+        .iter()
+        .take(recent)
+        .map(|t| {
+            let first = t.splits.first();
+            RecentLine {
+                transaction_id: t.id.clone(),
+                date: t.date.clone(),
+                account_id: t.account_id.clone(),
+                lines: t.splits.len(),
+                category_id: first.and_then(|s| s.category_id.clone()).filter(|c| !c.is_empty()),
+                subcategory_id: match t.splits.as_slice() {
+                    [only] => index.line_child(&lines, t, only).map(|d| d.id.clone()),
+                    _ => None,
+                },
+                unassigned: first.is_some_and(|s| unassigned(&on_budget, t, s)),
+                needs_category: first.is_some_and(|s| ledger::needs_category(b, t, s)),
+                amount: t.amount,
+            }
+        })
+        .collect();
+    let has_line = |splits: Option<&Vec<Value>>| splits.into_iter().flatten().any(|s| line_payee(s) == Some(name));
+    let usage = Usage {
+        transactions: b.transactions.iter().filter(|t| t.payee == name || t.splits.iter().any(|s| s.extra.get("payee").and_then(Value::as_str) == Some(name))).count(),
+        schedules: schedules.iter().filter(|t| t["payee"].as_str() == Some(name) || has_line(t["splits"].as_array())).count(),
+        rules: records(b, "payeeRules").filter(|r| r["payee"].as_str() == Some(name)).count(),
+    };
+    PayeeDetail { name: name.to_owned(), count, total, recent, usage }
 }
 
 #[cfg(test)]
@@ -380,5 +392,8 @@ mod tests {
         assert_eq!(one["detail"]["recent"], json!([{"transactionId": "2", "date": "2026-10-02", "accountId": "cash", "lines": 1, "categoryId": "food",
             "subcategoryId": null, "unassigned": false, "needsCategory": false, "amount": -100}]));
         assert_eq!(one["detail"]["usage"], json!({"transactions": 2, "schedules": 0, "rules": 0}));
+        // Without the list, for a page that has it: the same detail.
+        let alone = crate::commands::read(&b, "payees", &json!({"payee": "Shop", "recent": 1, "list": false})).unwrap();
+        assert_eq!(alone, json!({"payees": [], "detail": one["detail"]}));
     }
 }

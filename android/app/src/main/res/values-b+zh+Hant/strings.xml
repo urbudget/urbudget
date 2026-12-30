@@ -4283,4 +4283,6 @@
     <string name="bank_reverse_signs">消費匯入為資金流入</string>
     <string name="category_usage_savings_goals">儲蓄目標</string>
     <string name="account_type_term_deposit_one">定期存款</string>
+    <string name="section_accrued_income">應計收入</string>
+    <string name="section_broker_cash">券商現金</string>
 </resources>

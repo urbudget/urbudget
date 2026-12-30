@@ -4523,4 +4523,6 @@
     <string name="bank_reverse_signs">Harcamalar gelen para olarak gelir</string>
     <string name="category_usage_savings_goals">Birikim hedefleri</string>
     <string name="account_type_term_deposit_one">Vadeli mevduat</string>
+    <string name="section_accrued_income">Tahakkuk eden gelir</string>
+    <string name="section_broker_cash">Aracı kurumdaki nakit</string>
 </resources>

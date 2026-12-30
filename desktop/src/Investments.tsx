@@ -31,7 +31,8 @@ import type { Tile } from "./reports/shared";
 import { id, today, type Account, type Budget, type Holdings, type HoldingsPage } from "./types";
 import type { Saved, Transform } from "./useBudget";
 import { workflow } from "./steps";
-import { BusyLabel, BusySpinner, Placeholder, SlowSpinner, Tabs, useKeptRoom, usePageData, useToast } from "./ui";
+import { useLasted } from "./useSteady";
+import { BusyLabel, BusySpinner, CardRoom, SLOW_MS, Placeholder, SlowSpinner, Steady, Tabs, useKeptRoom, usePageData, useToast, warmPage, type WarmOptions } from "./ui";
 import { daysAgo } from "./BankSync";
 import { monthNames, t, tc, tn } from "./i18n";
 import "./import.css";
@@ -165,6 +166,15 @@ function Deposits({
  */
 const useIbkrConnection = (on: boolean) => usePageData<IbkrStatus>("ibkrStatus", "", on ? () => ibkr.status() : null, [], { service: true });
 
+/** Whether Interactive Brokers' part of Settings › Import can show: its connection, and its accounts, are read or can't be. */
+export function useIbkrReady(budget: Budget, on: boolean) {
+  const connection = useIbkrConnection(on);
+  const statement = useIbkrStatement(budget, on && !!connection.data?.accounts.length);
+  return !on || !!connection.error || (!!connection.data && (!connection.data.accounts.length || !!statement.data || !!statement.error));
+}
+const useIbkrStatement = (budget: Budget, on: boolean) =>
+  usePageData<IbkrReview>("ibkrReviewAll", "", on ? () => ibkr.review(budget) : null, [budget.accounts, budget.investments], { service: true });
+
 /** Interactive Brokers' part of Settings › Import › Investments: connect it and choose the account each of its accounts fills. */
 export function IbkrSettings({ budget, transform, saved }: { budget: Budget; transform: Transform; saved: Saved }) {
   const toast = useToast();
@@ -178,7 +188,7 @@ export function IbkrSettings({ budget, transform, saved }: { budget: Budget; tra
   const view = useAccountView(budget);
   const status = connection.data ?? null;
   const connected = !!status?.accounts.length;
-  const statement = usePageData<IbkrReview>("ibkrReviewAll", "", connected ? () => ibkr.review(budget) : null, [budget.accounts, budget.investments], { service: true });
+  const statement = useIbkrStatement(budget, connected);
   const review = connected ? (statement.data ?? null) : null;
   const setReview = (next: IbkrReview | null) => next && statement.set(next);
   const problem = connection.error ?? statement.error;
@@ -976,19 +986,19 @@ type Period = (typeof PERIODS)[number];
  * view; another account's never shows. `on` false asks for nothing.
  */
 function useHoldingsPage(budget: Budget, accountId: string, on: boolean) {
-  return usePageData<HoldingsPage>(
-    "holdingsPage",
-    accountId,
-    on
-      ? async (signal) => {
-          const data = await api.investmentPage(budget, accountId, signal);
-          if (!data) throw new Error(t("No holdings for this account."));
-          return data;
-        }
-      : null,
-    [budget],
-  );
+  return usePageData<HoldingsPage>("holdingsPage", accountId, on ? readHoldings(budget, accountId) : null, [budget]);
 }
+const readHoldings = (budget: Budget, accountId: string) => async (signal: AbortSignal) => {
+  const data = await api.investmentPage(budget, accountId, signal);
+  if (!data) throw new Error(t("No holdings for this account."));
+  return data;
+};
+/** Works the investment accounts' pages out ahead (the App shell), the first few. */
+export const warmHoldings = (budget: Budget, options?: WarmOptions) =>
+  budget.accounts
+    .filter((a) => !a.archived && holdingsOf(budget, a.id))
+    .slice(0, 8)
+    .map((a) => warmPage("holdingsPage", a.id, readHoldings(budget, a.id), [budget], options));
 
 /**
  * What an investment account holds and how it's doing, over its register: the gain and return
@@ -1080,6 +1090,10 @@ export function HoldingsHeader({
   );
   const status = connection.data ?? null;
   const review = reviewed.data ?? undefined;
+  // What it has to review is said over the chart: the page comes with it, unless that takes long.
+  const told = !ibkrHeld || ((!!status || !!connection.error) && (reviewed.data !== undefined || !!reviewed.error));
+  const late = useLasted(!told, SLOW_MS);
+  const whole = useRef("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [reviewing, setReviewing] = useState(false);
@@ -1106,7 +1120,7 @@ export function HoldingsHeader({
   }, [account.id]);
   const page = useHoldingsPage(budget, account.id, !!held);
   // Another account's figures can't stand in while this one's are read: the room is kept.
-  const room = useKeptRoom<HTMLElement>(!page.data && !page.error);
+  const room = useKeptRoom<HTMLElement>((!page.data || whole.current !== account.id) && !page.error);
   const fromFile = async () => {
     const file = await pickPositionsFile();
     if (file) setSetup({ file });
@@ -1272,25 +1286,27 @@ export function HoldingsHeader({
     </>
   );
   // The engine's figures for the page, read when the account or the budget changes.
-  const p = page.data;
+  if (page.data && (told || late)) whole.current = account.id;
+  const p = whole.current === account.id ? page.data : undefined;
   // Figures of the budget before an edit, while they're read again or after that failed.
   const heldFigures = !page.current;
   if (!p)
     return (
       <section className="holdings-view" aria-label={t("Holdings")} ref={room.ref} style={room.style}>
         {bar}
-        <div className="holdings-card">
-          {page.error ? (
+        {page.error ? (
+          <div className="holdings-card">
             <p className="form-error" role="alert">
               {page.error}{" "}
               <button className="link-button" onClick={page.reload}>
                 {t("Try again")}
               </button>
             </p>
-          ) : (
-            <Placeholder height={240} />
-          )}
-        </div>
+          </div>
+        ) : (
+          // The page as it opens: its chart's card, then what's held.
+          <Steady waiting room={<div className="holdings-view with-side" aria-hidden><CardRoom height={470} /><div className="holdings-holds"><CardRoom height={560} /></div><div className="holdings-side"><CardRoom height={300} /></div></div>}>{null}</Steady>
+        )}
         {after}
       </section>
     );

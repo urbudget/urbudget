@@ -11,8 +11,7 @@ import { api } from "./bridge";
 import { errorText, shiftMonth } from "./format";
 import { Modal } from "./forms";
 import { list, t, tn } from "./i18n";
-import { BudgetCalendar } from "./plan/BudgetCalendar";
-import { Tick } from "./plan/Tick";
+import { BudgetCalendar, CalendarRoom } from "./plan/BudgetCalendar";
 import { CategoryPlan } from "./plan/CategoryPlan";
 import { workflow } from "./steps";
 import type { Transform } from "./useBudget";
@@ -20,7 +19,7 @@ import { MAX_MONTHS, canPlan, coverAll, drafted, firstMonth, monthsBetween, pres
 import { today, type Budget } from "./types";
 import type { CategorySummary } from "./CategoryRow";
 import { editorCategory } from "./targetChanges";
-import { MonthInput, Placeholder, useBack } from "./ui";
+import { MonthInput, Placeholder, Steady, useBack } from "./ui";
 import "./planner.css";
 
 export { cellState } from "./plan/model";
@@ -66,7 +65,7 @@ export function Planner({
   // How later months count everyday spending: as targets ask, or as recent months went. One choice
   // for the calendar and every category's plan.
   const [spending, setSpending] = useState<Spending>("targets");
-  const { saved, preview, held } = usePlans(budget, day, from, to, drafts, trial ? JSON.stringify(trial) : undefined, spending);
+  const { saved, preview, shown: plans, switching } = usePlans(budget, day, from, to, drafts, trial ? JSON.stringify(trial) : undefined, spending);
   // Expected income, changed from the calendar: saved at once as one step with one Undo, as the
   // Budget page's is; the changes not applied yet stay as they are.
   const saveIncome = async (actions: Record<string, unknown>[]) => void (await transform(actions.map(workflow)));
@@ -155,7 +154,7 @@ export function Planner({
     setPreset("custom");
     setPeriod(([begin]) => [m < begin || monthsBetween(begin, m) >= MAX_MONTHS ? shiftMonth(m, -Math.min(MAX_MONTHS - 1, Math.max(0, monthsBetween(begin, m)))) : begin, m]);
   };
-  const shown = preview ? (preview.data ?? held ?? saved.data) : saved.data;
+  const shown = plans?.plan;
   const fresh = preview ? preview.current && !!preview.data : saved.current;
   // Takes away the changes from `froms` (a change for some months only goes with the one that puts
   // the target back, model.ts changeEntries): one made here goes with the whole step it was made in,
@@ -298,48 +297,49 @@ export function Planner({
             {error}
           </p>
         )}
-        {!shown || !saved.data ? (
-          <Placeholder height={240} />
+        {!plans ? (
+          !saved.error && <Steady waiting room={category ? <Placeholder height={240} /> : <CalendarRoom budget={budget} months={spanMonths(from, to)} current={current} />}>{null}</Steady>
         ) : (
           <div
             key={category?.id ?? "calendar"}
-            inert={(!fresh && !trial) || busy}
-            className={`planner-body${fresh || trial ? "" : " planner-held"}`}
+            // Other months being read: the last ones, not to be pressed, but the switch just pressed keeps the keyboard.
+            inert={(!fresh && !trial && !switching) || busy}
+            className={`planner-body${switching ? " steady" : fresh || trial ? "" : " planner-held"}`}
             aria-busy={!fresh}
           >
-            {category ? (
-              <CategoryPlan
-                key={category.id}
-                budget={editorBudget}
-                category={category}
-                saved={saved.data}
-                preview={preview ? shown : null}
-                drafts={committed}
-                month={focus.month}
-                trying={trying}
-                spending={spending}
-                onSpending={setSpending}
-                onDraft={(batch) => {
-                  setTrial(null);
-                  setSteps((now) => [...now, batch]);
-                }}
-                onDrop={(match) => setSteps((now) => now.map((s) => s.filter((d) => !match(d))).filter((s) => s.length))}
-              />
-            ) : (
-              <BudgetCalendar
-                budget={editorBudget}
-                plan={shown}
-                saved={preview ? saved.data : null}
-                drafts={committed}
-                trying={trying}
-                spending={spending}
-                onSpending={setSpending}
-                onIncome={saveIncome}
-                onCover={cover}
-                onMonth={(month) => onFocus({ month })}
-                onCategory={(categoryId, month) => onFocus({ categoryId, month, origin: "calendar" })}
-              />
-            )}
+              {category ? (
+                <CategoryPlan
+                  key={category.id}
+                  budget={editorBudget}
+                  category={category}
+                  saved={plans.saved}
+                  preview={preview ? plans.plan : null}
+                  drafts={committed}
+                  month={focus.month}
+                  trying={trying}
+                  spending={spending}
+                  onSpending={setSpending}
+                  onDraft={(batch) => {
+                    setTrial(null);
+                    setSteps((now) => [...now, batch]);
+                  }}
+                  onDrop={(match) => setSteps((now) => now.map((s) => s.filter((d) => !match(d))).filter((s) => s.length))}
+                />
+              ) : (
+                <BudgetCalendar
+                  budget={editorBudget}
+                  plan={plans.plan}
+                  saved={preview ? plans.saved : null}
+                  drafts={committed}
+                  trying={trying}
+                  spending={spending}
+                  onSpending={setSpending}
+                  onIncome={saveIncome}
+                  onCover={cover}
+                  onMonth={(month) => onFocus({ month })}
+                  onCategory={(categoryId, month) => onFocus({ categoryId, month, origin: "calendar" })}
+                />
+              )}
           </div>
         )}
       </div>
@@ -349,7 +349,7 @@ export function Planner({
             <div className="draft-words">
               <strong>
                 <i className="draft-mark" aria-hidden />
-                <Tick text={tn(steps.length, "{count} change not applied yet", "{count} changes not applied yet")} />
+                {tn(steps.length, "{count} change not applied yet", "{count} changes not applied yet")}
               </strong>
               <span>{t("For {names}. The calendar and each category's plan show them.", { names: list(names) })}</span>
               {(preview?.error || error) && (

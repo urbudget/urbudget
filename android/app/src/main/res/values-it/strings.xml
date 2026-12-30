@@ -4568,4 +4568,6 @@
     <string name="bank_reverse_signs">Gli acquisti arrivano come entrate</string>
     <string name="category_usage_savings_goals">Obiettivi di risparmio</string>
     <string name="account_type_term_deposit_one">Deposito vincolato</string>
+    <string name="section_accrued_income">Proventi maturati</string>
+    <string name="section_broker_cash">Liquidità presso il broker</string>
 </resources>

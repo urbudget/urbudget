@@ -8,7 +8,7 @@ import type { Upcoming } from "./Register";
 import { api } from "./bridge";
 import { t, tn } from "./i18n";
 import { usePref } from "./prefs";
-import { useFlip } from "./ui";
+import { useFlip, useOpenWhenReady } from "./ui";
 import { usePageData } from "./ui/page";
 import { takeScheduleFocus } from "./search/requests";
 
@@ -55,7 +55,14 @@ export function useScheduledFigures(budget: Budget, accountId: string): Schedule
  * 30 days, every schedule soonest first with paused ones after, and a way to add one. Each opens
  * in the schedule editor; the buttons on it enter, skip, pause or delete it.
  */
-export function SchedulesModal({
+export function SchedulesModal({ ready = true, ...list }: Parameters<typeof SchedulesList>[0] & {
+  /** What's in it is read: it opens then, as tall as it will be, rather than growing on screen. */
+  ready?: boolean;
+}) {
+  return useOpenWhenReady(ready) ? <SchedulesList {...list} /> : null;
+}
+
+function SchedulesList({
   title,
   items,
   figures,

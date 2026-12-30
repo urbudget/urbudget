@@ -117,6 +117,56 @@ it("drops obsolete queued reads without dispatching them or dropping a later edi
   expect(invoke.mock.calls.map(([command]) => command)).toEqual(["load_budget", "busy_read", "edit_budget"]);
 });
 
+it("answers the engine's reads side by side, with an edit alone between those before and after it", async () => {
+  const { api, engineRead } = await import("./bridge");
+  await api.load();
+  const answers = new Map<string, ReturnType<typeof deferred<unknown>>>();
+  const asked: string[] = [];
+  invoke.mockImplementation(async (command: string, params: { method?: string }) => {
+    const name = params.method ?? command;
+    asked.push(name);
+    if (name === "edit_budget") return edited({ name: "Edited" });
+    const answer = deferred<unknown>();
+    answers.set(name, answer);
+    return answer.promise;
+  });
+  const settle = () => new Promise((done) => setTimeout(done));
+  const first = ["one", "two", "three", "four", "five"].map((name) => engineRead(budget, name));
+  await settle();
+  // A few at once; the fifth goes when one of them is back.
+  expect(asked).toEqual(["one", "two", "three", "four"]);
+  answers.get("two")!.resolve("second");
+  expect(await first[1]).toBe("second");
+  await settle();
+  expect(asked).toEqual(["one", "two", "three", "four", "five"]);
+  // An edit waits for all of them, and a read asked for after it reads the budget it makes.
+  const save = api.editBudget(budget, at, [{ patch: { name: "Edited" } }]);
+  const after = engineRead(budget, "after");
+  for (const name of ["one", "three", "four"]) answers.get(name)!.resolve(null);
+  await settle();
+  expect(asked).not.toContain("edit_budget");
+  answers.get("five")!.resolve(null);
+  await save;
+  await settle();
+  expect(asked.slice(5)).toEqual(["edit_budget", "after"]);
+  expect(invoke).toHaveBeenLastCalledWith("query_budget", { method: "after", params: {}, patch: { name: "Queue" } });
+  answers.get("after")!.resolve(null);
+  await after;
+});
+
+it("loads the budget once for reads asked for together, and goes on after one that fails", async () => {
+  const { engineRead } = await import("./bridge");
+  invoke.mockImplementation(async (command: string, params: { method?: string }) => {
+    if (command === "load_budget") return { budget };
+    if (params.method === "bad") throw new Error("No");
+    return params.method;
+  });
+  const replies = await Promise.allSettled(["a", "bad", "b"].map((name) => engineRead(budget, name)));
+  expect(replies.map((r) => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
+  expect(invoke.mock.calls.filter(([command]) => command === "load_budget")).toHaveLength(1);
+  expect(await engineRead(budget, "later")).toBe("later");
+});
+
 it("waits for an aborted running read before dispatching a later edit", async () => {
   const { api, read } = await import("./bridge");
   await api.load();

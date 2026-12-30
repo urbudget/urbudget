@@ -12,7 +12,8 @@ export function Tabs<T extends string>({
   label,
   className = "",
 }: {
-  tabs: { id: T; label: ReactNode; count?: number }[];
+  /** `count`: how many it has beside its label; null while that's being read, with room kept for it. */
+  tabs: { id: T; label: ReactNode; count?: number | null }[];
   value: T;
   onChange: (id: T) => void;
   label: string;
@@ -83,7 +84,7 @@ export function Tabs<T extends string>({
           onClick={() => onChange(t.id)}
         >
           {t.label}
-          {t.count !== undefined && <small>{t.count}</small>}
+          {t.count === null ? <small aria-hidden>{"\u2007\u2007\u2007"}</small> : t.count !== undefined && <small>{t.count}</small>}
         </button>
       ))}
     </div>

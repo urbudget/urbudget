@@ -67,6 +67,21 @@ export const scheduleOf = (p: RepeatingPayment): ScheduleStart => ({
   },
 });
 
+const useRepeating = (budget: Budget, dismissed: string[], on = true) =>
+  usePageData<{ found: RepeatingPayment[] }>(
+    "repeatingPayments",
+    today(),
+    on ? (signal) => api.engineRead(budget, "repeatingPayments", { today: today(), dismissed }, signal) : null,
+    [budget, dismissed.join("\n")],
+  );
+/** Whether RepeatingPayments would show all it has: they're read, or can't be. What opens with them waits for it. */
+export function useRepeatingReady(budget: Budget, on: boolean): boolean {
+  const budgetId = useGuideActions().budgetId ?? "";
+  const dismissed = useMemo(() => hiddenIn(budgetId), [budgetId, on]);
+  const read = useRepeating(budget, dismissed, on);
+  return !!read.data || !!read.error;
+}
+
 /**
  * Payments that repeat in the register and aren't scheduled yet, under the schedules that are:
  * Schedule opens the schedule form filled in, Not now hides one. With none, nothing shows. Once
@@ -76,13 +91,7 @@ export function RepeatingPayments({ budget, accountId, onSchedule }: { budget: B
   const budgetId = useGuideActions().budgetId ?? "";
   const [{ of, hidden }, setHidden] = useState(() => ({ of: budgetId, hidden: hiddenIn(budgetId) }));
   if (of !== budgetId) setHidden({ of: budgetId, hidden: hiddenIn(budgetId) });
-  const day = today();
-  const read = usePageData<{ found: RepeatingPayment[] }>(
-    "repeatingPayments",
-    day,
-    (signal) => api.engineRead(budget, "repeatingPayments", { today: day, dismissed: hidden }, signal),
-    [budget, hidden],
-  ).data;
+  const read = useRepeating(budget, hidden).data;
   const found = useMemo(
     () => (read?.found ?? []).filter((p) => !hidden.includes(p.key) && (!accountId || p.accountId === accountId)),
     [read, hidden, accountId],

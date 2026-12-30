@@ -13,5 +13,5 @@ set -euo pipefail
 node scripts/screenshots/capture-ios.mjs --device all --langs all "$@"
 
 node scripts/screenshots/compose.mjs \
-  --device ios-iphone-69,ios-iphone-duo-outer,ios-iphone-duo-inner,ios-iphone-duo-inner-landscape,ios-ipad-13,ios-ipad-13-landscape,appstore-event-card,appstore-event-detail,appstore-promo-wide \
+  --device ios-iphone-69,ios-iphone-63,ios-iphone-duo-outer,ios-iphone-duo-inner,ios-iphone-duo-inner-landscape,ios-ipad-13,ios-ipad-13-landscape,appstore-event-card,appstore-event-detail,appstore-promo-wide \
   --langs all

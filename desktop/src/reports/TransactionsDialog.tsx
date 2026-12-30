@@ -3,7 +3,7 @@ import { ArrowRight, Download } from "lucide-react";
 import { Modal } from "../forms";
 import { formatDate, money } from "../format";
 import { engineRead } from "../bridge";
-import { usePageData } from "../ui";
+import { Steady, useOpenWhenReady, usePageData } from "../ui";
 import { subcategoryIndex, subcategoryName, subcategoryPath, type SubcategorySelector } from "../categories";
 import { SubcategoryRows, useExportSubcategories, type SubcategoryBreakdown, type SubcategoryRequest } from "./subcategoryBreakdown";
 import { TransactionLines, type ActivityLine } from "../TransactionLines";
@@ -194,6 +194,9 @@ export function TransactionsDialog({
   const lines = useMemo(() => (figures ? engineLines(budget, figures.items, !!query.income) : null), [budget, figures, query.income, language]);
   const error = params ? drill.error : undefined;
   const reload = drill.reload;
+  // It opens with its figures, and another subcategory's take the last one's place in one step.
+  const waiting = !figures && !error;
+  if (!useOpenWhenReady(!waiting)) return null;
   return (
     <Modal title={title} close={onClose} wide>
       <div className="txn-dialog">
@@ -201,6 +204,7 @@ export function TransactionsDialog({
           {query.from === query.to ? formatDate(query.from) : `${formatDate(query.from)} – ${formatDate(query.to)}`}
           {query.accountIds?.size ? ` · ${t("chosen accounts")}` : ""}
         </p>
+        <Steady waiting={waiting}>
         <dl className="txn-dialog-figures">
           <div>
             <dt>{query.income ? t("Received") : t("Spent")}</dt>
@@ -215,6 +219,7 @@ export function TransactionsDialog({
             <dd>{figures?.average != null ? money(figures.average, { symbol: true }) : "—"}</dd>
           </div>
         </dl>
+        </Steady>
         {breakdown && (
           <SubcategoryRows
             data={rows.data}
@@ -225,6 +230,7 @@ export function TransactionsDialog({
             onRetry={rows.reload}
           />
         )}
+        <Steady waiting={waiting}>
         {error && !lines ? (
           <p className="form-error" role="alert">
             {error}{" "}
@@ -235,6 +241,7 @@ export function TransactionsDialog({
         ) : (
           <p className="muted activity-empty">{t("No transactions.")}</p>
         )}
+        </Steady>
         <div className="modal-actions">
           {breakdown && (
             // The rows chosen: all of them, or the one selected.

@@ -5,7 +5,7 @@
  * (loan_writes.rs) with brief 01's review. Nothing here works a figure out itself.
  */
 import { api } from "./bridge";
-import { usePageData } from "./ui";
+import { useMeanwhile, usePageData } from "./ui";
 import { formatDate, money, monthName } from "./format";
 import { today, type Budget, type LoanProjection, type LoanTerms, type Transaction } from "./types";
 import { msg, t, tc } from "./i18n";
@@ -171,7 +171,8 @@ export const planOf = (b: Pick<Budget, "loans">, accountId: string) => loanEntry
  * The loan's quote for today, from the draft: the same for every screen that shows it. `scenario`
  * tries changes without saving them; `plan` previews a plan being set up. Kept per loan and
  * question (ui/page.tsx), and read again whenever the budget changes. `typed`, what's typed for
- * the scenario or plan, makes a changed one wait for typing to pause.
+ * the scenario or plan, makes a changed one wait for typing to pause; `shown` is the last one read
+ * meanwhile, so its figures change where they stand rather than come and go at every key.
  */
 export function useLoanSchedule(budget: Budget, accountId: string, on: boolean, ask: { scenario?: Scenario; plan?: PayoffPlan | null } = {}, typed?: string) {
   const asOfDate = today();
@@ -183,7 +184,8 @@ export function useLoanSchedule(budget: Budget, accountId: string, on: boolean, 
     [budget, asOfDate],
     { typed },
   );
-  return { read: page.current && !page.error ? page.data : undefined, error: on ? (page.error ?? "") : "", stale: page.data };
+  const shown = useMeanwhile(page, `${accountId}:${on}`);
+  return { read: page.current && !page.error ? page.data : undefined, shown: on && !page.error ? shown : undefined, error: on ? (page.error ?? "") : "", stale: page.data };
 }
 
 /**

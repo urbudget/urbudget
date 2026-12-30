@@ -7,44 +7,27 @@
 import {
   ArrowRight,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   CircleCheck,
   MoonStar,
   TriangleAlert,
-  X,
 } from "lucide-react";
 import {
   Fragment,
-  useEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { orderedGroups } from "../categories";
-import { compactApart, compactMoney } from "../charts/scale";
-import { monthName, formatDate } from "../format";
+import { shortApart, shortMoney } from "../charts/scale";
+import { monthName } from "../format";
 import { getDirection, t, tn } from "../i18n";
-import {
-  forecastKey,
-  forecastView,
-  readForecast,
-  type ForecastData,
-} from "../reports/Forecast";
-import { lastDay } from "../reports/shared";
 import { ordinaryTarget } from "../targetChanges";
-import { today, type Budget, type Category } from "../types";
-import {
-  Placeholder,
-  Tabs,
-  useFirstWeekday,
-  usePageData,
-  weekdayShort,
-} from "../ui";
+import type { Budget, Category } from "../types";
+import { Bar, Tabs } from "../ui";
 import { useMoney } from "../ui/privacy";
 import { IncomeEditor } from "./IncomeEditor";
 import {
@@ -56,7 +39,6 @@ import {
   drafted,
   rowOf,
   targetStart,
-  draftSteps,
   type Cell,
   type Draft,
   type Plan,
@@ -70,7 +52,7 @@ import { SpendingSwitch } from "./Recent";
 import { sameSpan, useSpans } from "./spans";
 import { useMonthsBox } from "./monthsBox";
 import { TargetEditor } from "./TargetEditor";
-import { Tick } from "./Tick";
+import { MonthDays } from "./MonthDays";
 
 type Show = "status" | "available" | "assigned" | "spending" | "target";
 type Only = "all" | "targets" | "attention";
@@ -106,10 +88,6 @@ const changed = (a: Row | undefined, b: Row | undefined) =>
   (a.available !== b.available ||
     a.assigned !== b.assigned ||
     a.monthTarget !== b.monthTarget);
-/** The day view's columns for its figures: so none is left alone on a row, and no more than four. */
-export const figureColumns = (count: number) =>
-  count <= 2 ? 2 : count === 4 || count === 7 || count === 8 ? 4 : 3;
-
 /** A change tried live and its ways out (Planner): what TargetEditor needs from the page. */
 export type Trying = {
   trial: Draft[] | null;
@@ -130,6 +108,53 @@ const cellOf = (root: ParentNode | null, categoryId: string, i: number) =>
       `[data-cell][data-i="${i}"]`,
     ) ?? []),
   ].find((el) => el.dataset.cat === categoryId) ?? null;
+
+/** The calendar before its months are in: its own rows and columns, with nothing in the squares yet. */
+export function CalendarRoom({ budget, months, current }: { budget: Budget; months: string[]; current: string }) {
+  const [box, tall] = useMonthsBox();
+  const at = (m: string) => `${m === current ? "now" : ""}${m.endsWith("-01") ? " year" : ""}`;
+  const row = (key: string, name: ReactNode, className?: string, cell?: ReactNode) => (
+    <tr key={key} className={className}>
+      <th className="plan-name">{name}</th>
+      {months.map((m) => <td key={m} className={at(m)}>{cell}</td>)}
+    </tr>
+  );
+  return (
+    <div className="planner-body calendar-room" aria-hidden>
+      <div className="calendar-controls">
+        {[330, 250].map((width) => (
+          <div key={width} className="calendar-control">
+            <span className="calendar-control-label"><Bar width={96} /></span>
+            <span className="calendar-room-switch" style={{ width }} />
+          </div>
+        ))}
+      </div>
+      <div className="calendar-outlook"><Bar width={280} /></div>
+      <p className="plan-hint calendar-how"><Bar width="60%" /></p>
+      <div ref={box} className={`calendar-scroll limited${tall ? " tall" : ""}`}>
+        <table className="plan-calendar with-figures">
+          <thead>
+            <tr>
+              <th className="plan-name" />
+              {months.map((m) => <th key={m} className={at(m)}><span className="plan-month">{monthName(m, "short")}</span></th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {orderedGroups(budget, { hidden: false }).filter((g) => g.categories.length).map((g) => (
+              <Fragment key={g.name}>
+                {row(g.name, <span className="group-toggle"><span>{g.name}</span><ChevronDown size={14} aria-hidden /></span>, "plan-group")}
+                {g.categories.map((c) => row(c.id, <span className="plan-name-text">{c.name}</span>, undefined, <span className="plan-cell blank" />))}
+              </Fragment>
+            ))}
+          </tbody>
+          <tfoot>
+            {[t("Targets"), t("Assigned"), t("Spending"), t("Income"), t("Unassigned")].map((label) => row(label, label))}
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 export function BudgetCalendar({
   budget,
@@ -165,6 +190,9 @@ export function BudgetCalendar({
   onCategory: (categoryId: string, month: string | undefined) => void;
 }) {
   const money = useMoney();
+  /** A figure in full, in the tooltip of the short one in its square; `was`, before the changes. */
+  const inFull = (value: number, was: number | null) =>
+    was === null ? money(value) : t("{amount}, was {was}", { amount: money(value), was: money(was) });
   const [scroller, tall] = useMonthsBox();
   const [show, setShow] = useState<Show>("target");
   const [only, setOnly] = useState<Only>("all");
@@ -586,7 +614,7 @@ export function BudgetCalendar({
                 </tr>
               </thead>
               <tbody>
-                {groups.map((g, gi) => {
+                {groups.map((g) => {
                   const closed = folded.has(g.name);
                   // In Spending, a group's total leaves out cards' payment categories, as the month's does.
                   const counted =
@@ -595,10 +623,7 @@ export function BudgetCalendar({
                       : g.categories;
                   return (
                     <Fragment key={g.name}>
-                      <tr
-                        className="plan-group"
-                        style={{ "--i": Math.min(gi * 3, 24) } as CSSProperties}
-                      >
+                      <tr className="plan-group">
                         <th scope="rowgroup" className="plan-name">
                           <button
                             className="group-toggle"
@@ -649,6 +674,7 @@ export function BudgetCalendar({
                             <td
                               key={m.month}
                               className={`${cols(m)}${show === "status" ? "" : " num"}${moved ? " drafted" : ""}`}
+                              title={!any || show === "status" ? undefined : inFull(value, moved ? wasValue : null)}
                             >
                               {!any ? null : show === "status" ? (
                                 <span
@@ -656,21 +682,16 @@ export function BudgetCalendar({
                                   title={cellWords(worst, m.planned)}
                                 />
                               ) : (
-                                <Tick
-                                  className="group-total"
-                                  text={
-                                    moved
-                                      ? compactApart(value, wasValue)
-                                      : compactMoney(value)
-                                  }
-                                />
+                                <span className="group-total">
+                                  {moved ? shortApart(value, wasValue) : shortMoney(value)}
+                                </span>
                               )}
                             </td>
                           );
                         })}
                       </tr>
                       {!closed &&
-                        g.categories.map((c, ci) => {
+                        g.categories.map((c) => {
                           const card = cards.has(c.id);
                           return (
                             <tr
@@ -679,11 +700,6 @@ export function BudgetCalendar({
                                 editing?.span.categoryId === c.id
                                   ? "editing"
                                   : undefined
-                              }
-                              style={
-                                {
-                                  "--i": Math.min(gi * 3 + ci + 1, 24),
-                                } as CSSProperties
                               }
                             >
                               <th scope="row" className="plan-name">
@@ -764,13 +780,8 @@ export function BudgetCalendar({
                                       className={`plan-cell ${cell}${m.planned ? " planned" : ""}${moved ? " drafted" : ""}${show === "status" ? "" : " figure"}${marked ? " marked" : ""}`}
                                       aria-label={label}
                                       title={
-                                        moved &&
-                                        show !== "status" &&
-                                        wasValue !== null
-                                          ? t("{amount}, was {was}", {
-                                              amount: money(value),
-                                              was: money(wasValue),
-                                            })
+                                        row && show !== "status" && (moved || cell !== "none" || value !== 0)
+                                          ? inFull(value, moved ? wasValue : null)
                                           : undefined
                                       }
                                       aria-haspopup="dialog"
@@ -794,13 +805,7 @@ export function BudgetCalendar({
                                         // Nothing asked: a dash, and a plus under the pointer where one can be added.
                                         <span className={`cell-nothing${m.month >= current && canPlan(c) ? " adds" : ""}`} aria-hidden />
                                       ) : show !== "status" && row ? (
-                                        <Tick
-                                          text={
-                                            moved && wasValue !== null
-                                              ? compactApart(value, wasValue)
-                                              : compactMoney(value)
-                                          }
-                                        />
+                                        moved && wasValue !== null ? shortApart(value, wasValue) : shortMoney(value)
                                       ) : null}
                                     </button>
                                   </td>
@@ -824,25 +829,14 @@ export function BudgetCalendar({
                       const was = f.was?.(i) ?? null;
                       const moved = was !== null && v !== null && was !== v;
                       const figure =
-                        v === null ? (
-                          "—"
-                        ) : (
-                          <Tick
-                            text={
-                              moved ? compactApart(v, was) : compactMoney(v)
-                            }
-                          />
-                        );
+                        v === null ? "—" : moved ? shortApart(v, was) : shortMoney(v);
                       // The current month's income is what's come in so far; its expected income, said
                       // here, is the budget's figure, changed from this cell as a later month's is.
                       const title =
                         v === null
                           ? undefined
                           : moved
-                            ? t("{amount}, was {was}", {
-                                amount: money(v),
-                                was: money(was),
-                              })
+                            ? inFull(v, was)
                             : f.income &&
                                 m.month === current &&
                                 m.expectedIncome != null
@@ -961,6 +955,7 @@ export function BudgetCalendar({
           onIncome={
             onIncome && ((anchor) => setIncomeAt({ month: current, anchor }))
           }
+          onCategory={onCategory}
         />
       )}
       {incomeAt && onIncome && (
@@ -985,7 +980,6 @@ export function BudgetCalendar({
           current={current}
           before={editing.before}
           plan={plan}
-          working={trying.working}
           onTrial={trying.onTrial}
           onKeep={(instead) => close(true, instead)}
           onCancel={() => close(false)}
@@ -1080,373 +1074,5 @@ function Outlook({
         </button>
       )}
     </div>
-  );
-}
-
-/**
- * A month day by day, in the Forecast's words: what came in and went out through today (today's
- * entries too: the Forecast starts after today), and from today what the Forecast expects, with
- * the balance each day. Its figures add up: the balance at the start, known money in less known
- * money out, what the plan adds (bills and income on their dates, expected income less everyday
- * spending spread over the days), make the balance at the end. With changes not applied yet it's
- * of the budget with them, as the rest of the calendar is.
- *
- * With nothing expected to come in by the month's end (no expected income, none in the last months
- * and nothing scheduled) it asks for the income. A later month's balance could then only fall,
- * whatever the budget earns, so its days have none; this month's still starts from what's in the
- * accounts.
- */
-function MonthDays({
-  budget,
-  drafts,
-  plan,
-  month,
-  onMonth,
-  onIncome,
-}: {
-  budget: Budget;
-  drafts: Draft[];
-  plan: Plan;
-  month: string;
-  onMonth: (month: string | undefined) => void;
-  /** Opens the budget's expected income at the button that asked for it. */
-  onIncome?: (anchor: HTMLElement) => void;
-}) {
-  const money = useMoney();
-  // In a day's box the currency's code would push the figure out; the totals above carry it.
-  const bare = (value: number) => money(value, { symbol: false });
-  // Opened from a month at the top of the calendar: brought into view below it.
-  const box = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const still = matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    box.current?.scrollIntoView?.({
-      block: "nearest",
-      behavior: still ? "auto" : "smooth",
-    });
-  }, [month]);
-  const day = today();
-  const current = plan.currentMonth;
-  const first = useFirstWeekday();
-  const through = lastDay(month);
-  const ahead = month >= current;
-  const index = plan.months.findIndex((m) => m.month === month);
-  // Every budget account's forecast, of the budget with the changes in it: read on its own, so the
-  // Forecast page never shows a plan's changes as if they were saved. Through today it's what came
-  // in and went out each day (`pastDays`), which changes not applied yet don't touch.
-  const key = forecastKey(new Set(), day, through, month <= current ? `${month}-01` : undefined);
-  const forecast = usePageData<ForecastData>(
-    "planDays",
-    [key, ahead ? drafts : null],
-    async (signal) => readForecast(budget, key, ahead ? await draftSteps(budget, drafts) : undefined)(signal),
-    [budget],
-  );
-  // The engine's figures: its balance each day from today (`line`) and Coming up's lines.
-  const view = useMemo(
-    () => (forecast.data && ahead ? forecastView(forecast.data, day) : null),
-    [forecast.data, ahead, day],
-  );
-  const line = useMemo(() => view?.line ?? [], [view]);
-  const past = useMemo(
-    () => new Map((forecast.data?.pastDays ?? []).map((d) => [d.date, d])),
-    [forecast.data],
-  );
-  const days = Array.from(
-    { length: Number(through.slice(8, 10)) },
-    (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`,
-  );
-  const lead = (new Date(`${month}-01T12:00:00`).getDay() - first + 7) % 7;
-  const weekdays = Array.from({ length: 7 }, (_, i) => weekdayShort(first + i));
-  const noIncome =
-    !!view &&
-    view.ahead.incomeSource !== "expected" &&
-    view.ahead.incomeMonthly === 0 &&
-    view.ahead.income === 0 &&
-    !view.rows.some((r) => r.amount > 0);
-  const balanced = !noIncome || month === current;
-  const expected = (d: string) =>
-    view ? line[view.days.indexOf(d)] : undefined;
-  const balance = (d: string) => (balanced ? expected(d) : undefined);
-  const inMonth = days.filter((d) => expected(d) !== undefined);
-  const low = balanced
-    ? inMonth.reduce<string | null>(
-        (low, d) => (low === null || balance(d)! < balance(low)! ? d : low),
-        null,
-      )
-    : null;
-  // The lowest day is worth its own figure, and its mark, only before the month's end: on its last day it's the balance at the end.
-  const lowest = low !== through ? low : null;
-  const pastIn = [...past.values()].reduce((n, d) => n + d.moneyIn, 0);
-  const pastOut = [...past.values()].reduce((n, d) => n + d.moneyOut, 0);
-  const rows = view ? view.rows.filter((r) => r.date.startsWith(month)) : [];
-  // Known money (scheduled or entered) as the Forecast counts it; bills and income from targets apart.
-  const knownIn = rows
-    .filter((r) => r.event && r.amount > 0)
-    .reduce((n, r) => n + r.amount, 0);
-  const knownOut = rows
-    .filter((r) => r.event && r.amount < 0)
-    .reduce((n, r) => n - r.amount, 0);
-  const dated = rows.filter((r) => r.planned).reduce((n, r) => n + r.amount, 0);
-  // Where the month starts from: today's balance in this month, else the day before the 1st's.
-  const startAt = view && inMonth.length ? view.days.indexOf(inMonth[0]) : -1;
-  const start = view ? (startAt > 0 ? line[startAt - 1] : view.opening) : 0;
-  const end = balance(through) ?? 0;
-  // What the Forecast spreads over these days rather than dating: expected income less everyday
-  // spending. The plan's change over the month, less the dated bills and paydays also in it.
-  const spread = (() => {
-    if (!view || startAt < 0) return 0;
-    const change = (i: number) => (i < 0 ? 0 : (view.ahead.change[i] ?? 0));
-    return (
-      change(view.days.indexOf(inMonth[inMonth.length - 1])) -
-      change(startAt - 1) -
-      dated
-    );
-  })();
-  const below = inMonth.filter((d) => (balance(d) ?? 0) < 0).length;
-  const tone = (n: number): "negative" | undefined =>
-    n < 0 ? "negative" : undefined;
-  const figures: {
-    label: string;
-    value: string;
-    note?: string;
-    tone?: "negative";
-  }[] = [
-    ...(month <= current && forecast.data
-      ? [
-          {
-            label: month === current ? t("In so far") : t("Money in"),
-            value: money(pastIn),
-          },
-          {
-            label: month === current ? t("Out so far") : t("Money out"),
-            value: money(pastOut),
-          },
-        ]
-      : []),
-    ...(ahead && view
-      ? [
-          ...(balanced
-            ? [
-                {
-                  label:
-                    month === current ? t("Today") : t("Balance at the start"),
-                  value: money(start),
-                  tone: tone(start),
-                },
-              ]
-            : []),
-          {
-            label: t("Known Cash In"),
-            value: money(knownIn),
-            note: t("scheduled or entered"),
-          },
-          {
-            label: t("Known Cash Out"),
-            value: money(knownOut),
-            note: t("scheduled or entered"),
-          },
-          ...(dated
-            ? [
-                {
-                  label: t("Bills and income from your plan"),
-                  value: money(dated),
-                },
-              ]
-            : []),
-          ...(spread
-            ? [
-                {
-                  // Income with a payday is among the dated ones.
-                  label:
-                    view.ahead.payday === null && view.ahead.income > 0
-                      ? t("Expected income less everyday spending")
-                      : t("Everyday spending"),
-                  value: money(spread),
-                  note: t("spread evenly over the days"),
-                },
-              ]
-            : []),
-          ...(lowest
-            ? [
-                {
-                  label: t("Lowest Balance"),
-                  value: money(balance(lowest)!),
-                  note: lowest === day ? t("today") : formatDate(lowest),
-                  tone: tone(balance(lowest)!),
-                },
-              ]
-            : []),
-          ...(balanced
-            ? [
-                {
-                  label: t("Balance at the end"),
-                  value: money(end),
-                  tone: tone(end),
-                },
-              ]
-            : []),
-        ]
-      : []),
-  ];
-  return (
-    <section
-      ref={box}
-      key={month}
-      className="month-days"
-      aria-label={t("{month} day by day", { month: monthName(month) })}
-    >
-      <div className="month-days-head">
-        <h3>{t("{month} day by day", { month: monthName(month) })}</h3>
-        <span className="month-days-nav">
-          <button
-            className="icon-button"
-            aria-label={t("Previous month")}
-            disabled={index <= 0}
-            onClick={() => onMonth(plan.months[index - 1]?.month)}
-          >
-            <ChevronLeft size={15} />
-          </button>
-          <button
-            className="icon-button"
-            aria-label={t("Next month")}
-            disabled={index >= plan.months.length - 1}
-            onClick={() => onMonth(plan.months[index + 1]?.month)}
-          >
-            <ChevronRight size={15} />
-          </button>
-          <button
-            className="icon-button"
-            aria-label={t("Close")}
-            onClick={() => onMonth(undefined)}
-          >
-            <X size={15} />
-          </button>
-        </span>
-      </div>
-      {noIncome && (
-        <div className="month-days-ask">
-          <div>
-            <h4>{t("What do you expect to earn?")}</h4>
-            <p>
-              {t(
-                "Until you add your income, the days only show what goes out.",
-              )}
-            </p>
-          </div>
-          {onIncome && (
-            <button
-              type="button"
-              className="primary"
-              onClick={(e) => onIncome(e.currentTarget)}
-            >
-              {t("Add income")}
-            </button>
-          )}
-        </div>
-      )}
-      {figures.length > 0 && (
-        <dl className={`plan-figures columns-${figureColumns(figures.length)}`}>
-          {figures.map((f) => (
-            <div key={f.label} className={f.tone}>
-              <dt>{f.label}</dt>
-              <dd>
-                {f.value}
-                {f.note && <small className="note">{f.note}</small>}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {/* With no income, what's missing is said above, where it can be added. */}
-      {!noIncome && (
-        <p className="plan-hint">
-          {ahead
-            ? below
-              ? tn(
-                  below,
-                  "Your budget accounts' balance would be below zero on {count} day.",
-                  "Your budget accounts' balance would be below zero on {count} days.",
-                )
-              : t(
-                  "From today: what's scheduled, bills from targets, paydays and your budget accounts' balance at the end of each day.",
-                )
-            : t("What came in and went out each day.")}
-        </p>
-      )}
-      {!forecast.data && <Placeholder height={120} />}
-      <div className="days-grid" role="list">
-        {weekdays.map((w) => (
-          <span key={w} className="weekday" aria-hidden>
-            {w}
-          </span>
-        ))}
-        {Array.from({ length: lead }, (_, i) => (
-          <span key={`lead${i}`} aria-hidden />
-        ))}
-        {days.map((d) => {
-          const items = view ? view.rows.filter((r) => r.date === d) : [];
-          const left = balance(d);
-          const done = past.get(d);
-          return (
-            <div
-              key={d}
-              role="listitem"
-              className={`day${d === day ? " today" : ""}${d < day ? " past" : ""}${left !== undefined && left < 0 ? " below" : ""}${d === lowest ? " lowest" : ""}`}
-            >
-              <span className="day-number">
-                {Number(d.slice(8, 10))}
-                {(d === day || d === lowest) && (
-                  <span className="day-tags">
-                    {d === day && <em>{t("Today")}</em>}
-                    {/* The lowest balance before the month's end: the figure above, marked here too. */}
-                    {d === lowest && (
-                      <em className="lowest">{t("Lowest Balance")}</em>
-                    )}
-                  </span>
-                )}
-              </span>
-              {done && done.moneyIn > 0 && (
-                <span className="day-chip in">
-                  {t("In {amount}", { amount: bare(done.moneyIn) })}
-                </span>
-              )}
-              {done && done.moneyOut > 0 && (
-                <span className="day-chip">
-                  {t("Out {amount}", { amount: bare(done.moneyOut) })}
-                </span>
-              )}
-              {items.slice(0, 3).map((r, n) => (
-                <span
-                  key={n}
-                  className={`day-chip${r.amount > 0 ? " in" : ""}${r.planned?.kind === "bill" ? " bill" : ""}`}
-                  title={money(r.amount)}
-                >
-                  <span>
-                    {r.event?.payee ||
-                      (r.planned?.kind === "income"
-                        ? t("Payday")
-                        : r.planned?.kind === "loan"
-                          ? t("Loan payment")
-                          : (budget.categories.find(
-                              (c) => c.id === r.planned?.categoryId,
-                            )?.name ?? t("Bill")))}
-                  </span>
-                  <b>{bare(r.amount)}</b>
-                </span>
-              ))}
-              {items.length > 3 && (
-                <span className="day-more">
-                  {tn(items.length - 3, "{count} more", "{count} more")}
-                </span>
-              )}
-              {left !== undefined && (
-                <span className="day-left" title={money(left)}>
-                  {t("Balance {amount}", { amount: bare(left) })}
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </section>
   );
 }

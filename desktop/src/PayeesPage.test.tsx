@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { produce } from "immer";
 import { useState } from "react";
 import type { Budget } from "./types";
@@ -12,14 +12,17 @@ vi.mock("./bridge", async () => {
 import { api } from "./bridge";
 import { isolate } from "./categories";
 import { demoBudget } from "./demo.fixture";
-import { Payees } from "./PayeesPage";
-import { ToastProvider } from "./ui";
+import { Payees, warmPayees } from "./PayeesPage";
+import { ToastProvider, forgetPages } from "./ui";
 import { settled } from "./testEngine";
 import { standInTransform } from "./engineSteps.fixture";
 import type { Transform } from "./useBudget";
 
-/** The count the page showed last, as the engine read it. */
-const lastPreview = async () => (await vi.mocked(api.payeeRulePreview).mock.results.at(-1)!.value) as { previewKey: string };
+/** The count the page showed last, as the engine read it: of every rule, or with `some` of one payee's. */
+const lastPreview = async (some = false) => {
+  const { calls, results } = vi.mocked(api.payeeRulePreview).mock;
+  return (await results[calls.map((call) => !!call[1].ruleIds).lastIndexOf(some)].value) as { previewKey: string };
+};
 
 afterEach(cleanup);
 beforeEach(() => { vi.clearAllMocks(); });
@@ -60,6 +63,75 @@ async function harness(initial: Budget, page: (props: {
   return { budget: () => current, undo, transform, elsewhere };
 }
 
+/** The page as it opens on `budget`, before the engine has answered anything. */
+const opened = (budget: Budget) => {
+  forgetPages();
+  const page = (b: Budget) => <ToastProvider><Payees budget={b} edit={() => {}} transform={vi.fn() as never} undo={() => {}} /></ToastProvider>;
+  const { container, rerender } = render(page(budget));
+  return { container, rerender: (b: Budget) => rerender(page(b)) };
+};
+
+it("opens laid out as it will be, without saying there are no payees while they're read", async () => {
+  const { container } = opened(demoBudget());
+  expect(screen.queryByText("No payees yet")).toBeNull();
+  expect(screen.queryByText("No payees match.")).toBeNull();
+  // Its tab says no count rather than 0, and the payee's form is there with nothing in it to use.
+  expect(screen.getByRole("tab", { name: /^Payees/ }).textContent).not.toMatch(/\d/);
+  const labels = () => [...container.querySelectorAll(".payee-detail .field > span:first-child")].map((e) => e.textContent);
+  const before = labels();
+  expect(before).toEqual(["Default category", "Bank names", "Rename", "Merge into another payee"]);
+  expect([...container.querySelectorAll<HTMLInputElement>(".payee-detail input")].every((e) => e.disabled)).toBe(true);
+  await settled();
+  expect(await screen.findByRole("region", { name: /^Payee / })).toBeTruthy();
+  expect(labels()).toEqual(before);
+  expect(container.querySelector(".bar-room")).toBeNull();
+  expect(screen.getByRole("tab", { name: /^Payees/ }).textContent).toMatch(/\d/);
+});
+
+it("says there are no payees at once in a budget with nothing in it", () => {
+  opened({ ...demoBudget(), transactions: [], payees: [], schedules: [], payeeRules: [] });
+  expect(screen.getByText("No payees yet")).toBeTruthy();
+});
+
+it("opens whole once it's been worked out ahead", async () => {
+  forgetPages();
+  const budget = demoBudget();
+  const read = vi.spyOn(api, "engineRead");
+  const stop = warmPayees(budget, { after: 0 });
+  // The payees, then the first one's details and bank names, and what the rules would change.
+  await waitFor(() => expect(read.mock.calls.map((call) => call[1])).toEqual(["payees", "payees", "payeeRuleSuggestion"]));
+  await settled();
+  stop();
+  render(<ToastProvider><Payees budget={budget} edit={() => {}} transform={vi.fn() as never} undo={() => {}} /></ToastProvider>);
+  expect(screen.getByRole("region", { name: /^Payee / })).toBeTruthy();
+  expect(document.querySelector(".bar-room")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(3);
+  read.mockRestore();
+});
+
+it("keeps the last payee whole until the next one is all in, and says when it can't be read", async () => {
+  await harness(demoBudget(), (p) => <Payees {...p} />);
+  const first = await screen.findByRole("region", { name: /^Payee / });
+  const read = api.engineRead;
+  let answer = () => {};
+  const held = vi.spyOn(api, "engineRead").mockImplementation(((...asked: Parameters<typeof read>) =>
+    new Promise((resolve, reject) => {
+      if (asked[1] === "payees") answer = () => reject(new Error("The engine is busy."));
+      else resolve(read(...asked));
+    })) as typeof read);
+  const name = first.getAttribute("aria-label");
+  const next = screen.getAllByRole("option").find((o) => o.getAttribute("aria-selected") !== "true")!;
+  fireEvent.click(next);
+  expect(next.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("region", { name: /^Payee / }).getAttribute("aria-label")).toBe(name);
+  await waitFor(() => expect(document.querySelector(".steady.slow")).not.toBeNull());
+  expect(screen.getByRole("region", { name: /^Payee / }).getAttribute("aria-label")).toBe(name);
+  await act(async () => answer());
+  expect((await screen.findByRole("alert")).textContent).toContain("The engine is busy.");
+  expect(screen.getByRole("region", { name: /^Payee / }).getAttribute("aria-label")).not.toBe(name);
+  held.mockRestore();
+});
+
 it("virtualizes large payee lists while supporting keyboard navigation and search", async () => {
   const b = demoBudget();
   b.transactions = [];
@@ -70,17 +142,17 @@ it("virtualizes large payee lists while supporting keyboard navigation and searc
   expect(within(list).getAllByRole("option").length).toBeLessThan(50);
   fireEvent.keyDown(list, { key: "End" });
   fireEvent.keyDown(list, { key: "Enter" });
-  expect(screen.getByRole("region", { name: "Payee Payee 09999" })).toBeTruthy();
+  expect(await screen.findByRole("region", { name: "Payee Payee 09999" })).toBeTruthy();
   expect(document.getElementById(list.getAttribute("aria-activedescendant")!)).toHaveProperty("textContent", expect.stringContaining("Payee 09999"));
   fireEvent.change(screen.getByLabelText("Search payees"), { target: { value: "Payee 00002" } });
   expect(within(list).getAllByRole("option")).toHaveLength(1);
   fireEvent.keyDown(list, { key: " " });
-  expect(screen.getByRole("region", { name: "Payee Payee 00002" })).toBeTruthy();
+  expect(await screen.findByRole("region", { name: "Payee Payee 00002" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Search payees"), { target: { value: "" } });
   fireEvent.keyDown(list, { key: "Home" });
   fireEvent.keyDown(list, { key: "ArrowDown" });
   fireEvent.keyDown(list, { key: "Enter" });
-  expect(screen.getByRole("region", { name: "Payee Payee 00001" })).toBeTruthy();
+  expect(await screen.findByRole("region", { name: "Payee Payee 00001" })).toBeTruthy();
 });
 
 it("sets a payee's default category", async () => {
@@ -214,7 +286,7 @@ it("keeps a payee's bank names, learns the ones seen in bank files and applies t
   // The other transaction from that place still has the bank's name; apply the rule to it.
   const apply = await within(detail).findByRole("button", { name: "Apply to 1 earlier transaction" });
   await settled();
-  const shown = await lastPreview();
+  const shown = await lastPreview(true);
   fireEvent.click(apply);
   await screen.findByText("Updated 1 transaction.");
   expect(transform.actions().at(-1)).toEqual({

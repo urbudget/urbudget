@@ -12,6 +12,9 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,6 +29,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -52,9 +56,9 @@ class PlannerAppUiTest {
         .put("goal", JSONObject().put("goal_type", "NEED").put("goal_cadence", 1).put("goal_cadence_frequency", 1).put("goal_needs_whole_amount", true)
             .put("goal_target", target * 10).put("goal_creation_month", "${now.minusMonths(2)}-01"))
 
-    private fun budget() = JSONObject().put("schemaVersion", 2).put("name", "Planner ${System.nanoTime()}").put("currency", "USD")
+    private fun budget(more: Int = 0) = JSONObject().put("schemaVersion", 2).put("name", "Planner ${System.nanoTime()}").put("currency", "USD")
         .put("accounts", JSONArray().put(JSONObject().put("id", "checking").put("name", "Checking").put("kind", "cash").put("openingBalance", 1_000_000).put("archived", false).put("note", "")))
-        .put("categories", JSONArray().put(category("rent", "Rent", "Bills", 150000)).put(category("groceries", "Groceries", "Everyday", 60000)))
+        .put("categories", JSONArray().put(category("rent", "Rent", "Bills", 150000)).put(category("groceries", "Groceries", "Everyday", 60000)).also { all -> repeat(more) { all.put(category("more$it", "More $it", "Everyday", 1000)) } })
         .put("transactions", JSONArray())
         .put("assignments", JSONArray().put(JSONObject().put("month", now.toString()).put("categoryId", "rent").put("amount", 150000)))
         .put("categoryOrder", JSONArray().put("rent").put("groceries")).put("groupOrder", JSONArray().put("Bills").put("Everyday"))
@@ -144,6 +148,26 @@ class PlannerAppUiTest {
         vm.undo()
         vm.settle()
         compose.waitUntil(20_000) { changes() == null }
+    }
+
+    /** The bars over a month get out of the way of its rows, and come back with them. */
+    @Test fun aMonthScrolledUpFoldsTheBarsOverItAndScrollingBackOpensThem() {
+        session.make(budget(more = 24))
+        openNextMonth()
+        val bars = compose.onNode(hasTestTag("plan-bars"))
+        val month = compose.onAllNodes(hasTestTag("plan-month"))
+        fun height() = bars.fetchSemanticsNode().size.height
+        fun shown() = month[month.fetchSemanticsNodes().indices.first { runCatching { month[it].assertIsDisplayed() }.isSuccess }]
+        val open = height()
+        shown().performTouchInput { swipeUp(startY = bottom * .8f, endY = bottom * .2f) }
+        compose.waitForIdle()
+        val folded = height()
+        assertTrue("$folded is at most half of $open", folded * 2 <= open)
+        // A bar still opens its month, with the bars as they are.
+        press(hasContentDescription(monthLabel(next.plusMonths(2).toString()), substring = true) and hasAnyAncestor(hasTestTag("plan-bars")))
+        assertEquals(folded, height())
+        repeat(3) { shown().performTouchInput { swipeDown(startY = bottom * .2f, endY = bottom * .8f) }; compose.waitForIdle() }
+        assertEquals(open, height())
     }
 
     @Test fun daysWithNothingComingInAskForIncomeThenShowTheBalance() {

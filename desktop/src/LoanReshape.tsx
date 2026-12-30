@@ -3,7 +3,7 @@ import { Plus, X } from "lucide-react";
 import { api } from "./bridge";
 import { Modal } from "./forms";
 import { CancelButton, Unsaved } from "./Unsaved";
-import { CategoryPicker, usePageData } from "./ui";
+import { CategoryPicker, useMeanwhile, usePageData } from "./ui";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { useLoanActions } from "./Planning";
 import { estimateText, estimateWaivesText, removedWaivedText, useRepairChoices, withIds } from "./loanQuote";
@@ -84,6 +84,9 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
     { typed: lines.map((l) => l.amount).join("\n") },
   );
   const preview = previewPage.current && !previewPage.error ? previewPage.data?.preview : undefined;
+  // What it comes to, the last one's while another amount is typed; only `preview` can be saved.
+  const last = useMeanwhile(previewPage, String(!!ask))?.preview;
+  const seen = ask && !previewPage.error ? last : undefined;
   const save = async () => {
     if (!actions?.change || !setup || !answers || busy) return;
     setBusy(true);
@@ -100,7 +103,7 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
       setBusy(false);
     }
   };
-  const removed = preview?.section?.transactions?.filter((x) => x.after === null).length ?? 0;
+  const removed = seen?.section?.transactions?.filter((x) => x.after === null).length ?? 0;
   return (
     <Modal title={t("Review payment lines")} close={close} className="loan-reshape">
       <Unsaved draft={[lines.map(({ component, amount, category }) => [component, amount, category]), replaces && [...replaces]]} />
@@ -181,9 +184,9 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
               })}
             </p>
           )}
-          {preview && (
+          {seen && (
             <ul className="loan-applied" role="status" aria-label={t("What changes")}>
-              <li>{t("Owed now: {before}; after this change: {after}", { before: money(Math.max(0, preview.owedBefore)), after: money(Math.max(0, preview.owedAfter)) })}</li>
+              <li>{t("Owed now: {before}; after this change: {after}", { before: money(Math.max(0, seen.owedBefore)), after: money(Math.max(0, seen.owedAfter)) })}</li>
               {removed > 0 && <li>{tn(removed, "{count} estimated charge is removed.", "{count} estimated charges are removed.", { count: formatCount(removed) })}</li>}
             </ul>
           )}

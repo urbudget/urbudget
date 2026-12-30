@@ -1,7 +1,8 @@
 //! The days up to today in the Forecast's calendar (`forecast` with `from`): what came into and
 //! went out of the chosen budget accounts each day, from what's entered. Each leg of a transfer
 //! counts on its own account's side, a split transfer's legs too, and a move between two of the
-//! chosen accounts is neither money in nor out, so it's left out.
+//! chosen accounts is neither money in nor out, so it's left out. Each day also says what made it up
+//! (`entries`), for the calendar to explain a day that's picked.
 use std::collections::{BTreeMap, HashSet};
 
 use serde::Serialize;
@@ -9,13 +10,31 @@ use serde::Serialize;
 use crate::domain::{valid_date, Budget};
 use crate::{ledger, t};
 
-/// One day's money in and out, each at least zero.
+/// One day's money in and out, each at least zero, and the entries they add up from.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PastDay {
     pub date: String,
     pub money_in: i64,
     pub money_out: i64,
+    pub entries: Vec<PastEntry>,
+}
+
+/// What an entry brought into (+) or took out of (-) one of the chosen accounts.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PastEntry {
+    /// The saved transaction it's of; a split transfer's legs share it.
+    pub transaction_id: String,
+    pub payee: String,
+    pub amount: i64,
+    pub account_id: String,
+    /// The account at the other end of a transfer, which isn't one of the chosen ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peer_id: Option<String>,
+    /// The category, when all of it is in one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
 }
 
 /// Each day from `from` through `today` (or `through`, when that's earlier) on which money moved in
@@ -28,7 +47,7 @@ pub fn past_days(b: &Budget, from: &str, today: &str, through: &str, account_ids
     let chosen: HashSet<&str> = b.accounts.iter()
         .filter(|a| a.in_cash_forecast() && (account_ids.is_empty() || account_ids.contains(&a.id)))
         .map(|a| a.id.as_str()).collect();
-    let mut days: BTreeMap<String, (i128, i128)> = BTreeMap::new();
+    let mut days: BTreeMap<String, (i128, i128, Vec<PastEntry>)> = BTreeMap::new();
     for t in ledger::transactions(b) {
         if t.date.as_str() < from || t.date.as_str() > last {
             continue;
@@ -42,11 +61,20 @@ pub fn past_days(b: &Budget, from: &str, today: &str, through: &str, account_ids
             }
             let day = days.entry(t.date.clone()).or_default();
             if amount > 0 { day.0 += i128::from(amount) } else { day.1 -= i128::from(amount) }
+            let category = t.splits.first().and_then(|s| s.category_id.as_ref());
+            day.2.push(PastEntry {
+                transaction_id: ledger::saved_id(&t).to_owned(),
+                payee: t.payee.clone(),
+                amount,
+                account_id: account.to_owned(),
+                peer_id: other.map(str::to_owned),
+                category_id: category.filter(|c| t.splits.iter().all(|s| s.category_id.as_ref() == Some(*c))).cloned(),
+            });
         }
     }
     let safe = |n: i128| i64::try_from(n).ok().filter(|n| crate::domain::valid_money(*n))
         .ok_or_else(|| t!("Forecast totals exceed the safe numeric range."));
-    days.into_iter().map(|(date, (money_in, money_out))| Ok(PastDay { date, money_in: safe(money_in)?, money_out: safe(money_out)? })).collect()
+    days.into_iter().map(|(date, (money_in, money_out, entries))| Ok(PastDay { date, money_in: safe(money_in)?, money_out: safe(money_out)?, entries })).collect()
 }
 
 #[cfg(test)]
@@ -70,8 +98,16 @@ mod tests {
             transfer_account_id: to.map(str::to_owned), transfer_status: to.map(|_| Cleared::Uncleared),
             splits: vec![Split { extra: Default::default(), category_id: Some("food".into()), amount }], ..purchase() }
     }
-    fn day(date: &str, money_in: i64, money_out: i64) -> PastDay {
-        PastDay { date: date.into(), money_in, money_out }
+    fn day(date: &str, money_in: i64, money_out: i64) -> (String, i64, i64) {
+        (date.into(), money_in, money_out)
+    }
+    /// Each day's money in and out, once its entries are known to add up to them.
+    fn past_days(b: &Budget, from: &str, today: &str, through: &str, account_ids: &[String]) -> Result<Vec<(String, i64, i64)>, String> {
+        Ok(super::past_days(b, from, today, through, account_ids)?.into_iter().map(|d| {
+            assert_eq!(d.entries.iter().map(|e| e.amount.max(0)).sum::<i64>(), d.money_in, "{}", d.date);
+            assert_eq!(d.entries.iter().map(|e| (-e.amount).max(0)).sum::<i64>(), d.money_out, "{}", d.date);
+            (d.date, d.money_in, d.money_out)
+        }).collect())
     }
 
     #[test]
@@ -108,7 +144,14 @@ mod tests {
         let mut with_from = params.clone();
         with_from["from"] = json!("2026-10-06");
         let read = crate::commands::read(&b, "forecast", &with_from).unwrap();
-        assert_eq!(read["pastDays"], json!([{"date": "2026-10-06", "moneyIn": 20_000, "moneyOut": 0}, {"date": "2026-10-10", "moneyIn": 0, "moneyOut": 1_000}]));
+        // What made each up: the sale from the account outside the budget, and today's spending.
+        let payee = purchase().payee;
+        assert_eq!(read["pastDays"], json!([
+            {"date": "2026-10-06", "moneyIn": 20_000, "moneyOut": 0, "entries": [
+                {"transactionId": "sold", "payee": payee, "amount": 20_000, "accountId": "savings", "peerId": "brokerage", "categoryId": "food"}]},
+            {"date": "2026-10-10", "moneyIn": 0, "moneyOut": 1_000, "entries": [
+                {"transactionId": "today", "payee": payee, "amount": -1_000, "accountId": "cash", "categoryId": "food"}]},
+        ]));
         assert_eq!(read["events"], crate::commands::read(&b, "forecast", &params).unwrap()["events"]);
         assert!(past_days(&b, "2026-10-32", "2026-10-10", "2026-10-31", &[]).is_err());
     }
@@ -124,7 +167,8 @@ mod tests {
         assert_eq!(past_days(&b, "2026-09-01", "2026-10-10", "2026-09-30", &[]).unwrap(), [day("2026-09-30", 0, 2_000)]);
         // A month wholly before today has no events, only its days.
         let read = crate::commands::read(&b, "forecast", &json!({"today": "2026-10-10", "through": "2026-09-30", "from": "2026-09-01"})).unwrap();
-        assert_eq!(read["pastDays"], json!([{"date": "2026-09-30", "moneyIn": 0, "moneyOut": 2_000}]));
+        assert_eq!(read["pastDays"][0]["moneyOut"], json!(2_000));
+        assert_eq!(read["pastDays"].as_array().unwrap().len(), 1);
         assert_eq!(read["events"], json!([]));
         // Without `from`, a range ending before today is still refused.
         assert!(crate::commands::read(&b, "forecast", &json!({"today": "2026-10-10", "through": "2026-09-30"})).is_err());
@@ -153,6 +197,16 @@ mod tests {
             day("2026-10-08", 0, 7_000),
             day("2026-10-09", 1_000, 0),
         ]);
+        // Its legs are the saved transaction's; a leg to an account outside the budget says which.
+        let read = super::past_days(&b, "2026-10-08", "2026-10-08", "2026-10-08", &[]).unwrap();
+        assert_eq!(read[0].entries.iter().map(|e| (e.transaction_id.as_str(), e.amount, e.peer_id.as_deref(), e.category_id.as_deref())).collect::<Vec<_>>(),
+            [("mixed", -6_000, None, Some("food")), ("mixed", -1_000, Some("brokerage"), Some("food"))]);
+        // A purchase split between categories is in none of them.
+        let mut shop = entry("shop", "cash", "2026-10-07", -900, None);
+        shop.splits = vec![Split { extra: Default::default(), category_id: Some("food".into()), amount: -500 }, Split { extra: Default::default(), category_id: None, amount: -400 }];
+        let mut split = b.clone();
+        split.transactions.push(shop);
+        assert_eq!(super::past_days(&split, "2026-10-07", "2026-10-07", "2026-10-07", &[]).unwrap()[0].entries[0].category_id, None);
         // With Cash alone, what each day moved to Savings goes out of Cash too.
         assert_eq!(past_days(&b, "2026-10-01", "2026-10-10", "2026-10-31", &["cash".into()]).unwrap(), [
             day("2026-10-08", 0, 10_000),

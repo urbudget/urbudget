@@ -45,6 +45,9 @@ struct PlanAheadView: View {
     @State private var top: CGFloat = 0
     /// How tall what's over the page is without its bars, which fill the rest of a half that stands up.
     @State private var words: CGFloat = 150
+    /// What's over the page, and over the month beside it: smaller as it scrolls.
+    @State private var folding = FoldingHead()
+    @State private var foldingMonth = FoldingHead()
 
     /// The sentence and the bars go in the page, and scroll with it, where they'd leave it no room.
     private var scrolls: Bool { typeSize.isAccessibilitySize || height < 540 && !fold.stacked }
@@ -93,17 +96,24 @@ struct PlanAheadView: View {
         let shown = split == nil ? planner.at : nil
         return VStack(spacing: 0) {
             if let plan = planner.plan {
-                if !scrolls {
-                    let half = fold.tableTop.map { max(0, $0 - top) }
-                    let bars = half.map { min(260, max(PlanBars.usual, $0 - words)) } ?? PlanBars.usual
-                    PlanHead(planner: planner, plan: plan, at: shown, lit: split == nil ? shown : month(plan), bars: bars)
+                let lit = split == nil ? shown : month(plan)
+                if scrolls {
+                    pages(plan)
+                } else if let half = fold.tableTop.map({ max(0, $0 - top) }) {
+                    let bars = min(260, max(PlanBars.usual, half - words))
+                    PlanHead(planner: planner, plan: plan, at: shown, lit: lit, bars: bars)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 10)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height - bars } action: { words = $0 }
                         .frame(height: half, alignment: .top)
+                    pages(plan)
+                } else {
+                    UnderFoldingHead(head: folding) {
+                        PlanHead(planner: planner, plan: plan, at: shown, lit: lit).padding(.horizontal, 16).padding(.bottom, 10)
+                    } page: {
+                        pages(plan)
+                    }
                 }
-                if split == nil { PlanPager(planner: planner, plan: plan, year: true, head: scrolls) }
-                else { PlanYearPage(planner: planner, plan: plan, head: scrolls, lit: month(plan)) }
             } else if let problem = planner.problem {
                 PlannerFailure(problem: problem) { planner.attempts += 1 }
             } else {
@@ -135,6 +145,12 @@ struct PlanAheadView: View {
         }
     }
 
+    /// What's under the bars: the year and its months a swipe apart, or the year alone beside a month.
+    @ViewBuilder private func pages(_ plan: Plan) -> some View {
+        if split == nil { PlanPager(planner: planner, plan: plan, year: true, head: scrolls) }
+        else { PlanYearPage(planner: planner, plan: plan, head: scrolls, lit: month(plan)) }
+    }
+
     /// Back to every month: the year.
     private func back(_ action: @escaping () -> Void) -> some View {
         Button { planner.cancel(); action() } label: { HStack(spacing: 4) { Image(systemName: "chevron.backward").fontWeight(.semibold); Text("Year") } }
@@ -153,8 +169,12 @@ struct PlanAheadView: View {
         let index = at.flatMap(all.firstIndex)
         return VStack(spacing: 0) {
             if let plan = planner.plan {
-                if !scrolls { PlanSentence(planner: planner, plan: plan, month: at).padding(.horizontal, 16).padding(.bottom, 10) }
-                PlanPager(planner: planner, plan: plan, year: false, head: scrolls, first: at)
+                let pages = PlanPager(planner: planner, plan: plan, year: false, head: scrolls, first: at)
+                if scrolls { pages } else {
+                    UnderFoldingHead(head: foldingMonth) {
+                        PlanSentence(planner: planner, plan: plan, month: at).padding(.horizontal, 16).padding(.bottom, 10)
+                    } page: { pages }
+                }
             } else {
                 Color.clear
             }
@@ -207,8 +227,8 @@ private struct PlanHead: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PlanSentence(planner: planner, plan: plan, month: at, inset: row)
-            VStack(spacing: 8) {
-                caption
+            VStack(spacing: 0) {
+                caption.padding(.bottom, 8).modifier(FoldsAway(part: .caption))
                 let months = plan.outlook.months
                 PlanBars(bars: barsMade, lit: lit.flatMap { month in months.firstIndex { $0.month == month } }.map { $0...$0 }, fades: at != nil, height: bars) { _, to, done in
                     pick(months[to].month, done)
@@ -259,6 +279,7 @@ private struct PlanHead: View {
 /// How the months ahead stand, or one of them, and what to do about it.
 private struct PlanSentence: View {
     @Environment(BudgetStore.self) private var store
+    @Environment(\.foldingHead) private var folding
     var planner: Planner
     var plan: Plan
     var month: String?
@@ -268,22 +289,64 @@ private struct PlanSentence: View {
     var body: some View {
         let budget = store.budget
         let say = PlanSay(plan, month: month, currency: store.currency) { budget?.row("categories", id: $0)?.text("name") ?? "" }
-        ZStack(alignment: .topLeading) {
-            // Room for the usual sentence, so the bars stay where they are from month to month.
-            VStack(alignment: .leading, spacing: 4) { Text(verbatim: " ").font(.title2.weight(.bold)); Text(verbatim: " \n ").font(.subheadline) }.hidden()
-            words(say).padding(inset ? EdgeInsets(top: 8, leading: 8, bottom: 0, trailing: 8) : EdgeInsets())
+        if folding != nil {
+            Folding(room: room, title: title(say), rest: rest(say))
+        } else {
+            ZStack(alignment: .topLeading) {
+                room
+                VStack(alignment: .leading, spacing: 4) { title(say); rest(say) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(inset ? EdgeInsets(top: 8, leading: 8, bottom: 0, trailing: 8) : EdgeInsets())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func words(_ say: PlanSay) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(amounts: say.title).font(.title2.weight(.bold)).contentTransition(.numericText())
-                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 12) { detail(say).frame(minWidth: 170, idealWidth: 170, maxWidth: .infinity, alignment: .leading); act(say) }
-                VStack(alignment: .leading, spacing: 8) { detail(say); act(say) }
+    /// Folded, only the first of it is left, a size smaller. The words are made once, not at every step of it.
+    private struct Folding<Room: View, First: View, Rest: View>: View {
+        @Environment(\.foldingHead) private var head
+        var room: Room
+        var title: First
+        var rest: Rest
+
+        var body: some View {
+            let amount = head?.amount ?? 0, first = head?.height(.title) ?? 0
+            let size = 1 - (1 - FoldingHead.title) * amount, small = first * FoldingHead.title
+            ZStack(alignment: .topLeading) {
+                room.fixedSize().modifier(Measured(part: .room))
+                title.modifier(Measured(part: .title)).scaleEffect(size, anchor: .topLeading)
+                rest.fixedSize(horizontal: false, vertical: true).modifier(Measured(part: .rest))
+                    .opacity(max(0, 1 - amount * 1.7)).offset(y: first * size + 4).allowsHitTesting(amount < 0.5)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: head?.sentence.map { small + ($0 - small) * (1 - amount) }, alignment: .top)
+            .clipped()
+        }
+    }
+
+    /// Tells the head how tall this part of it is.
+    private struct Measured: ViewModifier {
+        @Environment(\.foldingHead) private var head
+        var part: FoldingHead.Part
+
+        func body(content: Content) -> some View { content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { head?.measured(part, $0) } }
+    }
+
+    /// Room for the usual sentence, so the bars stay where they are from month to month.
+    private var room: some View {
+        VStack(alignment: .leading, spacing: 4) { Text(verbatim: " ").font(.title2.weight(.bold)); Text(verbatim: " \n ").font(.subheadline) }.hidden()
+    }
+
+    private func title(_ say: PlanSay) -> some View {
+        Text(amounts: say.title).font(.title2.weight(.bold)).contentTransition(.numericText())
+            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func rest(_ say: PlanSay) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) { detail(say).frame(minWidth: 170, idealWidth: 170, maxWidth: .infinity, alignment: .leading); act(say) }
+            VStack(alignment: .leading, spacing: 8) { detail(say); act(say) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -314,6 +377,7 @@ private struct PlanSentence: View {
 /// one it's on are made ready once everything is still.
 private struct PlanPager: View {
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.foldingHead) private var folding
     var planner: Planner
     var plan: Plan
     /// The first page is the year's; beside it, there are only the months.
@@ -378,6 +442,7 @@ private struct PlanPager: View {
             .clipShape(BetweenSides())
             .opacity(veiled ? 0 : 1)
         }
+        .onChange(of: on, initial: true) { _, now in folding?.show(now) }
         .onChange(of: index) { was, now in if !planner.sliding, abs(now - was) > 1 { fadeIn() } }
         .task(id: Slide(to: to, sliding: planner.sliding)) {
             if planner.sliding { try? await Task.sleep(for: .milliseconds(140)) }
@@ -431,7 +496,8 @@ private struct PlanPager: View {
 private extension View {
     /// A page of the plan: its cards stand as far in as the bars over it. It's said outright, as a closed
     /// iPhone Duo gives a list that swipes sideways no margins of its own.
-    func planPage() -> some View { groupedList().contentMargins(.horizontal, 16, for: .scrollContent) }
+    /// (The margin nearest the list is the one it takes: the head's comes before the usual one.)
+    func planPage(_ page: String) -> some View { modifier(ScrollsUnderHead(page: page)).groupedList().contentMargins(.horizontal, 16, for: .scrollContent) }
 }
 
 /// Everything between a view's two sides, however far above and below it.
@@ -507,7 +573,7 @@ private struct PlanYearPage: View, Equatable {
                 }
             }
         }
-        .planPage()
+        .planPage("year")
         .environment(\.defaultMinListRowHeight, 42)
         .animation(.snappy(duration: 0.35), value: plan.stamp)
     }
@@ -576,7 +642,7 @@ private struct PlanMonthPage: View, Equatable {
             }
             if planner.byDay { dayByDay } else { categories }
         }
-        .planPage()
+        .planPage(month.month)
         .environment(\.defaultMinListRowHeight, 44)
         .animation(.snappy(duration: 0.35), value: plan.stamp)
         .loadPage("planner.month", scope: month.month, version: ask, attempt: attempts, into: $days) {

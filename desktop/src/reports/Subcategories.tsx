@@ -171,7 +171,7 @@ function ByMonth({ scope, category, rows, other, onOpen }: {
     <Panel title={t("Spending by Month")}>
       <PointControls point={point}>{point.selected && <>{t("Spending")} {money(totals[point.index])}</>}</PointControls>
       {picked.length > 0 && (
-        <div className="point-breakdown" key={point.selected}>
+        <div className="point-breakdown">
           <BarList
             label={t("Spending by Subcategory")}
             signed={hasRefund}

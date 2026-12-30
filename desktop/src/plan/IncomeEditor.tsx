@@ -106,7 +106,7 @@ export function IncomeEditor({
   const title = later ? t("Income expected in {month}", { month: monthName(month) }) : t("Expected income");
 
   return (
-    <Popover open anchor={at} onClose={(reason) => (reason === "escape" ? close() : onClose())} label={title} className="plan-popover month-editor income-editor">
+    <Popover open anchor={at} onClose={(reason) => (reason === "escape" ? close() : onClose())} label={title} className="plan-popover month-editor income-editor" hold={0}>
       <form onSubmit={save}>
         <header className="editor-head">
           <div>

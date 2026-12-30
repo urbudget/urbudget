@@ -7,6 +7,8 @@ import type { Portfolio } from "../types";
 // holds accounts on the other side of zero from their type.
 const NAMES: Record<string, string> = {
   cash: msg("Cash and bank"),
+  brokerCash: msg("Cash at brokers"),
+  accruedIncome: msg("Accrued income"),
   "Other investments": msg("Other investments"),
   property: msg("Property"),
   vehicles: msg("Vehicles"),

@@ -1,8 +1,8 @@
-import { ExplainView, runAction, useExplanation } from "./Guide";
+import { ExplainView, runAction, useExplained, type Explained } from "./Guide";
 import { openLearn, useGuideActions } from "./guideState";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { CalendarRange, ChevronRight, CircleCheck, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
-import { CategoryNotes, TargetEditor } from "./TargetEditor";
+import { CategoryNotes, TargetEditor, useTargetEditorReady } from "./TargetEditor";
 import { SnoozeButton, SnoozeNote } from "./Snooze";
 import { canPlan } from "./plan/model";
 import { AUTO_ASSIGN, QuickAssign, type UnderfundedChoice } from "./QuickAssign";
@@ -20,7 +20,7 @@ import { useTargetKind, type TargetMonthContext } from "./TargetFields";
 import { forMonth } from "./effectiveTarget";
 import { editorCategory } from "./targetChanges";
 import type { EffectiveTarget } from "./types";
-import { Reveal, useToast } from "./ui";
+import { Bar, Reveal, Steady, useToast } from "./ui";
 import { PrivateAmountInput, useMasked } from "./ui/privacy";
 import { t, tn } from "./i18n";
 import type { Leaving } from "./Unsaved";
@@ -185,7 +185,31 @@ function TargetsAndIncome({
   );
 }
 
-export function BudgetInspector({
+export function BudgetInspector(props: Omit<Parameters<typeof InspectorPanel>[0], "explained" | "kind">) {
+  const { budget, month, selected, summaries } = props;
+  const only = selected.length === 1 ? selected[0] : null;
+  const row = only && (summaries.get(only.id) ?? noFigures(only.id));
+  const explained = useExplained(budget, month, only && { kind: "category", id: only.id });
+  // Its kind of target this month, as the engine names it, for its own target's figures.
+  const { kind, ready } = useTargetKind(budget, only && forMonth(only, row).target > 0 && !row!.effectiveTarget ? only.id : null, month);
+  // A category just picked (or its next month) comes in one step with its target's kind and what's
+  // said of it, which sit in the middle of the panel. An edit to the one on screen doesn't wait: it
+  // shows as it's made. Its figures are in already, so they don't wait long for the words (`of`).
+  const at = `${month} ${only?.id}`;
+  const whole = useRef("");
+  if (ready && !explained.waiting) whole.current = at;
+  // Its target's editor opens with its fields in it, rather than growing as they come.
+  const editable = useTargetEditorReady(budget, props.targetOpen && only ? editorCategory(only, row?.targetVersions) : null, month);
+  return (
+    <Steady waiting={!!only && (whole.current !== at || !editable)} of={at}>
+      <InspectorPanel {...props} explained={explained} kind={kind} />
+    </Steady>
+  );
+}
+
+function InspectorPanel({
+  explained,
+  kind,
   budget,
   budgetId = "",
   summary,
@@ -209,6 +233,10 @@ export function BudgetInspector({
   onPlan,
   onSnooze,
 }: {
+  /** What one selected category's figures mean, once it's in. */
+  explained: Explained;
+  /** Its kind of target in the month, in the engine's words. */
+  kind: string | undefined;
   /** Snoozes a category's target for the month shown, or ends that: saved at once, with Undo. */
   onSnooze?: (category: Category, on: boolean) => void;
   /** Opens the category's Plan page: its months ahead, planned from its target (Request 72). */
@@ -247,8 +275,6 @@ export function BudgetInspector({
   // A single category's moves this month, read only when it has any (the engine's `categoryMoves`).
   const only = selected.length === 1 ? selected[0] : null;
   const oneMoves = useCategoryMoves(budget, only && of(only).moveCount ? only.id : null, month);
-  // A single category's kind of target this month, as the engine names it, for its own target's figures.
-  const kind = useTargetKind(budget, only && forMonth(only, of(only)).target > 0 && !of(only).effectiveTarget ? only.id : null, month);
   // Whether a card payment category's card is one the Make a payment shortcut pays (the engine's).
   const accounts = useAccountView(budget);
   if (!selected.length) {
@@ -451,7 +477,7 @@ export function BudgetInspector({
       {/* What one category's figures mean, from the engine (guide/explain.rs): overspending from
           cash and on a card say different things, and so does a card's payment category. */}
       {one ? (
-        <CategoryExplain budget={budget} month={month} id={one.id} />
+        <CategoryExplain explained={explained} />
       ) : (
         <Reveal key={`overspent ${chosen}`} open={totals.available < 0}>
           <p className="notice error">{t("Overspent. Select the Available amount to cover it from another category.")}</p>
@@ -508,11 +534,16 @@ export function BudgetInspector({
 }
 
 /** What a category's figures mean, in the engine's words, with its action and a lesson. */
-function CategoryExplain({ budget, month, id }: { budget: Budget; month: string; id: string }) {
-  const explanation = useExplanation(budget, month, { kind: "category", id });
+function CategoryExplain({ explained: { explanation, waiting } }: { explained: Explained }) {
   const actions = useGuideActions();
   const toast = useToast();
-  if (!explanation) return null;
+  if (!explanation)
+    return waiting ? (
+      <div aria-hidden>
+        <p className="guide-says"><Bar width="92%" /></p>
+        <p className="guide-says"><Bar width="64%" /></p>
+      </div>
+    ) : null;
   return (
     <ExplainView
       explanation={explanation}

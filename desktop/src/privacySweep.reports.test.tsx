@@ -63,7 +63,7 @@ it("masks a category's subcategory rows and tiles, the person's subcategory name
   hideAmounts(true);
   render(<ToastProvider><Window>{() => <Reports budgetId="test" month="2026-10" onInspect={vi.fn()} budget={budget} />}</Window></ToastProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Inspect Food" }));
-  const dialog = screen.getByRole("dialog", { name: "Food" });
+  const dialog = await screen.findByRole("dialog", { name: "Food" });
   const rows = await within(dialog).findByRole("group", { name: "Subcategories" });
   await waitFor(() => expect(within(rows).getByRole("button", { name: /Coffee/ })).toBeTruthy());
   expect(within(rows).getByRole("button", { name: /Groceries/ }).textContent).toContain("•••");

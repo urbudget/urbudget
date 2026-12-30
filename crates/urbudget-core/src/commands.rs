@@ -431,11 +431,18 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         // What a payee rule edit and running the rules again would change (payee_rules.rs).
         "payeeRulePreview" => crate::payee_rules::preview(budget, p),
         // Every payee with its use, and one payee's detail (payee_list.rs).
-        "payees" => encode(crate::payee_list::read(
-            budget,
-            optional::<String>(p, "payee")?.as_deref(),
-            optional::<usize>(p, "recent")?.unwrap_or(crate::payee_list::RECENT),
-        )),
+        "payees" => {
+            let payee = optional::<String>(p, "payee")?;
+            let recent = optional::<usize>(p, "recent")?.unwrap_or(crate::payee_list::RECENT);
+            match payee.as_deref() {
+                // One payee's detail alone, for a page that has the list.
+                Some(name) if optional::<bool>(p, "list")? == Some(false) => encode(crate::payee_list::Payees {
+                    payees: vec![],
+                    detail: Some(crate::payee_list::detail(budget, name, recent)),
+                }),
+                payee => encode(crate::payee_list::read(budget, payee, recent)),
+            }
+        }
         // The rule text a payee's bank text could be remembered by (payee_rules/suggestion.rs).
         "payeeRuleSuggestion" => encode(crate::payee_rules::suggestion(
             budget,

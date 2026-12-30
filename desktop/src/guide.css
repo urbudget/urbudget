@@ -228,12 +228,31 @@
   gap: 4px 14px;
   min-width: 0;
 }
+/* As in Needs you beside it: the sentence stands apart from its title, or under it where they
+   don't both fit, and only the title is bold, so an amount that starts it doesn't read on from it. */
 .guide-tip-body p {
+  display: flex;
   flex: 1 1 340px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
   margin: 0;
   padding-block: 4px;
   color: var(--text);
   line-height: 1.45;
+}
+.guide-tip-body p > strong {
+  font-weight: 600;
+}
+.guide-tip-body p > span {
+  min-width: 0;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.guide-tip-body p > span strong {
+  color: var(--text);
+  font-weight: 500;
 }
 .guide-tip-actions {
   display: flex;
@@ -594,11 +613,15 @@
   background: var(--positive);
 }
 .journey-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
   margin: 4px 0 8px;
   color: var(--text-2);
   line-height: 1.45;
 }
-.journey-next span {
+.journey-next strong {
   color: var(--text);
   font-weight: 600;
 }

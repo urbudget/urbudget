@@ -108,6 +108,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
+  /* As tall for a report with one view as with a switch between several, and with a second line of
+     words beside them (what the figures leave out), so the controls under it stay where they are
+     from one report, and one period, to the next. */
+  min-height: 38px;
 }
 .report-view-row > .tabs {
   flex: none;
@@ -116,6 +120,7 @@
   flex: 1 1 260px;
   margin: 0;
   color: var(--muted);
+  line-height: 19px;
 }
 
 /* The overview: a card for each report, three across where there is room. The card's name is
@@ -148,7 +153,8 @@
   transition: border-color 0.12s var(--ease);
 }
 /* A card's figure, note and chart, laid out as the card's own. */
-.report-card-shown {
+.report-card-shown,
+.report-card-waiting {
   display: contents;
 }
 /* A card waiting for its figures keeps a loaded card's height: its figure's line, its note's,
@@ -320,6 +326,18 @@
 }
 .report-left-out .link-button + .report-left-out-note {
   margin-inline-start: 6px;
+}
+/* What the period's figures leave out, after the words for what they show. */
+.report-blurb > :first-child:not(:last-child) {
+  margin-inline-end: 10px;
+}
+.report-blurb-note {
+  display: inline-block;
+}
+.report-blurb-note > svg {
+  margin-inline-end: 5px;
+  color: var(--accent);
+  vertical-align: -2px;
 }
 .filter-popover {
   width: 300px;
@@ -1486,45 +1504,6 @@ rect.heat-cell.selectable {
   flex: none;
 }
 
-/* A new period's name slides in from the way the arrows point; the old one is gone at once. */
-.period-text {
-  display: inline-block;
-}
-.period-text.from-end {
-  animation: period-from-end 0.26s cubic-bezier(0.2, 0.7, 0.3, 1);
-}
-.period-text.from-start {
-  animation: period-from-start 0.26s cubic-bezier(0.2, 0.7, 0.3, 1);
-}
-@keyframes period-from-end {
-  from {
-    opacity: 0;
-    transform: translateX(10px);
-  }
-}
-@keyframes period-from-start {
-  from {
-    opacity: 0;
-    transform: translateX(-10px);
-  }
-}
-[dir="rtl"] .period-text.from-end {
-  animation-name: period-from-start;
-}
-[dir="rtl"] .period-text.from-start {
-  animation-name: period-from-end;
-}
-
-/* A figure that has just changed fades in where the last one was. */
-.fresh {
-  animation: fresh-figure 0.22s ease-out;
-}
-@keyframes fresh-figure {
-  from {
-    opacity: 0;
-  }
-}
-
 /* Twelve months of spending over a report; a column goes to its month */
 .month-strip {
   display: flex;
@@ -1537,7 +1516,7 @@ rect.heat-cell.selectable {
 }
 /* Room for the strip before its first columns are in: as tall as it will be. */
 .month-strip-room:empty {
-  min-height: 71px;
+  min-height: 92px;
 }
 .month-strip-columns {
   display: flex;
@@ -1604,10 +1583,6 @@ rect.heat-cell.selectable {
 
 /* A window that asks for less motion gets the new figures as they are. */
 @media (prefers-reduced-motion: reduce) {
-  .period-text,
-  .fresh {
-    animation: none;
-  }
   .month-strip-columns i,
   .bar-list-track i {
     transition: none;
@@ -1624,6 +1599,17 @@ rect.heat-cell.selectable {
   margin-block: 0 10px;
   font-variant-numeric: tabular-nums;
 }
+/* Where there's room, the point's figures take a second line beside the buttons before the row
+   takes one: it's as tall with a month chosen as without. */
+@container (min-width: 620px) {
+  .report-points {
+    flex-wrap: nowrap;
+  }
+}
+.report-points > .period-step,
+.report-points > .link-button {
+  flex: none;
+}
 .report-points .period-step > button {
   width: 30px;
   padding: 0;
@@ -1633,16 +1619,20 @@ rect.heat-cell.selectable {
   min-width: 140px;
 }
 .point-readout {
+  min-width: 0;
   color: var(--text-2);
   font-size: 12.5px;
+  line-height: 15px;
   unicode-bidi: isolate;
 }
-/* Links to the pages for the point chosen, at the end of its row. */
+/* Links to the pages for the point chosen, beside the chart's title. */
 .point-links {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 4px 12px;
-  margin-inline-start: auto;
+}
+.point-links .link-button {
+  font-size: 12.5px;
 }
 .point-readout:empty {
   display: none;
@@ -1874,31 +1864,15 @@ rect.heat-cell.selectable {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* A point's figures fade in where the last ones were; the pin glides from point to point. */
-  .point-readout {
-    animation: fresh-figure 0.16s ease-out;
-  }
-  .chart-pin {
-    animation: fresh-figure 0.12s ease-out;
-  }
+  /* The pin glides from point to point. Its figures, like every figure in the app that changes, just
+     read the new amount where the last one was (ui/page.tsx, Steady): never faded or slid in. */
   .chart-pin.glide,
   .chart-pin.glide > * {
     transition: transform 0.16s var(--ease);
   }
-  .point-breakdown {
-    animation: fresh-figure 0.16s ease-out;
-  }
-  /* Value, Gain and Return trade places with a short crossfade. */
-  .chart-swap {
-    animation: fresh-figure 0.15s ease-out;
-  }
   .report-disclosure > summary::before,
   .sheet-section > svg {
     transition: transform 0.19s var(--ease);
-  }
-  .report-disclosure[open] > :not(summary),
-  .report-table .sheet-child {
-    animation: reveal-row 0.2s var(--ease);
   }
   .section-bar i {
     transition: width 0.24s var(--ease), margin-left 0.24s var(--ease);
@@ -1907,12 +1881,6 @@ rect.heat-cell.selectable {
   .report-body tr > *,
   .chart-legend button {
     transition: background-color 0.11s var(--ease), color 0.11s var(--ease);
-  }
-}
-@keyframes reveal-row {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
   }
 }
 

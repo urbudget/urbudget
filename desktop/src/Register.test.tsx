@@ -975,7 +975,7 @@ it("lists every schedule from the Scheduled button, and adds and acts on them th
   ];
   const { budget } = setup("checking", b);
   fireEvent.click(document.querySelector(".schedules-button")!);
-  const list = screen.getByRole("dialog", { name: "Scheduled · Everyday account" });
+  const list = await screen.findByRole("dialog", { name: "Scheduled · Everyday account" });
   expect(within(list).getByText("Landlord")).toBeTruthy();
   fireEvent.click(within(list).getByRole("button", { name: "Pause Landlord" }));
   await waitFor(() => expect(budget().schedules![0].paused).toBe(true));

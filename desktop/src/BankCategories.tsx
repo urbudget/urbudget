@@ -193,6 +193,12 @@ export function useFilingCounts(budget: Budget, wanted = true) {
   );
 }
 
+/** Whether how many need a category is known (or can't be). */
+export function useFilingReady(budget: Budget, on: boolean) {
+  const { data, error } = usePending(budget, on);
+  return !on || !!data || !!error;
+}
+
 /** Settings › Import: the way to the purchases that need a category, while there are any. */
 export function NeedsCategoryRow({ budget, onOpen }: { budget: Budget; onOpen: () => void }) {
   const { readOnly } = useBudgetAccess();

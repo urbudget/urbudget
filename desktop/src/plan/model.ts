@@ -16,8 +16,10 @@ import { savedTreatment, targetStep } from "../TargetEditor";
 import { targetOpening, type TargetForm } from "../TargetFields";
 import { today, type Budget, type Category, type Summary, type TargetChange } from "../types";
 import type { Usual } from "./Recent";
-import { useRef } from "react";
-import { usePageData } from "../ui";
+import { useEffect, useRef } from "react";
+import { usePageData, warmPage, type WarmOptions } from "../ui";
+import { SLOW_MS } from "../ui/page";
+import { useLasted } from "../useSteady";
 
 export type Row = Summary["categories"][number];
 /** Money expected to go out of a category (plan.rs `Expected`): `usual` for everyday spending counted
@@ -416,12 +418,16 @@ export const perMonthFor = (amount: number, from: string, month: string) => Math
 
 /**
  * The saved plan, and with drafts the plan as they'd leave it. `typing` is what's being typed into
- * a change tried live (TargetEditor): its read waits for typing to pause. Meanwhile, and while any
- * other new set of drafts is worked out, the last plan read for these months stays on screen
- * (`held`), so the figures move from one answer to the next rather than back to the saved plan.
+ * a change tried live (TargetEditor): its read waits for typing to pause.
+ *
+ * `shown` is what the page draws, the two of them for the same months and the same way of counting
+ * spending. While a new set of drafts is worked out the last pair stays, so the figures go from one
+ * answer to the next rather than back to the saved plan; and while other months are read it stays
+ * too (`switching`, for as long as that goes unnoticed), rather than the whole calendar going and
+ * coming back.
  */
 export function usePlans(budget: Budget, day: string, from: string, to: string, drafts: Draft[], typing?: string, spending: Spending = "targets") {
-  const saved = usePageData<Plan>("budgetPlan", [from, to, day, spending], (signal) => api.budgetPlan(budget, day, from, to, signal, spending), [budget]);
+  const saved = usePageData<Plan>(...readPlan(budget, day, from, to, spending));
   const preview = usePageData<Plan>(
     "budgetPlanDrafts",
     [from, to, day, drafts, spending],
@@ -429,12 +435,29 @@ export function usePlans(budget: Budget, day: string, from: string, to: string, 
     [budget],
     { typed: typing },
   );
-  const last = useRef<{ period: string; plan: Plan } | null>(null);
+  const last = useRef<{ period: string; saved: Plan; plan: Plan } | null>(null);
   const period = `${from}:${to}:${day}:${spending}`;
-  if (drafts.length && preview.data) last.current = { period, plan: preview.data };
-  if (!drafts.length) last.current = null;
-  const held = drafts.length && !preview.data && last.current?.period === period ? last.current.plan : null;
-  return { saved, preview: drafts.length ? preview : null, held };
+  const plan = drafts.length ? preview.data : saved.data;
+  if (saved.data && plan) last.current = { period, saved: saved.data, plan };
+  // The first draft of these months, still being worked out: the saved plan, as it was.
+  else if (saved.data && last.current?.period !== period && preview.error) last.current = { period, saved: saved.data, plan: saved.data };
+  const other = !!last.current && last.current.period !== period;
+  const late = useLasted(other, SLOW_MS);
+  const shown = other && saved.error ? undefined : (last.current ?? undefined);
+  // The other way of counting spending is one press away: worked out once these months are in.
+  const ready = saved.current && !drafts.length && !!saved.data?.usual?.length;
+  useEffect(() => {
+    if (ready) return warmPage(...readPlan(budget, day, from, to, spending === "usual" ? "targets" : "usual"), { after: 400 });
+  }, [ready, budget, day, from, to, spending]);
+  return { saved, preview: drafts.length ? preview : null, shown, switching: other && !!shown && !late };
+}
+const readPlan = (budget: Budget, day: string, from: string, to: string, spending: Spending) =>
+  ["budgetPlan", [from, to, day, spending], (signal: AbortSignal) => api.budgetPlan(budget, day, from, to, signal, spending) as Promise<Plan>, [budget]] as const;
+/** Works out the months the Budget calendar opens on ahead (the App shell, as for the other pages). */
+export function warmPlan(budget: Budget, options?: WarmOptions) {
+  const day = today();
+  const current = day.slice(0, 7);
+  return warmPage(...readPlan(budget, day, ...presetPeriod("default", current, firstMonth(budget, current)), "targets"), options);
 }
 
 export type Cell = "funded" | "underfunded" | "overspent" | "overfunded" | "snoozed" | "none" | "empty";

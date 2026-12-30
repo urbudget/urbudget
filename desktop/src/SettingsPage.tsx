@@ -4,15 +4,15 @@ import { getVersion } from "@tauri-apps/api/app";
 import { ArrowDownLeft, Check, Database, Download, FileUp, FolderOpen, RefreshCw, RotateCcw } from "lucide-react";
 import { api, desktop, type Backup } from "./bridge";
 import { BackupList } from "./Backups";
-import { NeedsCategoryRow } from "./BankCategories";
-import { BankSyncSettings } from "./BankSync";
-import { InvestmentsSettings } from "./Investments";
+import { NeedsCategoryRow, useFilingReady } from "./BankCategories";
+import { BankSyncSettings, useBankSyncReady } from "./BankSync";
+import { InvestmentsSettings, useIbkrReady } from "./Investments";
 import { YnabImport } from "./YnabImport";
 import { YnabFileImport } from "./YnabFileImport";
 import { YnabScreenAudit } from "./YnabScreenAudit";
 import { CommitInput } from "./forms";
 import { BudgetFormatFields } from "./BudgetFormatFields";
-import { Tabs, usePageData, useToast } from "./ui";
+import { Steady, Tabs, useOpenWhenReady, usePageData, useToast } from "./ui";
 import { errorText, numberFormatFor } from "./format";
 import type { Theme } from "./theme";
 import type { Edit, Saved, SyncState, Transform } from "./useBudget";
@@ -380,9 +380,16 @@ export function SettingsPage({
   theme: Theme;
   setTheme: (theme: Theme) => void;
 }) {
-  const { canManage } = useBudgetAccess();
+  const { canManage, readOnly } = useBudgetAccess();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>(initialTab ?? "general");
+  const importing = tab === "import" && !!transform;
+  const bankReady = useBankSyncReady(importing);
+  const brokerReady = useIbkrReady(budget, importing && !!savedCalls && !!budget.investments?.some((h) => h.source === "ibkr"));
+  const filingReady = useFilingReady(budget, importing && !!onNeedsCategory && !readOnly);
+  const importReady = bankReady && brokerReady && filingReady;
+  // Opened on Import from elsewhere, there is no tab before it to stay.
+  const opened = useOpenWhenReady(importReady);
   const importRef = useRef<HTMLInputElement>(null);
   const version = usePageData<string>("appVersion", "", desktop ? () => getVersion() : null, []).data ?? "";
   const [backingUp, setBackingUp] = useState(false);
@@ -413,6 +420,10 @@ export function SettingsPage({
         ]}
       />
 
+      {/* Import opens once what it's connected to is read, as tall as that makes it: the tab before
+          it stays until then. */}
+      <Steady waiting={!importReady} of={tab}>
+      {opened && <>
       {tab === "sync" && <SyncSettings sharingId={sharingId} cloud={cloud} budgetId={budgetId} isClean={isClean} manageBudgets={onManageBudgets} openBudget={openBudget} />}
 
       {tab === "general" && (
@@ -788,6 +799,8 @@ export function SettingsPage({
           </section>
         </>
       )}
+      </>}
+      </Steady>
     </div>
   );
 }

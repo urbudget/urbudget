@@ -10,7 +10,7 @@ import { formatDate, money, plusMoney, tone } from "./format";
 import { formatCount, t, tc } from "./i18n";
 import type { Budget } from "./types";
 import type { Transform } from "./useBudget";
-import { Held, Menu, Placeholder, type MenuItem, type PageData } from "./ui";
+import { Bar, CardRoom, Held, Menu, Steady, type MenuItem, type PageData } from "./ui";
 import { useAmountsHidden } from "./ui/privacy";
 import "./term-deposits.css";
 
@@ -38,7 +38,7 @@ function ActionsMenu({ label, items, disabled, children }: { label: string; item
 }
 
 /** The bar over the page, and the page once it's read. */
-function Shell<T>({ page, views, actions, children }: { page: PageData<T>; views?: ReactNode; actions: ReactNode; children: (data: T) => ReactNode }) {
+function Shell<T>({ page, views, actions, bare = false, children }: { page: PageData<T>; bare?: boolean; views?: ReactNode; actions: ReactNode; children: (data: T) => ReactNode }) {
   return (
     <>
       <div className="holdings-bar">
@@ -50,8 +50,35 @@ function Shell<T>({ page, views, actions, children }: { page: PageData<T>; views
           {page.error} <button className="link-button" onClick={page.reload}>{t("Try again")}</button>
         </p>
       )}
-      {page.data ? <Held when={!page.current}><div className="holdings-view with-side deposits-page">{children(page.data)}</div></Held> : !page.error && <Placeholder />}
+      <Steady waiting={!page.data && !page.error} room={<AccountRoom bare={bare} />}>
+        {page.data && <Held when={!page.current}><div className="holdings-view with-side deposits-page">{children(page.data)}</div></Held>}
+      </Steady>
     </>
+  );
+}
+/**
+ * The page before it's read, laid out as it opens: its facts, and its cards under and beside each
+ * other. A savings account with no rate opens on what to add instead.
+ */
+function AccountRoom({ bare }: { bare: boolean }) {
+  const prompt = <div className="loan-header loan-prompt"><p><strong><Bar width={210} /></strong><span><Bar width={330} /></span></p></div>;
+  if (bare) return <div className="holdings-view with-side deposits-page" aria-hidden>{prompt}<div className="holdings-holds deposit-main">{prompt}</div></div>;
+  return (
+    <div className="holdings-view with-side deposits-page" aria-hidden>
+      <section className="loan-header deposit-facts">
+        <dl className="loan-facts">
+          {[56, 92, 78, 104].map((width) => (
+            <div key={width}>
+              <dt><Bar width={width} /></dt>
+              <dd><Bar width={84} /></dd>
+              <dd className="deposit-note"><Bar width={width} /></dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      <div className="holdings-holds deposit-main"><CardRoom height={234} /><CardRoom height={242} /></div>
+      <div className="holdings-side"><CardRoom height={212} /></div>
+    </div>
   );
 }
 const Facts = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -325,7 +352,7 @@ function SavingsAccountPage({ budget, accountId, transform, views }: AccountProp
   const open = !!transform && !!account && !account.archived;
   return (
     <>
-      <Shell page={page} views={views} actions={open && !!account.terms.length && <>
+      <Shell page={page} views={views} bare={!budget.savingsPlans?.some((p) => p.id === accountId && p.terms?.length)} actions={open && !!account.terms.length && <>
         <button className="secondary" disabled={!ready} onClick={() => act("configure")}>{t("Interest settings")}</button>
         <button className="primary" disabled={!ready} onClick={() => act("credit")}>{t("Record interest")}</button>
       </>}>

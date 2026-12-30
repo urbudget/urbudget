@@ -133,3 +133,28 @@ it("clears without asking, and from an empty field keeps every row until the fir
   await engine.answer("Harbor");
   expect(shown()).toEqual(new Set(["dinner"]));
 });
+
+it("opened on filters, shows only what they find: never every row first, and never that nothing matches", async () => {
+  const engine = held();
+  const register = (accountId: string, initialFilter?: { payee: string }) => (
+    <ToastProvider>
+      <Register budget={sample()} accountId={accountId} initialFilter={initialFilter} edit={() => {}} transform={async () => {}} onEdit={() => {}} />
+    </ToastProvider>
+  );
+  const maple = { payee: sample().transactions.find((t) => t.id === "small")!.payee! };
+  const view = render(register("all", maple));
+  await waitFor(() => expect(engine.asked).toHaveLength(1));
+  // The engine has the budget and is finding them: no rows, no count and no "none match" yet.
+  expect(shown()).toEqual(new Set());
+  expect(screen.queryByText("No transactions match these filters.")).toBeNull();
+  expect(count().textContent).toBe("");
+  await engine.asked[0].answer();
+  const found = shown();
+  expect(found.has("small")).toBe(true);
+  expect(found.size).toBeLessThan(everything.length);
+
+  // Another account shows its own rows at once, not what matched on this one.
+  const account = sample().transactions.find((t) => t.id === "dinner")!.accountId;
+  view.rerender(register(account));
+  expect(shown().has("dinner")).toBe(true);
+});

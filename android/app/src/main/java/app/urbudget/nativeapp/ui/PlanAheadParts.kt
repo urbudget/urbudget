@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -37,10 +38,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -90,21 +94,44 @@ internal fun largeText(): Boolean = LocalDensity.current.fontScale >= 1.5f
 
 // ---------- The sentence ----------
 
-/** Keep the sentence mounted as months change. The pager already follows the gesture. */
+/** Keep the sentence mounted as months change. The pager already follows the gesture. [folds]: with it folded, only the first of it is left, a size smaller. */
 @Composable
-internal fun PlanSentence(say: PlanSay, waiting: Boolean, modifier: Modifier = Modifier, act: (PlanSay.Act) -> Unit) {
+internal fun PlanSentence(say: PlanSay, waiting: Boolean, modifier: Modifier = Modifier, folds: FoldingHead? = null, act: (PlanSay.Act) -> Unit) {
     val title = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
     val detail = MaterialTheme.typography.bodyMedium
-    // Room for the usual sentence, so the bars stay where they are from month to month.
-    val room = with(LocalDensity.current) { title.lineHeight.toDp() + detail.lineHeight.toDp() * 2 + 4.dp }
-    Column(modifier.fillMaxWidth().heightIn(min = room), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(say.title, Modifier.spokenAmounts(say.title).semantics { heading() }.testTag("plan-sentence"), color = ur.text, style = title)
-        val words = @Composable { Text(Money.unbroken(say.detail), Modifier.spokenAmounts(say.detail), color = ur.text2, style = detail) }
-        val todo = say.act
-        val least = with(LocalDensity.current) { 170.dp.roundToPx() }
-        if (todo == null) words() else BesideOrUnder(Modifier.fillMaxWidth(), gap = 12.dp, fits = { it >= least }, start = words) {
-            PrimaryButton(stringResource(if (todo is PlanSay.Act.Income) R.string.add_income else R.string.cover_it), { act(todo) }, enabled = !waiting || todo is PlanSay.Act.Income)
+    val part = rememberFoldingPart(folds)
+    val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    Layout({
+        Text(say.title, Modifier.graphicsLayer {
+            val size = 1f - (1f - FoldedTitle) * (folds?.amount ?: 0f)
+            scaleX = size; scaleY = size; transformOrigin = TransformOrigin(if (ltr) 0f else 1f, 0f)
+        }.spokenAmounts(say.title).semantics { heading() }.testTag("plan-sentence"), color = ur.text, style = title)
+        Box(Modifier.graphicsLayer { alpha = (1f - (folds?.amount ?: 0f) * 1.7f).coerceAtLeast(0f) }) { PlanSentenceRest(say, waiting, detail, act) }
+    }, modifier.fillMaxWidth().clipToBounds()) { (first, rest), constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val words = first.measure(loose); val more = rest.measure(loose)
+        val gap = 4.dp.roundToPx()
+        // Room for the usual sentence, so the bars stay where they are from month to month.
+        val room = (title.lineHeight.toPx() + detail.lineHeight.toPx() * 2).roundToInt() + gap
+        val height = part.height(folds, maxOf(room, words.height + gap + more.height), (words.height * FoldedTitle).roundToInt())
+        layout(constraints.maxWidth, height) {
+            words.placeRelative(0, 0)
+            more.placeRelative(0, (words.height * (1f - (1f - FoldedTitle) * (folds?.amount ?: 0f))).roundToInt() + gap)
         }
+    }
+}
+
+/** How large the sentence's first line is with the head folded, beside its usual size. */
+private const val FoldedTitle = .76f
+
+/** What's behind it, and what to do about it. */
+@Composable
+private fun PlanSentenceRest(say: PlanSay, waiting: Boolean, detail: TextStyle, act: (PlanSay.Act) -> Unit) {
+    val words = @Composable { Text(Money.unbroken(say.detail), Modifier.spokenAmounts(say.detail), color = ur.text2, style = detail) }
+    val todo = say.act
+    val least = with(LocalDensity.current) { 170.dp.roundToPx() }
+    if (todo == null) words() else BesideOrUnder(Modifier.fillMaxWidth(), gap = 12.dp, fits = { it >= least }, start = words) {
+        PrimaryButton(stringResource(if (todo is PlanSay.Act.Income) R.string.add_income else R.string.cover_it), { act(todo) }, enabled = !waiting || todo is PlanSay.Act.Income)
     }
 }
 
@@ -117,16 +144,18 @@ internal data class PlanBar(val month: String, val value: Long, val color: Color
 /** The room the months' names and marks take under them. */
 internal val BarNames = 40.dp
 
-/** How tall the bars are where nothing says otherwise. */
+/** How tall the bars are where nothing says otherwise, and in a folded head, where they stand without their figures. */
 internal val BarsHeight = 118.dp
+private val FoldedBars = 34.dp
 
 /**
  * Twelve months as bars from one line, below it where a month goes under. A tap picks a month and a
  * finger slid along reads each in turn: [pick] hears where it came down, where it is, and when it's let
  * go; an up-and-down drag is left to the page. The months [lit] stand on a light that slides to the next.
+ * They get shorter as the head they're in [folds], and lose their figures.
  */
 @Composable
-internal fun PlanBars(bars: List<PlanBar>, lit: IntRange?, modifier: Modifier = Modifier, height: Dp = BarsHeight, /** The others step back while one is picked. */ fades: Boolean = false,
+internal fun PlanBars(bars: List<PlanBar>, lit: IntRange?, modifier: Modifier = Modifier, height: Dp = BarsHeight, /** The others step back while one is picked. */ fades: Boolean = false, folds: FoldingHead? = null,
                       drop: () -> Unit = {}, pick: (from: Int, to: Int, done: Boolean) -> Unit) {
     if (bars.isEmpty()) return
     val density = LocalDensity.current
@@ -160,7 +189,13 @@ internal fun PlanBars(bars: List<PlanBar>, lit: IntRange?, modifier: Modifier = 
         val line = with(density) { figure.toDp() } * 1.35f
         val over = line + 3.dp; val under = if (bottom < 0) line + 3.dp else 0.dp
         val unit = (height - over - under) / maxOf(1L, top - bottom).toFloat()
-        val zero = over + unit * top.toFloat()
+        // With nothing in any month they stand at the foot, not under the figures' room at the top.
+        val zero = if (top == bottom) height else over + unit * top.toFloat()
+        // Folded: the same bars, in all of a lower strip.
+        val low = if (top == bottom) FoldedBars else FoldedBars * (top.toFloat() / (top - bottom))
+        val squash = FoldedBars / (height - over - under)
+        val part = rememberFoldingPart(folds)
+        fun between(open: Float, folded: Float) = open + (folded - open) * (folds?.amount ?: 0f)
 
         // They grow from the line the first time they show, and from what they were after that.
         val grown = remember { Animatable(0f) }
@@ -180,29 +215,34 @@ internal fun PlanBars(bars: List<PlanBar>, lit: IntRange?, modifier: Modifier = 
             val x = wide * lightAt.value
             drawRoundRect(accent, Offset(if (ltr) x else size.width - x - w, 0f), Size(w, size.height), CornerRadius(9.dp.toPx()), alpha = .13f * lightOn.value)
         }) {
-            Box(Modifier.fillMaxWidth().height(height)) {
+            Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
+                val tall = part.height(folds, height.roundToPx(), FoldedBars.roundToPx())
+                val box = measurable.measure(constraints.copy(minHeight = tall, maxHeight = tall))
+                layout(box.width, tall) { box.place(0, 0) }
+            }) {
                 Canvas(Modifier.fillMaxSize()) {
                     val wide = size.width / bars.size
                     val w = maxOf(4.dp.toPx(), wide * .62f)
                     val corner = CornerRadius(minOf(5.dp.toPx(), w / 2))
                     bars.indices.forEach { i ->
-                        val tall = sizes[i].value * grown.value
+                        val tall = sizes[i].value.let { between(it, maxOf(3.dp.toPx(), abs(it) * squash) * if (it < 0) -1 else 1) } * grown.value
                         val start = wide * i + (wide - w) / 2
                         val left = if (ltr) start else size.width - start - w
-                        val y = ground.value
+                        val y = between(ground.value, low.toPx())
                         val bar = if (tall < 0) RoundRect(Rect(left, y, left + w, y - tall), bottomLeft = corner, bottomRight = corner) else RoundRect(Rect(left, y - tall, left + w, y), topLeft = corner, topRight = corner)
                         drawPath(Path().apply { addRoundRect(bar) }, colors[i].value, alpha = steps[i].value)
                     }
-                    if (bottom < 0) drawLine(edge, Offset(0f, ground.value), Offset(size.width, ground.value), 1.dp.toPx())
+                    if (bottom < 0) between(ground.value, low.toPx()).let { drawLine(edge, Offset(0f, it), Offset(size.width, it), 1.dp.toPx()) }
                 }
                 if (!masked) bars.forEachIndexed { i, bar ->
                     key(bar.month) {
                         val on = lit != null && i in lit
                         val seen = animateFloatAsState(if (on || i == 0 || bars[i - 1].label != bar.label) 1f else 0f, tween(160), label = "figure")
                         Text(bar.label, Modifier.width(column).height(line).offset {
-                            val tall = sizes[i].value * grown.value
-                            IntOffset((column.toPx() * i).roundToInt(), (if (tall < 0) ground.value - tall + 2.dp.toPx() else ground.value - tall - line.toPx() - 2.dp.toPx()).roundToInt())
-                        }.graphicsLayer { alpha = seen.value * steps[i].value }, color = if (on) ur.text else ur.text2, fontSize = figure, lineHeight = figure * 1.2f, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                            val tall = sizes[i].value.let { between(it, it * squash) } * grown.value
+                            val y = between(ground.value, low.toPx())
+                            IntOffset((column.toPx() * i).roundToInt(), (if (tall < 0) y - tall + 2.dp.toPx() else y - tall - line.toPx() - 2.dp.toPx()).roundToInt())
+                        }.graphicsLayer { alpha = seen.value * steps[i].value * (1f - (folds?.amount ?: 0f) * 2.4f).coerceAtLeast(0f) }, color = if (on) ur.text else ur.text2, fontSize = figure, lineHeight = figure * 1.2f, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                             style = Tabular, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
                     }
                 }

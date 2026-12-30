@@ -59,7 +59,7 @@ fn a_short_account_below_zero_stays_among_assets_and_an_overdrawn_one_is_owed() 
         json!([held("short", "2026-10-15", &[("XYZ", "STK", -50_000)], 20_000, json!([["2026-10-01", -30_000]]))]),
     );
     let s = read(&b, &range("2026-10", "2026-10"), Some("2026-10-20")).unwrap();
-    assert_eq!(lines(&s.assets), [("short:kind:Stocks", "Stocks", Some(0), -50_000), ("short:cash", CASH, Some(0), 20_000)]);
+    assert_eq!(lines(&s.assets), [("short:kind:Stocks", "Stocks", Some(0), -50_000), ("short:cash", BROKER_CASH, Some(0), 20_000)]);
     assert_eq!(lines(&s.debts), [("bank", OVERDRAWN, Some(0), 5_000)]);
     assert_eq!((s.totals.assets.end, s.totals.debts.end, s.totals.net_worth.end), (-30_000, 5_000, -35_000));
     assert!(s.crossed);
@@ -85,13 +85,43 @@ fn a_start_of_nothing_is_known_though_the_account_was_tracked_before_the_range()
     );
     let s = read(&b, &range("2026-10", "2026-10"), Some("2026-10-20")).unwrap();
     assert!(s.portfolio.as_ref().unwrap().accounts[0].joined.as_str() < "2026-10");
-    assert_eq!(lines(&s.assets), [("acct:kind:Stocks", "Stocks", Some(0), 80_000), ("acct:cash", CASH, Some(0), 20_000)]);
+    assert_eq!(lines(&s.assets), [("acct:kind:Stocks", "Stocks", Some(0), 80_000), ("acct:cash", BROKER_CASH, Some(0), 20_000)]);
     assert!(s.start_unknown.is_empty());
     // Holding something at the start with no record of what: its parts' starts aren't known.
     b.transactions.push(serde_json::from_value(tx("before", "2026-09-10", "acct", 50_000)).unwrap());
     let s = read(&b, &range("2026-10", "2026-10"), Some("2026-10-20")).unwrap();
     assert_eq!(s.start_unknown, ["acct"]);
     assert!(s.assets.iter().all(|l| l.start.is_none()) && s.sections.assets.iter().all(|t| t.start.is_none()));
+}
+
+#[test]
+fn a_bank_balance_keeps_its_start_beside_a_broker_known_only_as_a_whole() {
+    // The broker's history says 500.00 before October and not what in; the bank and what a friend owes are known.
+    let mut record = held("acct", "2026-10-15", &[("XYZ", "STK", 130_000)], 20_000, json!([["2026-09-30", 50_000], ["2026-10-15", 151_250]]));
+    record["other"] = json!(1_250);
+    let mut b = budget(
+        json!([account("bank", "cash", ""), account("acct", "tracking", "investment"), account("friend", "tracking", "receivable")]),
+        &[
+            tx("start", "2026-09-01", "bank", 600_000), tx("before", "2026-09-10", "acct", 50_000), tx("lent", "2026-09-12", "friend", 9_000),
+            tx("in", "2026-10-10", "acct", 101_250), tx("pay", "2026-10-02", "bank", 7_000), tx("back", "2026-10-03", "friend", -4_000),
+        ],
+        json!([record]),
+    );
+    let s = read(&b, &range("2026-10", "2026-10"), Some("2026-10-20")).unwrap();
+    assert_eq!(s.start_unknown, ["acct"]);
+    let sections = |s: &BalanceSheet| -> Vec<(&'static str, Option<i64>, i64)> { s.sections.assets.iter().map(|t| (t.section, t.start, t.end)).collect() };
+    assert_eq!(sections(&s), [
+        (CASH, Some(600_000), 607_000), (BROKER_CASH, None, 20_000), ("Stocks", None, 130_000), (ACCRUED, None, 1_250), (RECEIVABLES, Some(9_000), 5_000),
+    ]);
+    // What no section has of the start is what the account was worth then.
+    let known: i64 = s.sections.assets.iter().filter_map(|t| t.start).sum();
+    assert_eq!(s.totals.assets.start - known, s.by_account.iter().find(|a| a.account_id == "acct").unwrap().start);
+    // The cash on hand is both kinds.
+    assert_eq!((s.cash.liquid, s.cash.budget, s.cash.broker, s.cash.other), (627_000, 607_000, 20_000, 0));
+    // The bank's row is the same figure whether or not the broker's start is known.
+    b.transactions.retain(|t| t.id != "before");
+    let known = read(&b, &range("2026-10", "2026-10"), Some("2026-10-20")).unwrap();
+    assert_eq!(sections(&known)[0], (CASH, Some(600_000), 607_000));
 }
 
 #[test]

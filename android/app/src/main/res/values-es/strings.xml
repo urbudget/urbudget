@@ -4568,4 +4568,6 @@
     <string name="bank_reverse_signs">Las compras llegan como dinero entrante</string>
     <string name="category_usage_savings_goals">Metas de ahorro</string>
     <string name="account_type_term_deposit_one">Depósito a plazo</string>
+    <string name="section_accrued_income">Ingresos devengados</string>
+    <string name="section_broker_cash">Efectivo en el bróker</string>
 </resources>

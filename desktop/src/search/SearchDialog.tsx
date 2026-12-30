@@ -11,8 +11,8 @@
 // group in All, each group expanding in place; Transactions has "See all matching transactions".
 // Related is its own cell; its links open underneath as rows. Suggestions are offered, never
 // applied without a choice. Loading, no matches and an unavailable source each read differently,
-// and a partial or unavailable source never reads as all clear. The active row keeps its place as
-// slower groups arrive.
+// and a partial or unavailable source never reads as all clear. The active row is the best match as
+// slower groups arrive, unless another was moved to: that one keeps its place.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Search, ShieldAlert, X } from "lucide-react";
 import { formatDate } from "../format";
@@ -290,10 +290,14 @@ export function SearchDialog(props: SearchDialogProps) {
     return out;
   }, [picking, empty, zero, scope, status, page, base, expanded, relatedOpen, budgetOpen]);
 
-  // The active row: kept by its key while rows arrive; the first row when it's gone.
-  const activeRow = rows.find((r) => r.key === active && r.kind !== "prompt") ?? rows.find((r) => r.kind !== "prompt") ?? null;
+  // The active row: the best match, until the person moves to another. That one is kept while rows
+  // arrive, until it's gone: by its key, or as the same result, now under its group rather than the
+  // best match, or the best match itself.
+  const moved = (r: Row) => r.kind === "hit" && !!r.hit && (r.section === "best" ? !!active?.endsWith(`:${r.hit.key}`) : r.hit.key === active);
+  const chosen = active === null ? undefined : (rows.find((r) => r.key === active && r.kind !== "prompt") ?? rows.find(moved));
+  const activeRow = chosen ?? rows.find((r) => r.kind !== "prompt") ?? null;
   useEffect(() => {
-    if (activeRow && activeRow.key !== active) setActive(activeRow.key);
+    if (activeRow && active !== null && activeRow.key !== active) setActive(chosen?.key ?? null);
   }, [activeRow?.key]);
   useLayoutEffect(() => {
     if (activeRow) document.getElementById(activeRow.id)?.scrollIntoView?.({ block: "nearest" });
@@ -445,14 +449,18 @@ export function SearchDialog(props: SearchDialogProps) {
   const sources = page?.sources ?? [];
   const incomplete = sources.some((s) => s.state !== "complete" && ((s.source === "budget" && budgetOpen) || s.source === "app" || s.source === "learn"));
   const loadingSource = sources.some((s) => s.state === "loading");
+  const searching = status === "loading" || (status === "idle" && !page);
+  // Said beside the tabs, where it moves nothing, and only once it has taken a moment.
+  const working = picking || empty ? null
+    : searching ? <BusyLabel busy idle={null} working={t("Searching…")} />
+      : status !== "unavailable" && !count && !page?.best && loadingSource ? <BusyLabel busy idle={null} working={t("Still searching your budget…")} /> : null;
   const stateLine = (): ReactNode => {
     if (picking) return t("Which account?");
     if (empty) return null;
-    // Said only once it has taken a moment, so a quick answer doesn't flash it.
-    if (status === "loading" || (status === "idle" && !page)) return <BusyLabel busy idle={null} working={t("Searching…")} />;
+    if (searching) return null;
     if (status === "unavailable") return t("Search couldn't run just now.");
     if (!count && !page?.best) {
-      if (loadingSource) return <BusyLabel busy idle={null} working={t("Still searching your budget…")} />;
+      if (loadingSource) return null;
       if (incomplete) return t("No matches so far. Some of your budget couldn't be searched.");
       // Only filters, with nothing typed: no empty quotes.
       const asked = text.trim() ? text : link?.label;
@@ -516,7 +524,8 @@ export function SearchDialog(props: SearchDialogProps) {
             <X size={17} />
           </button>
         </div>
-        <div className="search-scopes" role="tablist" aria-label={t("Search in")}>
+        <div className="search-scopes">
+        <div role="tablist" aria-label={t("Search in")}>
           {SCOPES.map((s) => (
             <button
               key={s}
@@ -535,6 +544,8 @@ export function SearchDialog(props: SearchDialogProps) {
               {t(SCOPE_LABELS[s])}
             </button>
           ))}
+        </div>
+        <span className="search-working" role="status">{working}</span>
         </div>
         {(chips.length > 0 || link) && (
           <div className="search-chips" aria-label={t("Filters")} role="group">

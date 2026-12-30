@@ -631,6 +631,8 @@ export type Budget = {
   loans?: LoanTerms[];
   /** What brokers report each investment account holds (investments.rs), one entry per account. */
   investments?: Holdings[];
+  /** Each savings account's rates and recorded interest, by the account's id (the engine's own, savings/). */
+  savingsPlans?: { id: string; terms?: unknown[] }[];
   schemaVersion: number;
   ynabPlanId?: string;
   importedAt?: string;

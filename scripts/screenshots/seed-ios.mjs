@@ -65,7 +65,9 @@ function csvEscape(v) {
  */
 export function buildLocalizedIosSeed(lang, { today } = {}) {
   const spec = SHOWCASE[lang] ?? SHOWCASE.en;
-  const now = today ? new Date(`${today}T12:00:00Z`) : new Date();
+  // Today where the simulator is, not in UTC: they differ around midnight.
+  const local = new Date();
+  const now = today ? new Date(`${today}T12:00:00Z`) : new Date(Date.UTC(local.getFullYear(), local.getMonth(), local.getDate(), 12));
   const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const todayIso = isoDate(todayUtc);
   const curYear = todayUtc.getUTCFullYear();
@@ -344,8 +346,13 @@ export function buildLocalizedIosSeed(lang, { today } = {}) {
   }
   addAssign(firstYm, 'cat-emergency', firstEmergency);
 
-  // 6 upcoming Scheduled bills & salary (always strictly within next 30 days of todayIso!)
-  const schedDates = [3, 7, 11, 18, 20, 23].map((d) => addDays(todayUtc, d));
+  // 6 upcoming Scheduled bills & salary: each on the day of the month its past payments were made,
+  // the next one after today (so always within the coming month).
+  const nextOn = (day) => {
+    const thisMonth = dayInMonth(currentYm, day);
+    return thisMonth > todayIso ? thisMonth : dayInMonth(ymString(curYear, curMonth0 + 1), day);
+  };
+  const schedDates = [16, 15, 5, 1, 2, 4].map(nextOn);
   const schedules = [
     {
       id: 'sched-streaming',

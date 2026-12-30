@@ -58,14 +58,17 @@ describe("on the Budget page", () => {
     );
     return { actions, undo };
   }
-  const card = () => {
+  /** Rent's details, once they're in: they come with what's said of it. */
+  const card = async () => {
     fireEvent.click(screen.getAllByRole("button").find((b) => b.textContent?.startsWith("Rent"))!);
-    return screen.getByRole("complementary", { name: "Details" });
+    const details = screen.getByRole("complementary", { name: "Details" });
+    await within(details).findByRole("heading", { name: "Rent" });
+    return details;
   };
 
   it("snoozes from the target's card in one click, with Undo", async () => {
     const { actions, undo } = page(row());
-    const details = card();
+    const details = await card();
     await act(async () => void fireEvent.click(within(details).getByRole("button", { name: "Snooze" })));
     expect(actions).toEqual([{ type: "snoozeTarget", categoryId: "rent", month: NOW, snoozed: true }]);
     const toast = (await screen.findByText(`Rent is snoozed for ${monthName(NOW)}.`)).closest<HTMLElement>(".toast") ?? document.body;
@@ -75,7 +78,7 @@ describe("on the Budget page", () => {
 
   it("says a snoozed target is, until when, and ends it from the same place, in a later month too", async () => {
     const { actions } = page(row(at(3)), at(2));
-    const details = card();
+    const details = await card();
     expect(within(details).getByRole("status").textContent).toContain(`Snoozed until ${monthName(at(3))}`);
     expect(within(details).queryByRole("button", { name: "Snooze" })).toBeNull();
     await act(async () => void fireEvent.click(within(details).getByRole("button", { name: "End snooze" })));
@@ -98,12 +101,12 @@ describe("on the Budget page", () => {
     page(row(undefined, { snooze: undefined }));
     menu();
     expect(screen.queryByRole("menuitem", { name: /snooze/i })).toBeNull();
-    expect(within(card()).queryByRole("button", { name: /snooze/i })).toBeNull();
+    expect(within(await card()).queryByRole("button", { name: /snooze/i })).toBeNull();
   });
 
-  it("isn't in the target's form", () => {
+  it("isn't in the target's form", async () => {
     page(row());
-    const details = card();
+    const details = await card();
     fireEvent.click(within(details).getByRole("button", { name: "Edit target" }));
     expect(within(details).getByRole("textbox", { name: "Amount" })).toBeTruthy();
     expect(within(details).queryByRole("checkbox", { name: /snooze/i })).toBeNull();

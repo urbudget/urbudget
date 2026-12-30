@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { produce } from "immer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -171,21 +171,26 @@ it("refreshes a mounted preview at rollover and does not reuse a pre-rollover ca
   vi.setSystemTime(new Date("2026-10-31T23:59:50"));
   const preview = vi.mocked(api.autoAssignOptions);
   const values = (amount: number) => ({ underfunded: { net: amount, count: 1, assigns: amount, returns: 0 } });
-  preview.mockResolvedValueOnce(values(10000)).mockResolvedValueOnce(values(5000)).mockResolvedValueOnce(values(4000));
+  // This month's own; the ones either side, worked out ahead, are read at other months.
+  const answers = [10000, 5000, 4000];
+  const usual = preview.getMockImplementation()!;
+  preview.mockImplementation(async (_budget, month) => values(month === "2026-11" ? answers.shift()! : 0));
+  const read = () => preview.mock.calls.filter(([, month]) => month === "2026-11").length;
   const props = { budget: demoBudget(), month: "2026-11", ids: ["groceries"], all: true, readyToAssign: 10000, onApply: vi.fn() };
   const first = render(<QuickAssign {...props} />);
   await act(async () => { await vi.advanceTimersByTimeAsync(350); });
   expect(screen.getByRole("button", { name: /Underfunded/ }).textContent).toContain("100.00 SAR to categories");
   await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
   expect(screen.getByRole("button", { name: /Underfunded/ }).textContent).toContain("50.00 SAR to categories");
-  expect(preview).toHaveBeenCalledTimes(2);
+  expect(read()).toBe(2);
   first.unmount();
   vi.setSystemTime(new Date("2026-12-01T08:00:00"));
   render(<QuickAssign {...props} />);
   await act(async () => { await vi.advanceTimersByTimeAsync(350); });
   expect(screen.getByRole("button", { name: /Underfunded/ }).textContent).toContain("40.00 SAR to categories");
-  expect(preview).toHaveBeenCalledTimes(3);
+  expect(read()).toBe(3);
   expect(api.autoAssignPreview).not.toHaveBeenCalled();
+  preview.mockImplementation(usual);
 });
 
 it("uses the resulting native RTA and future shortage when returned funds are still reserved", async () => {
@@ -241,7 +246,7 @@ it("opens saying it's working out the changes when they take a while, and fills 
   expect(within(dialog).getByRole("button", { name: "Apply to 2 categories" })).toHaveProperty("disabled", false);
 });
 
-it("keeps the same categories' figures while an edit is worked out, and never shows another selection's", async () => {
+it("keeps the same categories' figures while an edit is worked out, and another selection's until its own are in", async () => {
   const preview = vi.mocked(api.autoAssignOptions);
   const props = { month, all: true, readyToAssign: 10000, onApply: vi.fn() };
   const b = demoBudget();
@@ -258,9 +263,22 @@ it("keeps the same categories' figures while an edit is worked out, and never sh
     finish({ spentLastMonth: { net: 7000, count: 1, assigns: 7000, returns: 0 } });
   });
   expect(screen.getByRole("button", { name: /Spent last month/ }).textContent).toContain("70.00 SAR to categories");
-  // Another selection starts with no figures, not with these.
+  // Another selection: these hold until its own are in, not to be opened, and dim once that's slow.
+  preview.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
   view.rerender(<QuickAssign {...props} budget={edited} ids={["rent"]} />);
-  expect(screen.getByRole("button", { name: /Spent last month/ }).textContent).not.toContain("SAR");
+  const option = () => screen.getByRole("button", { name: /Spent last month/ });
+  expect(option().textContent).toContain("70.00 SAR to categories");
+  expect(option().closest("[inert]")).not.toBeNull();
+  expect(option().closest(".stale")).toBeNull();
+  await waitFor(() => expect(option().closest(".stale")).not.toBeNull());
+  expect(option().textContent).toContain("70.00 SAR to categories");
+  await act(async () => finish({ spentLastMonth: { net: 4000, count: 1, assigns: 4000, returns: 0 } }));
+  expect(option().textContent).toContain("40.00 SAR to categories");
+  expect(option().closest("[inert]")).toBeNull();
+  // Another month's never show.
+  preview.mockImplementationOnce(() => new Promise(() => {}));
+  view.rerender(<QuickAssign {...props} month={shiftMonth(month, 1)} budget={edited} ids={["groceries", "dining"]} />);
+  expect(option().textContent).not.toContain("SAR");
 });
 
 describe("selected Underfunded's limit (F08)", () => {
@@ -358,4 +376,25 @@ describe("selected Underfunded's limit (F08)", () => {
     expect(autoAssignAction("underfunded", "2026-11", ["rent"], false, "2026-11", [], "2026-11-30")).toEqual(
       expect.objectContaining({ expectedAsOfDate: "2026-11-30" }));
   });
+});
+
+it("works This month's options out for the months either side, so going to one finds them ready", async () => {
+  vi.useFakeTimers();
+  const preview = vi.mocked(api.autoAssignOptions);
+  const props = { budget: demoBudget(), ids: ["groceries"], readyToAssign: 10000, onApply: vi.fn() };
+  const months = () => new Set(preview.mock.calls.map(([, m]) => m));
+  const all = render(<QuickAssign {...props} month={month} all />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(months()).toEqual(new Set([month, shiftMonth(month, -1), shiftMonth(month, 1)]));
+  const asked = preview.mock.calls.length;
+  all.rerender(<QuickAssign {...props} month={shiftMonth(month, 1)} all />);
+  expect(preview.mock.calls.length).toBe(asked);
+  all.unmount();
+  // Only for the whole month: a selection's are its own.
+  vi.clearAllMocks();
+  render(<QuickAssign {...props} budget={demoBudget()} month={month} all={false} />);
+  await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(months()).toEqual(new Set([month]));
 });

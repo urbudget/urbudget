@@ -1946,7 +1946,8 @@ extension ReportMath {
         var help = String(localized: "Balances at the start of \(firstName) and the end of \(lastName). Set an account's type, or leave it out of net worth, in its settings.")
         if sheet.crossed { help += " " + String(localized: "Accounts below zero count as owed and loans or cards above zero as owned, whatever their type.") }
         if !sheet.startUnknown.isEmpty {
-            let names = nameList(sheet.startUnknown.map(name))
+            // With what each was worth then: the totals have it, and no line by type does.
+            let names = nameList(sheet.startUnknown.map { id in name(id) + (sheet.accountStarts[id].map { " (\(ctx.money($0)))" } ?? "") })
             help += " " + String(localized: "Start and change not shown by type, because what was held then isn't kept: \(names).")
         }
         if !sheet.unsplit.isEmpty {

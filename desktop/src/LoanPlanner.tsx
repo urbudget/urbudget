@@ -155,10 +155,11 @@ export function LoanPlanner({
   // A date asks the engine for the payment that clears it by then; otherwise more each month.
   const scenario: Scenario = by ? { payoffBy: by, lump: oneOff ?? 0 } : { acceptedMonthly: regular + (extra ?? 0), lump: oneOff ?? 0 };
   const tried = useLoanSchedule(budget, account.id, changed && extra !== null && oneOff !== null, { scenario }, `${extraText}\n${oneOffText}`);
-  const then = changed ? (tried.read?.projected ?? null) : null;
+  // The last answer stays while the next one is worked out: its figures change in place.
+  const then = changed ? (tried.shown?.projected ?? null) : null;
   // What the changes save on the plan, the engine's (loanSchedule): with `then`, both are there.
-  const saving = then ? tried.read : undefined;
-  const triedQuote = changed ? tried.read?.quote : undefined;
+  const saving = then ? tried.shown : undefined;
+  const triedQuote = changed ? tried.shown?.quote : undefined;
   // The quote's (the last one while it's read again); none until it's in.
   const shownQuote = quote ?? base.stale?.quote;
   const owed = shownQuote ? Math.max(0, shownQuote.owed) : undefined;

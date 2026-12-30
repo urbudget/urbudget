@@ -1,7 +1,7 @@
-import { useMemo, useState, type RefObject } from "react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 import { ArrowRight } from "lucide-react";
-import { Popover, usePageData } from "./ui";
-import { money, monthName } from "./format";
+import { Popover, useOpenWhenReady, usePageData, warmPage } from "./ui";
+import { money, monthName, shiftMonth } from "./format";
 import { engineRead } from "./bridge";
 import { TransactionLines, type ActivityLine } from "./TransactionLines";
 import type { Budget } from "./types";
@@ -88,12 +88,19 @@ export type MonthSpending = { month: string; categories: Record<string, Category
  * assignments, so typing an amount reads nothing. No month reads nothing.
  */
 export const useMonthSpending = (budget: Budget, month: string | null) =>
-  usePageData<MonthSpending>(
-    "subcategory-activity",
-    month,
-    month === null ? null : (signal) => engineRead<MonthSpending>(budget, "subcategoryActivity", { month }, signal),
-    [budget.transactions, budget.accounts, budget.categories, budget.subcategories, budget.investments],
-  );
+  usePageData<MonthSpending>("subcategory-activity", month, month === null ? null : readSpending(budget, month), spendingOf(budget));
+const readSpending = (budget: Budget, month: string) => (signal: AbortSignal) => engineRead<MonthSpending>(budget, "subcategoryActivity", { month }, signal);
+const spendingOf = (budget: Budget) => [budget.transactions, budget.accounts, budget.categories, budget.subcategories, budget.investments];
+/** Works out the months either side ahead while rows are open (`on`), so going to one finds them. */
+export function useMonthSpendingAhead(budget: Budget, month: string, on: boolean) {
+  const deps = spendingOf(budget);
+  useEffect(() => {
+    if (!on) return;
+    const stops = [-1, 1].map((step) => shiftMonth(month, step)).map((m) => warmPage("subcategory-activity", m, readSpending(budget, m), deps, { after: 300 }));
+    return () => stops.forEach((stop) => stop());
+    // `deps` are the budget's own.
+  }, [on, month, ...deps]);
+}
 
 /**
  * The Activity a category's budget figure links to: its lines and total as the budget counts them,
@@ -145,6 +152,9 @@ export function ActivityPopover({
   const chosen = selected && data?.rows.some((r) => same(selected, r.subcategoryId)) ? selected : undefined;
   // What Activity counts that Spending leaves out (money moved to or from investments), the engine's.
   const excluded = data?.excluded ?? 0;
+  // It opens with its lines, as tall as they make it, rather than empty and then growing.
+  const ready = (!!lines || !!activity.error) && (!detailed || !!spending.data || !!spending.error);
+  if (!useOpenWhenReady(ready)) return null;
   return (
     <Popover open onClose={onClose} anchor={anchor} placement="bottom-end" label={t("{name} activity", { name: categoryName })} className="activity-popover">
       <div className="activity-head">

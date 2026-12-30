@@ -16,53 +16,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { LANGUAGES } from './captions.mjs';
-import { seedEmulator, PKG as DEFAULT_PKG } from './seed-android.mjs';
+import { SHOWCASE } from './showcase-data.mjs';
+import { registerBudget, seedEmulator, PKG as DEFAULT_PKG } from './seed-android.mjs';
 
-const REVIEW_BUTTON_LABEL = {
-  en: 'Review',
-  ar: 'مراجعة',
-  es: 'Revisar',
-  de: 'Prüfen',
-  fr: 'Vérifier',
-  'pt-BR': 'Revisar',
-  ja: '確認',
-  ko: '검토',
-  it: 'Verifica',
-  tr: 'İncele',
-  pl: 'Przejrzyj',
-  ru: 'Проверка',
-  'zh-Hant': '檢視',
-  'zh-Hans': '审核',
-};
-
-const SHOW_MESSAGE_LABEL = {
-  en: 'Show message',
-  ar: 'إظهار الرسالة',
-  es: 'Mostrar mensaje',
-  de: 'Nachricht anzeigen',
-  fr: 'Afficher le message',
-  'pt-BR': 'Mostrar mensagem',
-  ja: 'メッセージを表示',
-  ko: '문자 보기',
-  it: 'Mostra messaggio',
-  tr: 'Mesajı göster',
-  pl: 'Pokaż wiadomość',
-  ru: 'Показать сообщение',
-  'zh-Hant': '顯示簡訊',
-  'zh-Hans': '显示短信',
-};
+/** A button's words in this language, from the strings the app itself shows. */
+function appWords(lang, key) {
+  const strings = JSON.parse(fs.readFileSync(new URL(`../../shared/strings/${lang}.json`, import.meta.url), 'utf8'));
+  return lang === 'en' ? strings[key].en : strings[key];
+}
 
 const DEVICE_PROFILES = {
+  // A large phone, 480 dp wide: long words and amounts fit (Russian, Polish, Turkish), and the
+  // category that needs money stands clear of the floating button.
   'android-phone': {
     size: '1080x2400',
-    density: 420,
+    density: 360,
     width: 1080,
-    reviewFallback: [540, 720],
+    reviewFallback: [540, 640],
     tabs: {
-      budget: [140, 2210],
-      transactions: [340, 2210],
-      accounts: [540, 2210],
-      reports: [740, 2210],
+      budget: [140, 2236],
+      transactions: [340, 2236],
+      accounts: [540, 2236],
+      reports: [740, 2236],
     },
   },
   'android-tablet-7': {
@@ -81,6 +56,8 @@ const DEVICE_PROFILES = {
     size: '2560x1600',
     density: 320,
     width: 2560,
+    // Wide enough for two panes: a category opens beside the budget and a transaction beside the list.
+    twoPanes: true,
     reviewFallback: [1378, 506],
     tabs: {
       budget: [92, 625],
@@ -120,6 +97,9 @@ function sleep(ms) {
 }
 
 function captureScreen(adbBin, serial, outPath, minBytes = 135000) {
+  // A stray Back can leave the app and bring another one forward: never take a picture of that.
+  const front = adb(adbBin, serial, ['shell', 'dumpsys activity activities | grep -m1 topResumedActivity']).toString('utf8');
+  if (!front.includes(` ${PKG}/`)) throw new Error(`${outPath}: another app is in front: ${front.trim()}`);
   let buf;
   for (let attempt = 0; attempt < 8; attempt++) {
     buf = adb(adbBin, serial, ['exec-out', 'screencap', '-p']);
@@ -142,7 +122,8 @@ function findTopmostNodeCenter(adbBin, serial, label) {
   try {
     adb(adbBin, serial, ['shell', 'uiautomator', 'dump', '/sdcard/ui.xml']);
     const xml = adb(adbBin, serial, ['exec-out', 'cat', '/sdcard/ui.xml']).toString('utf8');
-    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // The dump is XML: an "&" in the words is written out.
+    const escaped = label.replace(/&/g, '&amp;').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const reA = new RegExp(`text="${escaped}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, 'g');
     const reB = new RegExp(`bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"[^>]*text="${escaped}"`, 'g');
     const matches = [...xml.matchAll(reA), ...xml.matchAll(reB)];
@@ -218,6 +199,7 @@ try {
     if (!skipSeed) {
       console.log(`Seeding localized showcase data [${lang}]...`);
       seedEmulator({ adbBin, serial, lang, pkg: PKG });
+      if (lang === langs[0]) registerBudget({ adbBin, serial, pkg: PKG });
     }
     adb(adbBin, serial, ['shell', 'cmd', 'locale', 'set-app-locales', PKG, '--locales', lang]);
     adb(adbBin, serial, ['shell', 'cmd', 'uimode', 'night', 'no']);
@@ -260,11 +242,19 @@ try {
       // 2. Budget (light)
       adb(adbBin, serial, ['shell', 'cmd', 'uimode', 'night', 'no']);
       const budgetPath = path.join(dir, '2-budget.png');
+      if (profile.twoPanes) {
+        waitAndTapNode(adbBin, serial, SHOWCASE[lang].categories.utilities, 6, 700);
+        sleep(1300);
+      }
       captureScreen(adbBin, serial, budgetPath, 155000);
 
       // 3. Transactions (light — Scheduled band starts collapsed via native-preferences.xml)
       tapTab(adbBin, serial, profile, 'transactions', rtl);
       sleep(900);
+      if (profile.twoPanes) {
+        waitAndTapNode(adbBin, serial, SHOWCASE[lang].payees.coffee2, 6, 700);
+        sleep(1300);
+      }
       captureScreen(adbBin, serial, path.join(dir, '3-track-spending.png'), 140000);
 
       // 5. Reports (light — downward spending trend)
@@ -295,7 +285,7 @@ try {
       // 1. Bank messages Review (light — warm intent, wait for Review chip, then expand topmost raw bank SMS!)
       adb(adbBin, serial, ['shell', `am start -n ${PKG}/app.urbudget.nativeapp.MainActivity --es app.urbudget.page 'Bank messages'`]);
       sleep(1400);
-      const reviewLabel = REVIEW_BUTTON_LABEL[lang] ?? 'Review';
+      const reviewLabel = appWords(lang, 'common_review');
       const foundReview = waitAndTapNode(adbBin, serial, reviewLabel, 8, 900);
       if (!foundReview) {
         const [fx, fy] = profile.reviewFallback;
@@ -303,7 +293,7 @@ try {
         adb(adbBin, serial, ['shell', 'input', 'tap', String(tx), String(fy)]);
       }
       sleep(1100);
-      const showLabel = SHOW_MESSAGE_LABEL[lang] ?? 'Show message';
+      const showLabel = appWords(lang, 'sms_show_message');
       const foundShow = waitAndTapNode(adbBin, serial, showLabel, 5, 700);
       if (!foundShow) {
         console.warn(`  [warn] Could not find "${showLabel}" chip for [${lang}] on ${device}`);

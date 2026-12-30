@@ -91,7 +91,7 @@ export function configureFormat(b: {
 }
 export const activeFormat = () => active;
 
-const grouped = (whole: number, group: string) => {
+export const grouped = (whole: number, group: string) => {
   const s = String(whole);
   if (!group || s.length < 4) return s;
   let out = "";

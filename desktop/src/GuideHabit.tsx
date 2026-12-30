@@ -250,7 +250,7 @@ export function JourneyCard({ budget, budgetId, month }: { budget: Budget; budge
           </ol>
         ) : (
           <p className="journey-next">
-            <span>{t("Next: {step}", { step: next.title })}</span> {next.text}
+            <strong>{t("Next: {step}", { step: next.title })}</strong> <span>{next.text}</span>
           </p>
         )}
         <div className="journey-actions">
@@ -290,7 +290,7 @@ export function CheckinDialog({ budget, close, toBudget }: { budget: Budget; clo
     });
   };
   return (
-    <Modal title={t("Weekly check-in")} close={close} className="guide-checkin">
+    <Modal title={t("Weekly check-in")} close={close} className="guide-checkin" ready={!!checkin}>
       {checkin ? (
         <>
           <ol className="checkin-steps">

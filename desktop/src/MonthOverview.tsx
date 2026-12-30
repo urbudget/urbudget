@@ -4,7 +4,7 @@ import { openExplain } from "./guideState";
 import { QuickAssignError, QuickGroups, quickEffect, useQuickAssign, type UnderfundedChoice } from "./QuickAssign";
 import { money, monthOnly, shiftMonth } from "./format";
 import type { Budget, Summary } from "./types";
-import { PageProgress, Reveal, SlowSpinner } from "./ui";
+import { PageProgress, Reveal, SlowSpinner, Steady } from "./ui";
 import { useMasked } from "./ui/privacy";
 import { t, tn } from "./i18n";
 
@@ -110,8 +110,10 @@ export function MonthOverview({
   // Hidden amounts: no "+" or "−" before the mask to say which way it goes (its colour stays).
   const masked = useMasked();
   const Op = ({ n }: { n: number }) => (masked ? null : <span className="op">{n < 0 ? "−" : "+"}</span>);
+  // Another month's panel comes whole: a line that depends on what can be assigned (what Unassigned
+  // covers) would otherwise drop out and come back, moving everything under it.
   return (
-    <>
+    <Steady waiting={calculating}>
       <div className="inspector-head">
         <div>
           <h2>{t("This month")}</h2>
@@ -249,6 +251,6 @@ export function MonthOverview({
       </Fold>
       {recent}
       {qa.dialog}
-    </>
+    </Steady>
   );
 }
