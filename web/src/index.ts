@@ -13,7 +13,6 @@ import { googleBilling, refreshGooglePurchases } from "./billing/google";
 import { googleNotifications } from "./billing/google-rtdn";
 import { downloads, files, releases, TEAM_COOKIE } from "./releases";
 import { visits } from "./visits";
-import { reporting, expireReports } from "./reporting";
 import { usage } from "./usage";
 import { fetchAppStore, fetchAppStoreRatings, fetchPlay, fetchPlayPageRating, fetchStore, snapshotGitHub } from "./channels";
 import { cleanupSyncObjects, syncActive, syncUsage } from "./sync";
@@ -150,7 +149,6 @@ api.all("/sync/*", c => c.json({
 api.route("/releases", releases);
 api.route("/visits", visits);
 api.route("/usage", usage);
-api.route("/reports/v1", reporting);
 api.route("/admin", admin);
 api.route("/assistant-reports", assistantReports);
 
@@ -208,14 +206,7 @@ export default {
    * from GitHub, the Microsoft Store, Google Play and the App Store, and forget expired sessions,
    * rate limits, problems and reports.
    */
-  async scheduled(_controller: ScheduledController, env: Env, ctx?: ExecutionContext) {
-    // A billing outage cannot suspend erasure. Never block sync maintenance
-    // on the optional database in the Worker.
-    if (env.REPORT_DB) {
-      const expiry = expireReports(env).catch(() => console.warn("optional_reporting_cleanup_failed"));
-      if (ctx) ctx.waitUntil(expiry);
-      else await expiry;
-    }
+  async scheduled(_controller: ScheduledController, env: Env) {
     await refreshGooglePurchases(env);
     await settleAppleSubscriptions(env);
     try { await maintainSyncV2(env); } catch (error) { console.error("[sync-v2-maintenance]", error); }

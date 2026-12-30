@@ -31,6 +31,9 @@ jobs:
 
   bundle:
     needs: integrity
+    env:
+      # Pin this opt-in packaging decision to the reviewed reporting schema.
+      URBUDGET_REPORTS: ${{ vars.REPORTING_RELEASE == '1.2.1' && github.ref == 'refs/tags/android-v1.2.1' && '1' || '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: google-play

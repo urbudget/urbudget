@@ -7,3 +7,8 @@ CREATE TABLE IF NOT EXISTS summary (
 CREATE INDEX IF NOT EXISTS summary_owner ON summary(owner);
 CREATE INDEX IF NOT EXISTS summary_day ON summary(stream,day);
 CREATE TABLE IF NOT EXISTS withdrawn(owner TEXT PRIMARY KEY, until_day TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS erasure_cursor (
+  id INTEGER PRIMARY KEY CHECK (id=1), applied INTEGER NOT NULL CHECK (applied>=0)
+);
+INSERT OR IGNORE INTO erasure_cursor VALUES(1,0);
+CREATE INDEX IF NOT EXISTS withdrawal_expiry ON withdrawn(until_day);

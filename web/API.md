@@ -81,6 +81,19 @@ info they carry rather than by their type, so late, repeated or out-of-order del
 nothing. Handled, test, summary and unknown-subscription deliveries return 200; an invalid one
 400; a temporary failure 5xx, so Apple retries. Bodies are bounded to 128 KiB.
 
+## Optional app reports
+
+A separate [reporting Worker](src/reporting-worker.ts) serves these paths under `/api/v1`. See [operations and recovery](../docs/plans/1.2.1-analytics/HOSTED.md). The anonymous daily count remains independent.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /reports/v1/policy` | Non-cacheable `collect` and `upload` flags. Both are false while closed. |
+| `POST /reports/v1/daily` | A fixed [catalog](reporting/catalog.json) of capped daily counts with a delivery ID. A retry of a committed report returns 204. Paused intake returns 503. |
+| `POST /reports/v1/forget` | Takes only a random deletion secret. Returns 204 after durable removal and protection from late retries. Remains available during a pause. |
+| `GET /admin/insights` | Cloudflare Access and both reporting administrator lists restrict the aggregates. Browser navigation returns a standalone page. The Admin panel requests JSON. |
+
+Report submissions and withdrawals require JSON, an exact length of at most 4096 bytes, and no cookies or account authorization. Policy, delivery and deletion have separate quotas.
+
 ## Assistant reports
 
 `POST /assistant-reports` requires no account and accepts only `{ text, reason? }` as JSON.

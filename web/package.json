@@ -11,6 +11,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply urbudget --remote",
     "check": "tsc --noEmit && vitest run",
     "test": "vitest run",
+    "check:reports": "node scripts/reporting-local.mjs",
     "requests": "node scripts/requests.mjs",
     "images": "node scripts/images.mjs",
     "sitemap": "node scripts/sitemap.mjs",
@@ -20,6 +21,8 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261001.0",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261012.1-beta",
     "sharp": "^0.35.0",
     "typescript": "~5.9.0",
     "vitest": "^5.0.4",

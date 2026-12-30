@@ -1,9 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { reportApp } from "../src/reporting-worker";
 import { signWebhook } from "../src/billing/polar";
 import worker, { app } from "./legacy-worker";
 import { normalizeRef } from "../src/releases";
 import { base64url, mondayOf, utf8 } from "../src/util";
-import { testEnv, type TestEnv } from "./fakes";
+import { fakeD1, testEnv, type TestEnv } from "./fakes";
 
 let env: TestEnv;
 let fetches: { url: string; method: string; headers: Headers }[];
@@ -116,6 +118,29 @@ describe("admin access", () => {
     env.ACCESS_TEAM_DOMAIN = "urbudget";
     env.ACCESS_AUD = "aud-tag";
     env.ADMIN_EMAILS = "owner@example.com, helper@example.com";
+  });
+
+  it("limits the standalone dashboard to Access identities on both reporting lists", async () => {
+    const summary = fakeD1();
+    const log = fakeD1();
+    try {
+      summary.sqlite.exec(readFileSync(new URL("../reporting/schema.sql", import.meta.url), "utf8"));
+      log.sqlite.exec(readFileSync(new URL("../reporting/erasures.sql", import.meta.url), "utf8"));
+      env.REPORT_DB = summary;
+      env.REPORT_ERASURES = log;
+      env.REPORT_ADMINS = "owner@example.com, excluded@example.com";
+      const page = async (email: string) => reportApp.request("/api/v1/admin/insights", {
+        headers: { Accept: "text/html", "Cf-Access-Jwt-Assertion": await accessToken(claims({ email })) },
+      }, env);
+      expect((await page("excluded@example.com")).status).toBe(403);
+      expect(await (await page("helper@example.com")).json()).toEqual({ available: false });
+      const response = await page("owner@example.com");
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("Collection paused");
+    } finally {
+      summary.sqlite.close();
+      log.sqlite.close();
+    }
   });
 
   it("lets in an admin with a valid Access token, and nobody else", async () => {

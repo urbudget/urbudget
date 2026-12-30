@@ -1,11 +1,14 @@
 import { beforeEach, afterEach, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { app } from "../src/index";
+import { reportApp as app } from "../src/reporting-worker";
+import { reconcile } from "../src/reporting-recovery";
 import { expireReports, insights, validSummary } from "../src/reporting";
 import { sha256 } from "../src/util";
 import { fakeD1, testEnv, type TestEnv } from "./fakes";
 
-let env: TestEnv, reports: ReturnType<typeof fakeD1>;
+let env: TestEnv,
+  reports: ReturnType<typeof fakeD1>,
+  erasures: ReturnType<typeof fakeD1>;
 const secret = "a".repeat(64);
 const day = (n = 0) =>
   new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
@@ -46,12 +49,23 @@ beforeEach(async () => {
   );
   reports.sqlite.exec(schema);
   reports.sqlite.exec(schema);
+  erasures = fakeD1();
+  const deletionSchema = readFileSync(
+    new URL("../reporting/erasures.sql", import.meta.url),
+    "utf8",
+  );
+  erasures.sqlite.exec(deletionSchema);
+  erasures.sqlite.exec(deletionSchema);
+  env.REPORT_ERASURES = erasures;
   env.REPORT_DB = reports;
   env.REPORT_COLLECT = "1";
   env.REPORT_UPLOAD = "1";
+  env.REPORT_POLICY_LIMIT = { limit: async () => ({ success: true }) };
+  env.REPORT_DELETE_LIMIT = { limit: async () => ({ success: true }) };
   env.REPORT_LIMIT = { limit: async () => ({ success: true }) };
 });
 afterEach(() => {
+  erasures.sqlite.close();
   reports.sqlite.close();
   env.DB.sqlite.close();
 });
@@ -104,6 +118,22 @@ it("rejects payloads outside the closed schema and test builds", async () => {
   env.REPORT_DB = env.DB;
   expect((await post(sample)).status).toBe(503);
   expect(rows()).toEqual([]);
+});
+it("checks the wire length and closes intake if policy or deletion is unavailable", async () => {
+  for (const headers of [
+    { "Content-Length": "1" },
+    { "Content-Length": "4096" },
+    { "Content-Length": "4097" },
+    { "Content-Encoding": "gzip" },
+  ])
+    expect((await post(sample, "daily", headers)).status).toBe(400);
+  env.REPORT_POLICY_LIMIT = undefined;
+  expect((await post(sample)).status).toBe(503);
+  expect((await post({ secret }, "forget")).status).toBe(204);
+  env.REPORT_POLICY_LIMIT = { limit: async () => ({ success: true }) };
+  env.REPORT_DELETE_LIMIT = undefined;
+  expect((await post(sample)).status).toBe(503);
+  expect(rows()).toHaveLength(0);
 });
 it("uses a complete week, suppresses small groups and has no per-copy drill-down", async () => {
   const end = (await insights(reports)).end;
@@ -223,6 +253,29 @@ it("requires a separate allowed administrator even for aggregates", async () => 
   env.DEV_LOGIN_CODES = undefined;
   expect((await dashboard()).status).toBe(403);
 });
+it("serves the protected HTML dashboard independently of the site without exposing individual summaries", async () => {
+  const page = () =>
+    app.request(
+      "/api/v1/admin/insights",
+      { headers: { Accept: "text/html" } },
+      env,
+    );
+  await post(sample);
+  env.REPORT_ADMINS = "dev@localhost";
+  env.REPORT_COLLECT = "0";
+  const response = await page();
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(response.headers.get("content-security-policy")).toContain(
+    "frame-ancestors 'none'",
+  );
+  const body = await response.text();
+  expect(body).toContain("Collection paused");
+  expect(body).toContain("Uploads paused");
+  expect(body).toContain("First budget");
+  expect(body).not.toContain(sample.owner);
+  env.DEV_LOGIN_CODES = undefined;
+  expect((await page()).status).toBe(403);
+});
 it("pairs checkout starts with offers only within one week, counting each installation once", async () => {
   const end = (await insights(reports)).end;
   const yesterday = new Date(Date.parse(end) - 86400000)
@@ -326,3 +379,93 @@ if (process.env.REPORT_LOOPBACK === "1")
       listener.close();
     }
   }, 120000);
+
+it("replays acknowledged withdrawals before showing a restored dashboard or accepting a retry", async () => {
+  const dashboard = () => app.request("/api/v1/admin/insights", {}, env);
+  env.REPORT_ADMINS = "dev@localhost";
+  await post(sample);
+  const old = rows();
+  expect(old).toHaveLength(1);
+  expect((await post({ secret }, "forget")).status).toBe(204);
+  expect((await post({ secret }, "forget")).status).toBe(204);
+  expect(
+    erasures.sqlite.prepare("SELECT * FROM erasure_log").all(),
+  ).toHaveLength(1);
+  // Restore just the summary DB to the point before the acknowledged withdrawal.
+  const restore = () => {
+    reports.sqlite.exec(
+      "DELETE FROM withdrawn; UPDATE erasure_cursor SET applied=0",
+    );
+    for (const row of old)
+      reports.sqlite
+        .prepare("INSERT INTO summary VALUES(?,?,?,?,?,?,?,?,?)")
+        .run(...Object.values(row));
+  };
+  restore();
+  expect((await dashboard()).status).toBe(200);
+  expect(rows()).toEqual([]);
+  restore();
+  expect((await post(sample)).status).toBe(204);
+  expect(rows()).toEqual([]);
+  expect((await post({ ...sample, owner: id(98), batch: id(99) })).status).toBe(
+    204,
+  );
+  expect(rows()).toHaveLength(1);
+});
+it("recovers if storage fails after the erasure request commits and before the summary is deleted", async () => {
+  await post(sample);
+  reports.sqlite.exec(
+    "CREATE TRIGGER full_disk BEFORE DELETE ON summary BEGIN SELECT RAISE(ABORT,'full'); END",
+  );
+  expect((await post({ secret }, "forget")).status).toBe(503);
+  expect(rows()).toHaveLength(1);
+  expect(
+    reports.sqlite.prepare("SELECT applied FROM erasure_cursor").get(),
+  ).toEqual({ applied: 0 });
+  expect(
+    erasures.sqlite.prepare("SELECT high FROM erasure_head").get(),
+  ).toEqual({ high: 1 });
+  reports.sqlite.exec("DROP TRIGGER full_disk");
+  env.REPORT_COLLECT = "0";
+  env.REPORT_UPLOAD = "0";
+  await expireReports(env);
+  expect(rows()).toHaveLength(0);
+  expect((await post({ secret }, "forget")).status).toBe(204);
+});
+it("keeps reads closed while a long erasure backlog catches up and refuses a rolled-back journal", async () => {
+  env.REPORT_ADMINS = "dev@localhost";
+  for (let i = 1; i <= 35; i++)
+    expect((await post({ secret: id(i) }, "forget")).status).toBe(204);
+  const dashboard = () => app.request("/api/v1/admin/insights", {}, env);
+  reports.sqlite.exec(
+    "DELETE FROM withdrawn; UPDATE erasure_cursor SET applied=0",
+  );
+  expect((await dashboard()).status).toBe(503);
+  expect((await dashboard()).status).toBe(200);
+  expect(
+    reports.sqlite.prepare("SELECT COUNT(*) AS n FROM withdrawn").get(),
+  ).toEqual({ n: 35 });
+  erasures.sqlite.exec("UPDATE erasure_head SET high=0");
+  expect(await reconcile(env)).toBe(false);
+  expect((await dashboard()).status).toBe(503);
+  expect((await post(sample)).status).toBe(503);
+});
+it("holds intake if separation is missing, keeps a separate deletion quota and expires the log safely", async () => {
+  env.REPORT_LIMIT = { limit: async () => ({ success: false }) };
+  expect((await post(sample)).status).toBe(429);
+  expect((await post({ secret }, "forget")).status).toBe(204);
+  erasures.sqlite.exec("UPDATE erasure_log SET until_day='2020-01-01'");
+  reports.sqlite.exec("UPDATE withdrawn SET until_day='2020-01-01'");
+  await expireReports(env);
+  expect(erasures.sqlite.prepare("SELECT * FROM erasure_log").all()).toEqual(
+    [],
+  );
+  expect(await reconcile(env)).toBe(true);
+  for (const bad of [reports, env.DB, undefined]) {
+    env.REPORT_ERASURES = bad;
+    expect((await post({ secret }, "forget")).status).toBe(503);
+    expect(
+      (await app.request("/api/v1/reports/v1/policy", {}, env)).status,
+    ).toBe(503);
+  }
+});

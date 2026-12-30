@@ -28,6 +28,9 @@ jobs:
 
   build:
     needs: integrity
+    env:
+      # Pin this opt-in packaging decision to the reviewed reporting schema.
+      URBUDGET_REPORTS: ${{ vars.REPORTING_RELEASE == '1.2.1' && github.ref == 'refs/tags/desktop-v1.2.1' && '1' || '0' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false

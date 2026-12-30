@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 60
     environment: app-store
     env:
+      # Pin this opt-in packaging decision to the reviewed reporting schema.
+      URBUDGET_REPORTS: ${{ vars.REPORTING_RELEASE == '1.2.1' && github.ref == 'refs/tags/ios-v1.2.1' && '1' || '0' }}
       KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
       ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
     steps:
@@ -93,7 +95,7 @@ jobs:
           # every runner, until the account held as many as Apple allows (1 December 2026).
           xcodebuild -project ios/UrBudget.xcodeproj -scheme UrBudget -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build -archivePath "$RUNNER_TEMP/UrBudget.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" archive
+            URBUDGET_REPORTS="$URBUDGET_REPORTS" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" archive
           # An unsigned archive carries no entitlements, so the export would sign the app and its
           # widgets without the App Group the widgets read the budget's figures through. Sign the
           # extension, then the app, ad hoc with it (no certificate needed); the export signs them

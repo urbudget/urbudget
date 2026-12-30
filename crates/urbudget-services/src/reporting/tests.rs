@@ -413,3 +413,84 @@ fn measure_reporting_overhead() {
         }
     }
 }
+
+#[test]
+#[ignore = "Only run by web/scripts/reporting-local.mjs against loopback workerd"]
+fn process_consent_upload_restart_and_forget() {
+    let port = std::env::var("REPORT_TEST_PORT")
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
+    assert_eq!(crate::cloud::site(), format!("http://127.0.0.1:{port}"));
+    assert_eq!(option_env!("URBUDGET_REPORTS"), Some("1"));
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(dir.path()).unwrap();
+    let path = runtime.reporting.path.clone();
+    let initial = runtime.load().unwrap();
+    let saved = runtime
+        .call(
+            "save_budget",
+            json!({"budget":sample(),"expectedToken":initial["token"]}),
+        )
+        .unwrap();
+    let call = |r: &Runtime, p: Value| r.call("reporting", p).unwrap();
+    let tick = |r: &Runtime| call(r, json!({"action":"tick","channel":"direct"}));
+    let wait = |r: &Runtime| {
+        for _ in 0..500 {
+            if r.reporting.delivery.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("Reporting worker did not finish");
+    };
+    assert_eq!(tick(&runtime)["product"], false);
+    call(&runtime, json!({"action":"signal","name":"reports"}));
+    assert_eq!(call(&runtime, json!({}))["queue"], json!([]));
+    call(&runtime, json!({"action":"product","enabled":true}));
+    call(&runtime, json!({"action":"diagnostics","enabled":true}));
+    wait(&runtime);
+    assert_eq!(call(&runtime, json!({}))["collecting"], true);
+    let mut purchase = purchase();
+    purchase.memo = "private bank marker".into();
+    let edit = json!({"steps":[{"method":"saveTransaction","params":{"transaction":purchase}}],"requestId":"local-delivery-check","expectedToken":saved["token"]});
+    let reply = runtime.call("edit_budget", edit.clone()).unwrap();
+    assert_eq!(runtime.call("edit_budget", edit).unwrap()["replayed"], true);
+    for _ in 0..200 {
+        if change(&path, |s| {
+            Ok(s.queue.len() == 2 && s.queue.iter().any(|b| b.counts.get("manual") == Some(&1)))
+        })
+        .unwrap()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    change(&path, |s| {
+        assert_eq!(s.queue.len(), 2);
+        assert!(s.queue.iter().any(|b| b.counts.get("manual") == Some(&1)));
+        assert!(!s.view().to_string().contains("private bank marker"));
+        for b in &mut s.queue {
+            b.day = today() - chrono::Days::new(1);
+        }
+        s.next_try = 0;
+        Ok(())
+    })
+    .unwrap();
+    drop(runtime);
+    let again = Runtime::new(dir.path()).unwrap();
+    assert_eq!(again.load().unwrap()["token"], reply["token"]);
+    tick(&again);
+    wait(&again);
+    change(&path, |s| {
+        assert!(s.queue.iter().all(|b| b.day == today()));
+        Ok(())
+    })
+    .unwrap();
+    call(&again, json!({"action":"delete"}));
+    wait(&again);
+    let after = call(&again, json!({}));
+    assert_eq!(after["pendingDeletion"], false);
+    assert_eq!(after["queue"], json!([]));
+    assert_eq!(again.load().unwrap()["token"], reply["token"]);
+}

@@ -1,4 +1,3 @@
-import { insights } from "./reporting";
 import { rolloutReport } from "./sync-v2/dashboard";
 // The admin page's API, under /api/v1/admin: accounts, the assistant reports inbox, requests
 // (./requests.ts), and the numbers worth watching. Every route needs an admin signed in through Cloudflare Access
@@ -45,14 +44,6 @@ const text = (value: unknown, max: number) => (typeof value === "string" ? value
 
 export const admin = new Hono<AppEnv>();
 admin.use("*", requireAdmin);
-admin.get("/insights", async c => {
-  c.header("Cache-Control", "no-store");
-  const db=c.env.REPORT_DB;
-  if (!db || db===c.env.DB || !c.env.REPORT_ADMINS?.split(",").map(s=>s.trim()).includes(c.get("admin")))
-    return c.json({available:false});
-  try {return c.json({available:true,...await insights(db)});}
-  catch {return c.json({available:false},503);}
-});
 admin.route("/requests", requests);
 
 admin.get("/sync-rollout", async c => {

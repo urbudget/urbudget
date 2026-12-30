@@ -1,5 +1,6 @@
 // First-party, optional daily summaries. No sessions, accounts, free text or sync DB.
 import { Hono } from "hono";
+import { stores, reconcile, withdraw } from "./reporting-recovery";
 import type { AppEnv, Env } from "./env";
 import { sha256 } from "./util";
 import catalog from "../reporting/catalog.json";
@@ -68,10 +69,41 @@ export function validSummary(x: unknown): x is Summary {
 }
 
 export const reporting = new Hono<AppEnv>();
+// Validate the actual bytes as well as the declared size. Never parse a
+// compressed body, accumulate an unbounded stream or accept replacement text.
+async function boundedJSON(request: Request): Promise<unknown> {
+  if (request.headers.has("Content-Encoding")) return;
+  const size = Number(request.headers.get("Content-Length"));
+  const reader = request.body?.getReader();
+  if (!reader) return;
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value.length > size - offset) {
+        await reader.cancel();
+        return;
+      }
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+    if (offset === size)
+      return JSON.parse(
+        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+          bytes,
+        ),
+      );
+  } catch {
+    return;
+  } finally {
+    reader.releaseLock();
+  }
+}
 // Fail closed on an unprovisioned host. No request body or DB exception reaches the app logger.
 reporting.use("*", async (c, next) => {
-  if (!c.env.REPORT_DB || c.env.REPORT_DB === c.env.DB)
-    return c.body(null, 503);
+  if (!stores(c.env)) return c.body(null, 503);
   try {
     await next();
   } catch {
@@ -90,16 +122,18 @@ reporting.post("/:action", async (c) => {
     Number(c.req.header("content-length")) > 4096
   )
     return c.body(null, 400);
+  const limiter =
+    action === "forget" ? c.env.REPORT_DELETE_LIMIT : c.env.REPORT_LIMIT;
   if (
-    !c.env.REPORT_LIMIT ||
+    !limiter ||
     !(
-      await c.env.REPORT_LIMIT.limit({
+      await limiter.limit({
         key: c.req.header("CF-Connecting-IP") ?? "unknown",
       })
     ).success
   )
     return c.body(null, 429);
-  const input: unknown = await c.req.json().catch(() => null);
+  const input = await boundedJSON(c.req.raw);
   if (
     action === "forget" &&
     record(input) &&
@@ -107,20 +141,20 @@ reporting.post("/:action", async (c) => {
     id(input.secret)
   ) {
     const owner = await sha256(input.secret);
-    // Serialize removal against retries, including a request already in flight.
-    await db.batch([
-      db
-        .prepare("INSERT OR REPLACE INTO withdrawn VALUES(?1,?2)")
-        .bind(owner, date(100)),
-      db.prepare("DELETE FROM summary WHERE owner=?1").bind(owner),
-    ]);
+    await withdraw(c.env, owner, date(100));
     return c.body(null, 204);
   }
   if (action !== "daily" || !validSummary(input)) return c.body(null, 400);
   const { batch, owner, stream, day, platform, channel, version, counts } =
     input;
-  if (c.env.REPORT_UPLOAD !== "1" || c.env.REPORT_COLLECT !== "1")
+  if (
+    !c.env.REPORT_DELETE_LIMIT ||
+    !c.env.REPORT_POLICY_LIMIT ||
+    c.env.REPORT_UPLOAD !== "1" ||
+    c.env.REPORT_COLLECT !== "1"
+  )
     return c.body(null, 503);
+  if (!(await reconcile(c.env))) return c.body(null, 503);
   await db
     .prepare(
       `INSERT OR IGNORE INTO summary
@@ -140,15 +174,31 @@ reporting.post("/:action", async (c) => {
     .run();
   return c.body(null, 204);
 });
-reporting.get("/policy", (c) => {
+reporting.get("/policy", async (c) => {
   c.header("Cache-Control", "no-store");
-  const collect = Boolean(c.env.REPORT_LIMIT) && c.env.REPORT_COLLECT === "1";
+  if (
+    !c.env.REPORT_POLICY_LIMIT ||
+    !(
+      await c.env.REPORT_POLICY_LIMIT.limit({
+        key: c.req.header("CF-Connecting-IP") ?? "unknown",
+      })
+    ).success
+  )
+    return c.body(null, 429);
+  const collect = Boolean(
+    c.env.REPORT_LIMIT &&
+    c.env.REPORT_DELETE_LIMIT &&
+    c.env.REPORT_COLLECT === "1" &&
+    (await reconcile(c.env)),
+  );
   return c.json({ collect, upload: collect && c.env.REPORT_UPLOAD === "1" });
 });
 
 export async function expireReports(env: Env) {
-  const db = env.REPORT_DB;
-  if (!db || db === env.DB) return;
+  const pair = stores(env);
+  if (!pair) return;
+  const { db, log } = pair;
+  const caughtUp = await reconcile(env);
   await db.batch([
     db
       .prepare(
@@ -157,6 +207,11 @@ export async function expireReports(env: Env) {
       .bind(date(-89), date(-29)),
     db.prepare("DELETE FROM withdrawn WHERE until_day<?1").bind(date()),
   ]);
+  if (caughtUp)
+    await log
+      .prepare("DELETE FROM erasure_log WHERE until_day<?1")
+      .bind(date())
+      .run();
 }
 
 // Fixed, non-overlapping dimensions. No drill-down by account, copy or arbitrary date.
