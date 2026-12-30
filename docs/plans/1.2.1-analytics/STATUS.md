@@ -1,8 +1,12 @@
 # UrBudget 1.2.1 local handoff
 
-**30 December 2026 · App release authorized · New reporting stays off**
+**30 December 2026 · Release and source push held until analytics is ready · Local work only**
 
-The owner subsequently requested Opus’s five additional changes, a push to main and automatic distribution after store approval. The update includes the report and chart layout work in `10884a03`. The three release builds omit the unprovisioned reporting controls and bypass the optional service before opening any reporting database. The existing anonymous daily count is unchanged. No website or sync deployment is included. Enabling new reporting requires a separately packaged client with reviewed disclosures and a provisioned service. Check each store for the actual review outcome.
+The owner superseded the earlier automatic-release instruction and explicitly held both distribution and the main push. Do not push, tag, upload, submit, deploy, enable reporting or publish from this checkpoint. Reconfirm the next external step with the owner. Never resume a release from a previous draft setting or the end of a timer.
+
+Local commits `10884a03` and `c998514a` include the five additional Opus changes and 1.2.1. Automatic approval review blocked the push before execution. The Apple version draft was prepared before the hold, with 16 localized notes and automatic release selected. The open page showed **Prepare for Submission** on final inspection. No 1.2.1 build was uploaded, submitted or published. No signing tags were created. Recheck the build number and release setting when authorized.
+
+The new reports worked with synthetic local data. The release defaults hide the controls and bypass the service. The existing daily count is unchanged. Before the app builds, qualify ingestion, deletion after restore and pauses in isolation, verify the consent flow and disclosures, and address the separate service bindings and release setting listed below. Do not use the existing sync database for reports. Verify that the resulting signed clients actually expose the opt-in controls and remain usable with them off. An already packaged client with reporting excluded cannot gain that capability by changing a server flag.
 
 Based on local main at `8369743d`. The working tree includes desktop, Android and iOS version 1.2.1. Android uses 1002001. Assign a fresh iOS build number at packaging. The starting revision already includes the Opus interface work and whole-unit currency entry changes. The local qualification below preceded store preparation. The existing monitor has its own handoff.
 
@@ -82,7 +86,7 @@ For the mixed runs, use the isolated local harness in [sync-v2-checks](../../../
 
 ## Release decision and remaining work
 
-**Keep the new reporting service offline.** The preceding seven design stages remain a roadmap. The first implementation covers the core pipeline and the measurements above. No public reporting endpoint, reporting database or approved store disclosure is assumed.
+**Keep all work local until separately authorized.** The preceding seven design stages remain a roadmap. The first implementation covers the core pipeline and the measurements above. No public reporting endpoint, reporting database or approved store disclosure is assumed.
 
 1. Review the separate 1.2.0 observation, release holds and live service outcome before any rollout decision. Verify server eligibility support before a public patch starts reporting 1.2.1. The proof safeguards remain independent of analytics.
 2. Exercise signed upgrades and downgrades on actual Mac, Windows direct and Store, Linux, iPhone and both Fold screens. Verify permission wording, screen readers, RTL, restored copies, widgets, process death, low disk and background transitions. No native Windows or Linux execution or physical phone walkthrough was done in this pass.

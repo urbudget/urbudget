@@ -1,6 +1,6 @@
 # UrBudget 1.2.1 — Product analytics and diagnostics
 
-**App release preparation on 30 December 2026 · New reporting remains off**
+**30 December 2026 · Local only · Release and push held until analytics is ready**
 
 See [implementation and qualification](STATUS.md) for the working scope, evidence and remaining release decisions. The original design below records the intended measurements and acceptance criteria.
 
