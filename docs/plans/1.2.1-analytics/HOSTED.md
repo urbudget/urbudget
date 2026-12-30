@@ -1,10 +1,10 @@
 # Optional reporting service
 
-**30 December 2026 · Hosted and paused · App release held**
+**30 December 2026 · Initial verification while paused · 1.2.1 rollout authorized**
 
-The owner authorized provisioning this service, synthetic tests and access for the current Cloudflare account email only. Keep public collection and uploads off. The main push, signing, releases, site and sync deployments remain on hold. The 1.2.0 observation runs separately.
+After verification the owner authorized publishing the notices, enabling both opt-in paths, pushing main and submitting all three builds for automatic release. Keep the separate 1.2.0 sync service and its observation unchanged. The following evidence predates activation.
 
-## What is live
+## Initial hosted checks
 
 | Item | Verified state |
 | --- | --- |
@@ -28,7 +28,7 @@ The native loopback test used the real Rust service with a synthetic budget, loc
 - A withdrawal commits its reference to the independent log before the summary transaction removes matching rows, writes a retry fence and advances the cursor. Recovery replays up to 32 records per pass. Intake and aggregate queries wait on a backlog or a cursor ahead of the log. Check the summary cursor against the log head, verify cleanup and confirm a deleted synthetic record stays absent after redelivery before reopening. Retention is 90 days for usage and 30 days for diagnostics. Withdrawal references remain for about 100 days. Avoid restoring stale snapshots beyond this window.
 - Avoid raw report exports or request-body logs. Inspect counts, response statuses and checkpoint totals. The dashboard intentionally lags real time and suppresses small groups. Use synthetic tests and policy for immediate readiness checks.
 
-## Remaining release work
+## Checklist at the start of release
 
 1. Review the [notice](../../../web/public/privacy/index.html) and [app copy](../../../web/public/privacy/app/index.html). Both remain local. Before enabling data collection, publish the approved notice, verify that opt-in is off by default on clean and upgraded installs, and review store declarations for the actual signed build. No store declarations changed during provisioning.
 2. Review the new fields against [Apple App Privacy](https://developer.apple.com/app-store/app-privacy-details/), including Product Interaction, Performance Data and Other Diagnostic Data for analytics. Assess the rotating installation ID and linkage separately. For [Google Play Data safety](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en), check optional app interactions, diagnostics and app-level identifiers for analytics. For [Microsoft Store properties](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/enter-app-properties), recheck information collection and the public privacy URL. These are review notes for this change. Review the complete app when filing.

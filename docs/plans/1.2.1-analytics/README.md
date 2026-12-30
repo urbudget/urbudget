@@ -1,6 +1,6 @@
 # UrBudget 1.2.1 — Product analytics and diagnostics
 
-**30 December 2026 · [Hosted reporting](HOSTED.md) paused · GitHub and releases held**
+**30 December 2026 · [Hosted reporting](HOSTED.md) · 1.2.1 release authorized**
 
 See [implementation and qualification](STATUS.md) for the working scope, evidence and remaining release decisions. The original design below records the intended measurements and acceptance criteria.
 

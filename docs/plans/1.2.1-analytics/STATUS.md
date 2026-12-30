@@ -1,8 +1,8 @@
 # UrBudget 1.2.1 handoff
 
-**30 December 2026 · Reporting service deployed and paused · GitHub and app releases held**
+**30 December 2026 · Optional reporting and 1.2.1 release authorized**
 
-The owner authorized a separate hosted analytics service and synthetic qualification. See [hosted service and release gates](HOSTED.md). Keep public collection, the main push, release tags and store submissions on hold. The live sync Worker and its monitoring are outside this change.
+The owner subsequently authorized publishing the notice and store disclosures, enabling opt-in reporting, pushing main and submitting 1.2.1 for automatic release. The live sync Worker and its monitoring remain separate. See [the reporting handoff](HOSTED.md). Confirm the actual channel states before any retry.
 
 Local commits `10884a03` and `c998514a` include the five additional Opus changes and 1.2.1. Automatic approval review blocked the push before execution. The Apple version draft was prepared before the hold, with 16 localized notes and automatic release selected. The open page showed **Prepare for Submission** on final inspection. No 1.2.1 build was uploaded, submitted or published. No signing tags were created. Recheck the build number and release setting when authorized.
 
@@ -86,7 +86,7 @@ For the mixed runs, use the isolated local harness in [sync-v2-checks](../../../
 
 ## Release decision and remaining work
 
-**The reporting-only deployment is complete. Distribution remains on hold.** See [the deployment record](HOSTED.md) for current switches, qualification results and operational checks.
+**Initial qualification before release authorization.** See [the deployment record](HOSTED.md) for current switches, qualification results and operational checks.
 
 1. Review the separate 1.2.0 observation, release holds and live service outcome before any rollout decision. Verify server eligibility support before a public patch starts reporting 1.2.1. The proof safeguards remain independent of analytics.
 2. Exercise signed upgrades and downgrades on actual Mac, Windows direct and Store, Linux, iPhone and both Fold screens. Verify permission wording, screen readers, RTL, restored copies, widgets, process death, low disk and background transitions. No native Windows or Linux execution or physical phone walkthrough was done in this pass.
