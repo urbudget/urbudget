@@ -30,8 +30,8 @@ android {
         minSdk = 26
         targetSdk = 37
         // Preserve Tauri Android's million-based version scheme for in-place upgrades.
-        versionCode = providers.gradleProperty("versionCode").orElse("1002000").get().toInt()
-        versionName = "1.2.0"
+        versionCode = providers.gradleProperty("versionCode").orElse("1002001").get().toInt()
+        versionName = "1.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += requestedAbis }
         // Whether the engine is a debug build, which talks to URBUDGET_API's local server instead of
@@ -104,6 +104,8 @@ val buildRust = tasks.register("buildRustEngine") {
     group = "build"
     description = "Compile the desktop-shared Rust engine for Android ARM64 and x86_64."
     inputs.files(fileTree(repositoryRoot.resolve("crates")) { include("**/*.rs", "**/Cargo.toml", "**/Cargo.lock") })
+    inputs.file(repositoryRoot.resolve("web/reporting/catalog.json"))
+    inputs.property("optionalReports", providers.environmentVariable("URBUDGET_REPORTS").orElse("0"))
     inputs.property("androidAbis", requestedAbis)
     inputs.property("rustDebug", rustDebug)
     inputs.property("testSite", testSite)

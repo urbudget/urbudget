@@ -359,6 +359,7 @@ struct SettingsView: View {
                         .font(.footnote).foregroundStyle(Color.secondary)
                 }
             }
+            OptionalReports(usage: $usageCounts)
         } header: {
             Text("Privacy & data")
         }
@@ -544,6 +545,80 @@ private struct FlagNamesForm: View {
         case "blue": return String(localized: "Blue flag")
         case "purple": return String(localized: "Purple flag")
         default: return color.prefix(1).uppercased() + color.dropFirst() + " flag"
+        }
+    }
+}
+
+struct OptionalReports: View {
+    @Binding var usage: Bool
+    var welcome = false
+    @State private var state: JSON = .null
+    @State private var busy = false
+    @State private var failed = false
+    @State private var confirm = ""
+    @State private var expanded = false
+    private func label(_ name: String) -> String { state["labels"][name].string }
+
+    private func submit(_ action: String, _ enabled: Bool = false) {
+        guard !busy else { return }
+        busy = true
+        confirm = ""
+        if action == "off" { usage = false }
+        Task {
+            defer { busy = false }
+            do {
+                state = try await Task.detached(priority: .utility) {
+                    try NativeCore.service("reporting", ["action": .string(action), "enabled": .bool(enabled)])
+                }.value
+                failed = false
+            } catch { failed = true }
+        }
+    }
+    var body: some View {
+        Group {
+            if !state.isNull && !state["hidden"].bool && (!welcome || (usage && (!state["asked"].bool || state["product"].bool || state["diagnostics"].bool))) {
+                DisclosureGroup(label("title"), isExpanded: $expanded) {
+                    ForEach(["product", "diagnostics"], id: \.self) { key in
+                        Toggle(isOn: Binding(get: { state[key].bool }, set: { submit(key, $0) })) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(label(key))
+                                Text(label(key + "Help")).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if state["pendingDeletion"].bool {
+                        Button(label("pending") + " · " + label("retry")) { submit("retry") }
+                    }
+                    if !state["collecting"].bool && (state["product"].bool || state["diagnostics"].bool) {
+                        Text(label("paused")).foregroundStyle(.secondary)
+                    }
+                    DisclosureGroup(label("view")) {
+                        Text(label("example") + " · reports × 1 · saveFast × 2")
+                        Text(verbatim: state["queue"].array.isEmpty ? label("empty") : state["queue"].serialized())
+                            .font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                    if !state["asked"].bool && usage {
+                        Button(label("decline")) { submit("decline") }
+                    }
+                    if !welcome {
+                        Button(label("off")) { submit("off") }
+                        Button(label("reset")) { confirm = "reset" }
+                        Button(label("delete"), role: .destructive) { confirm = "delete" }
+                    }
+                }
+            }
+            if failed { Button("Try again") { submit("status") } }
+        }
+        .disabled(busy)
+        .onAppear { submit("status") }
+        .task(id: state["pendingDeletion"].bool || (!state["collecting"].bool && (state["product"].bool || state["diagnostics"].bool))) {
+            guard state["pendingDeletion"].bool || (!state["collecting"].bool && (state["product"].bool || state["diagnostics"].bool)) else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            submit("status")
+        }
+        .confirmationDialog(label(confirm), isPresented: Binding(get: { !confirm.isEmpty }, set: { if !$0 { confirm = "" } }), presenting: confirm) { key in
+            Button(label(key), role: .destructive) { submit(key) }
+            Button("Cancel", role: .cancel) {}
         }
     }
 }

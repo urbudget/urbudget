@@ -32,6 +32,7 @@ import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
+import app.urbudget.nativeapp.NativeServices
 import app.urbudget.nativeapp.NativePreferences
 import app.urbudget.nativeapp.ScheduleSummary
 import app.urbudget.nativeapp.upcomingSchedules
@@ -435,6 +436,7 @@ internal fun PrivacyCard(prefs: UiPreferences, openPolicy: () -> Unit) {
         // What it sends is read whole, not cut off after three lines.
         SwitchRow(stringResource(R.string.settings_usage_counts), prefs.usageCounts, prefs::setUsageCounts, subtitle = stringResource(R.string.settings_usage_counts_detail), divider = true,
             subtitleLines = Int.MAX_VALUE)
+        OptionalReports(prefs)
         ListRow(stringResource(R.string.settings_privacy), subtitle = stringResource(R.string.settings_privacy_detail), icon = Icons.Outlined.Shield, onClick = openPolicy)
     }
 }
@@ -472,4 +474,69 @@ internal fun ScheduleDialog(opened: JSONObject?, budget: JSONObject, vm: BudgetV
         // Deleted, the form's draft of the schedule's transaction goes with it.
         if (original != null) TextButton({ withCurrentBudget(openedBudget, vm) { vm.deleteSchedule(id); dropDraft(); close() } }) { Text(stringResource(R.string.schedule_delete), color = ur.negative) }
     })
+}
+
+// The shared service owns both switches. Don't restore a remembered choice after
+// process death or a change of display. Read the committed state again.
+@Composable
+internal fun OptionalReports(prefs: UiPreferences, welcome: Boolean = false) {
+    var state by remember { mutableStateOf<JSONObject?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    fun submit(action: String, enabled: Boolean = false) {
+        if (busy) return
+        busy = true
+        confirm = ""
+        if (action == "off") prefs.setUsageCounts(false)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    NativeServices.call("reporting", JSONObject().put("action",action).put("enabled",enabled)) as JSONObject
+                }
+            }
+            result.onSuccess { state = it }
+            failed = result.isFailure
+            busy = false
+        }
+    }
+    LaunchedEffect(Unit) { submit("status") }
+    if (failed) ListRow(stringResource(R.string.reports_retry), onClick = { submit("status") })
+    val data = state ?: return
+    if (data.optBoolean("hidden")) return
+    if (welcome && (!prefs.usageCounts || data.optBoolean("asked") && !data.optBoolean("product") && !data.optBoolean("diagnostics"))) return
+    val pending = data.optBoolean("pendingDeletion") || (!data.optBoolean("collecting") && (data.optBoolean("product") || data.optBoolean("diagnostics")))
+    LaunchedEffect(pending) {
+        if (pending) {
+            kotlinx.coroutines.delay(5_000)
+            submit("status")
+        }
+    }
+    val labels = data.optJSONObject("labels") ?: return
+    fun label(key: String) = labels.optString(key)
+    ListRow(label("title"), icon = Icons.Outlined.Shield, onClick = { expanded = !expanded })
+    if (!expanded) return
+    for (key in listOf("product","diagnostics")) {
+        SwitchRow(label(key),data.optBoolean(key),{ submit(key,it) },enabled = !busy,
+            subtitle = label(key+"Help"),subtitleLines = Int.MAX_VALUE,divider = true)
+    }
+    if (data.optBoolean("pendingDeletion")) ListRow(label("pending"), subtitle = label("retry"), onClick = { submit("retry") })
+    if (!data.optBoolean("collecting") && (data.optBoolean("product") || data.optBoolean("diagnostics"))) ListRow(label("paused"))
+    var show by remember { mutableStateOf(false) }
+    ListRow(label("view"),subtitle = label("example")+" · reports × 1 · saveFast × 2",onClick = { show = !show })
+    if (show) {
+        val queue = data.optJSONArray("queue")
+        Text(if (queue == null || queue.length()==0) label("empty") else queue.toString(2),
+            modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+    }
+    if (!data.optBoolean("asked") && prefs.usageCounts) ListRow(label("decline"),onClick={ submit("decline") })
+    if (welcome) return
+    ListRow(label("off"),onClick = { submit("off") })
+    for (key in listOf("reset","delete")) ListRow(label(key),onClick = { confirm = key })
+    if (confirm.isNotEmpty()) AlertDialog(onDismissRequest = { confirm = "" },
+        title = { Text(label(confirm)+"?") },
+        confirmButton = { TextButton({ submit(confirm) },enabled = !busy) { Text(label(confirm)) } },
+        dismissButton = { TextButton({ confirm = "" }) { Text(stringResource(R.string.common_cancel)) } })
 }

@@ -95,6 +95,11 @@ fn unassigned(s: &Summary) -> Explanation {
         0 => Phrase::new(t!("Every unit has a job.")),
         n => Phrase::new(t!("You've assigned {amount} more than you have. Take it back from a category, or wait until the money arrives.", amount = "{amount}")).amounts(vec![-n]),
     }];
+    if s.card_category_credit {
+        says.push(Phrase::new(t!("A card credit went back to its category this month. That money is already assigned.")));
+    } else if s.card_cash {
+        says.push(Phrase::new(t!("Positive card balances count as money in your budget.")));
+    }
     if overspent > 0 {
         says.push(Phrase::new(t!("Overspending isn't taken from Unassigned in the month it happens: if it isn't covered, it comes out of next month's.")));
     }
@@ -319,6 +324,21 @@ mod tests {
             transfer_account_id: Some(to.into()),
             transfer_status: Some(Cleared::Cleared),
         });
+    }
+
+    #[test]
+    fn explains_only_observed_card_cash_in_the_selected_month() {
+        let mut b = sample();
+        transfer(&mut b,"cash","card",12_500);
+        let paid=of(&b,Subject::Unassigned);
+        assert!(paid.says.iter().any(|s|s.text.contains("Positive card balances")));
+        spend(&mut b,"card",-2_500);
+        b.transactions.last_mut().unwrap().date="2026-10-19".into();
+        let refund=of(&b,Subject::Unassigned);
+        assert_eq!(refund.total.amount,paid.total.amount);
+        assert!(refund.says.iter().any(|s|s.text.contains("already assigned")));
+        let next=explain(&b,&at("2026-11"),&Subject::Unassigned).unwrap();
+        assert!(!next.says.iter().any(|s|s.text.contains("already assigned")));
     }
 
     #[test]

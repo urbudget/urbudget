@@ -5,6 +5,7 @@ vi.mock("./bridge", async () => {
   const { templatesFixture } = await import("./budgetTemplates.fixture");
   const { withEngine } = await import("./testEngine");
   return {
+    desktop: false,
     api: withEngine({
       listBudgets: vi.fn(async () => []),
       createBudget: vi.fn(async () => "sample-id"),

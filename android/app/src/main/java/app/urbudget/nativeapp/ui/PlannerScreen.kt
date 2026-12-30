@@ -379,6 +379,7 @@ private fun commands(plan: BudgetPlan): List<Pair<String, JSONObject>> = plan.st
 
 @Composable
 internal fun PlannerScreen(budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel, state: PlannerState, close: () -> Unit) {
+    androidx.compose.runtime.LaunchedEffect(Unit) { app.urbudget.nativeapp.NativeServices.reportingSignal("plan") }
     val today = LocalDate.now().toString()
     val current = today.take(7)
     // Where it stands decides what it is, and which months it asks for: a phone's are the next twelve.

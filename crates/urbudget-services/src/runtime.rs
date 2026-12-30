@@ -18,6 +18,7 @@ pub struct Runtime {
     pub data_dir: PathBuf,
     /// The phones' anonymous usage counts (usage.rs); the desktop keeps its own in its window.
     pub usage: crate::usage::Usage,
+    pub(crate) reporting: crate::reporting::Reporting,
     /// Search sessions (search.rs): read independently of the command queue.
     pub search: crate::search::Sessions,
     pub(crate) history: Histories,
@@ -1789,7 +1790,7 @@ pub const INDEPENDENT: &[&str] = &[
     "assistant_models", "assistant_report_reply", "assistant_sms_poll", "assistant_sms_cancel", "assistant_sms_lanes", "assistant_phone_reply",
     "simplefin_status", "simplefin_connect", "simplefin_accounts", "simplefin_disconnect", "simplefin_open", "simplefin_sync", "simplefin_preview",
     "ibkr_status", "ibkr_connect", "ibkr_fetch", "ibkr_file", "ibkr_disconnect", "ibkr_open",
-    "ynab_tokens", "ynab_plans", "forget_ynab_token", "list_backups", "backup_retention", "usage_report",
+    "ynab_tokens", "ynab_plans", "forget_ynab_token", "list_backups", "backup_retention", "usage_report", "reporting",
     // Search reads its own prepared index (search.rs): never behind an edit.
     "search_open", "search_query", "search_refresh", "search_sources", "search_resolve", "search_close", "search_registry",
     // Reads the store's copy, after `steps` when they're sent; saves nothing.
@@ -1877,6 +1878,7 @@ impl Runtime {
     pub fn new(data_dir: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
         // Before the library is loaded, which makes one: a folder with none is a new copy.
+        let reporting = crate::reporting::Reporting::new(data_dir, !budgets::kept_in(data_dir));
         let usage = crate::usage::Usage::open(data_dir);
         vault::init(data_dir);
         // Before any budget is opened: it says who may read one that someone shared.
@@ -1889,7 +1891,7 @@ impl Runtime {
             cloud, assistant: assistant::Assistant::new(data_dir.to_path_buf()),
             simplefin: simplefin::SimpleFin::new(data_dir), ibkr: ibkr::Ibkr::new(), pending_import: ynab_capture::PendingImport::default(),
             data_dir: data_dir.to_path_buf(),
-            usage,
+            usage, reporting,
             search: crate::search::Sessions::default(),
             history: Histories::default(),
             commands: tokio::sync::Mutex::new(()),
@@ -2097,6 +2099,14 @@ impl Runtime {
     }
 
     async fn route(&self, method: &str, p: Value) -> Result<Value, String> {
+        if method == "reporting" { return self.reporting.command(p).await; }
+        let observation = self.reporting.observe(method, &p);
+        let result = self.route_inner(method, p).await;
+        if let Some(o) = observation { self.reporting.complete(o, &result); }
+        result
+    }
+
+    async fn route_inner(&self, method: &str, p: Value) -> Result<Value, String> {
         let text = |key: &str| field::<String>(&p, key);
         // Authoring and reading use the store's normal gates. These commands
         // cross the resource boundary or replace the complete shared ledger.

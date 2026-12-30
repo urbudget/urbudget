@@ -252,6 +252,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
         for a in assignments_by_month.get(m.as_str()).into_iter().flatten() {
                 assigned[ci[a.category_id.as_str()]] += a.amount
         }
+        let mut card_category_credit = false;
         let mut day = "";
         let start = cursor;
         while cursor < ordered.len() && ordered[cursor].1.date[..7] == m { cursor += 1; }
@@ -353,6 +354,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                     if let Some(column) = column {
                         let cell = c * nk + column;
                         if amount >= 0 {
+                            card_category_credit |= amount > to_debt && t.transfer_account_id.is_none();
                             cash[c] += amount - to_debt;
                             credit[cell] += to_debt;
                             credit_refunds[cell] += to_debt;
@@ -600,6 +602,8 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
             month_funding.finish(crate::ahead::expected_income_in(b, &m));
             let total_activity: i64 = activity.iter().sum();
             let summary = Summary {
+                    card_category_credit,
+                    card_cash: credit_accounts.iter().any(|&i| balance[i] > 0 && b.accounts[i].on_budget()),
                     groups: GroupSummary::of(b, &categories),
                     account_totals: account_totals.clone(),
                     carried: categories.iter().map(|c| c.carried).sum(),

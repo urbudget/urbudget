@@ -1593,7 +1593,44 @@ function renderRollout(root, { at, inventory: i, settings, policy, history }) {
   );
 }
 
+async function loadInsights(panel) {
+  if (!panel) return;
+  panel.textContent = "Checking optional reports…";
+  try {
+    const data = await api("/admin/insights");
+    if (!data.available) {
+      panel.textContent = "Reporting unavailable or access restricted.";
+      return;
+    }
+    const table = (labels, rows) => rows.length ? h("div", {class:"table-wrap"}, h("table", {class:"data-table"},
+      h("thead",{},h("tr",{},labels.map(l=>h("th",{},l)))),
+      h("tbody",{},rows.map(row=>h("tr",{},row.map(v=>h("td",{},v))))))) :
+      h("p",{class:"muted"},"Insufficient data for this period.");
+    const name = key => key.replace(/([a-z])([A-Z0-9])/g,"$1 $2").toLowerCase();
+    panel.replaceChildren(
+      h("p",{class:"muted"},data.start+" – "+data.end+" UTC · Two complete weeks, with seven days for late reports. Participation is optional. Missing rows may be suppressed or unavailable."),
+      h("h3",{},"Participation and checkout"),
+      h("p",{},"Each participating reporting ID counts once per week. Checkout counts only copies that saw an offer that week and started checkout that day or later. Purchases are tracked separately."),
+      table(["Week","Copies","Daily reports","Offer shown","Checkout started"],data.coverage.map(r=>
+        [r.week,num(r.copies),num(r.reports),r.offers==null?"—":num(r.offers),
+          r.checkouts==null?"—":num(r.checkouts)+" ("+Math.round(100*r.checkouts/r.offers)+"%)"])),
+      h("h3",{},"First budget and day-seven return"),
+      h("p",{},data.cohortStart+" – "+data.cohortEnd+" UTC · New participating copies starting setup on their first observed day. Activation means a budget and either a manual save or an import within seven days. The paths overlap. Counts below ten are withheld."),
+      table(["Start week","Started","Created","Manual","Import","Activated","Day 7"],data.activation.map(r=>
+        [r.week,num(r.starters),...["made","manual","imported","activated","returned"].map(k=>r[k]==null?"—":num(r[k])+" ("+Math.round(100*r[k]/r.starters)+"%)")])),
+      h("h3",{},"Feature use and returns"),
+      h("p",{},"At least ten reporting IDs per row. A reset can count one installation twice. Repeat means use on two or more days that week. Daily counters stop at 255. Daily visits and completed actions are separate measures."),
+      table(["Week","Platform","Channel","Version","Measure","Copies","Repeat","Count"],data.product.map(r=>
+        [r.week,r.platform,r.channel,r.version,name(r.metric),num(r.copies),r.repeatCopies==null?"—":num(r.repeatCopies),num(r.operations)])),
+      h("h3",{},"Technical diagnostics"),
+      h("p",{},"All platforms combined. At least ten daily reports per row. Save and read times are under 100 ms, 100–499 ms or 500 ms and up."),
+      table(["Week","Measure","Operations"],data.health.map(r=>[r.week,name(r.metric),num(r.operations)]))
+    );
+  } catch { panel.textContent = "Couldn’t load optional reports."; }
+}
+
 loaders.usage = async () => {
+  void loadInsights($("insights"));
   const panel = $("sync-rollout");
   if (panel) {
     panel.textContent = "Checking sync rollout…";

@@ -369,11 +369,11 @@ export async function sharingChecks(kit) {
   {
     const [o, e, v] = [account("house_owner", true), account("house_editor"), account("house_viewer")];
     check("a household edits together, and each sees only what is for everyone", async () => {
-      const a = await join(o, "house-owner"), a2 = await join(o, "house-owner-2");
+      const a = await join(o, "house-owner"), a2 = await join(o, "house-owner-2",{program:process.env.SYNC_QA_JOURNAL_PEER});
       const before = mine(starting());
       const uid = await share(a, size || 6);
       assert.deepEqual(mine(await budget(a)), before, "sharing took something from the owner");
-      const b = await join(e, "house-editor"), c = await join(v, "house-viewer");
+      const b = await join(e, "house-editor",{program:process.env.SYNC_QA_JOURNAL_PEER}), c = await join(v, "house-viewer");
       await invite(a, uid, b, "editor");
       await invite(a, uid, c, "viewer");
       await settled(a, a2, b, c);
@@ -1139,12 +1139,16 @@ export async function sharingChecks(kit) {
   }
   // Use a preceding build that already supports sharing. Keep the same files,
   // grant and account through both switches, including unacknowledged edits.
-  const previous = process.env.SYNC_QA_PREVIOUS;
+  // A released journal reader can recover a prepared upload in either direction.
+  // SYNC_QA_PREVIOUS remains the pre-journal fixture and must still reject it.
+  const peer = process.env.SYNC_QA_JOURNAL_PEER;
+  const previous = peer || process.env.SYNC_QA_PREVIOUS;
   if (previous) {
     const jo = account("journal_owner", true), je = account("journal_editor");
-    check("upload journal survives a lost receipt, downgrade and later local edit", async () => {
+    check(peer ? "qualified peer recovers a lost receipt and publishes only the later edit" :
+      "upload journal survives a lost receipt, downgrade and later local edit", async () => {
       const a = await join(jo, "journal-owner");
-      const b = await join(je, "journal-editor");
+      const b = await join(je, "journal-editor", {program:peer});
       const uid = await share(a, Number(process.env.SYNC_QA_JOURNAL_ROWS || 100));
       await invite(a, uid, b, "editor");
       const before = mine(await budget(a));
@@ -1183,16 +1187,29 @@ export async function sharingChecks(kit) {
       const accepted = commits();
       // A previous build may retrieve the receipt. It cannot retire this
       // operation, copy a patch into the binding or publish a new prefix.
-      await assert.rejects(reopen(previous), /Finish syncing in the newer UrBudget/);
-      assert.deepEqual(pending(), frozen);
-      assert.equal(commits(), accepted);
-      await reopen(binary);
+      if (peer) {
+        await reopen(peer);
+      } else {
+        await assert.rejects(reopen(previous), /Finish syncing in the newer UrBudget/);
+        assert.deepEqual(pending(), frozen);
+        assert.equal(commits(), accepted);
+        await reopen(binary);
+      }
       await settled(a, b);
       assert.equal(pending(), undefined);
       assert.equal(commits(), accepted + 1, "only the later edit should publish");
       assert.deepEqual(mine(await budget(a)), before);
       for (const d of [a,b]) {
         for (const id of ["existing-0", "existing-1"]) assert.equal((await row(d,id)).status,"cleared");
+      }
+      if (peer) {
+        await reopen(binary);
+        await settled(a,b);
+        assert.equal(commits(),accepted+1);
+        assert.equal(pending(),undefined);
+        assert.deepEqual(mine(await budget(a)), before);
+        for (const id of ["existing-0","existing-1"]) assert.equal((await row(a,id)).status,"cleared");
+        return;
       }
       // Previous writers still use complete candidates. Recover one on
       // the new reader before it prepares another incremental upload.

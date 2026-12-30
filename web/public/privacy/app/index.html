@@ -15,7 +15,7 @@
   <main id="main" class="container page-body">
     <h1>UrBudget privacy policy</h1>
     <article class="legal">
-        <p class="updated">Last updated: December 26, 2026</p>
+        <p class="updated">Last updated: December 30, 2026</p>
 
         <div class="notice notice-info operator">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -25,7 +25,7 @@
         <h2>The short version</h2>
         <ul>
           <li>Your budgets live in a database on your own device. Optional Sync sends us encrypted copies we cannot read. Optional AI features send selected information directly to your chosen provider; reporting a reply sends us only the text you review and submit.</li>
-          <li>There are no third-party analytics services, advertising or tracking tools on this website or in the app. We keep a few daily counts ourselves, including how many copies of the app are in use, described under Technical data. They record nothing about who, and you can turn off the app's count in its Settings.</li>
+          <li>There are no third-party analytics services, advertising or tracking tools on this website or in the app. You can turn off the daily count of copies in use. Separate feature and diagnostic reports are optional and start off. See <a href="#optional-reports">Optional reports</a> for what each choice sends.</li>
           <li>We collect what we need to sign you in, deliver purchases, run Sync, review reports and answer your emails.</li>
           <li>Payments are processed by Polar for website purchases, by Google Play for purchases made through Google Play, and by Apple for purchases made through the App Store. We never receive your full card details.</li>
           <li>You can delete your account and everything synced to it in the app's Account &amp; sync settings.</li>
@@ -40,6 +40,7 @@
           <li><strong>Verify a Google Play or App Store purchase,</strong> if you subscribe to Sync or restore it through Google Play or the App Store (see Purchases).</li>
           <li><strong>Submit an assistant report,</strong> only when you review its text and select Send report (see Assistant reports).</li>
           <li><strong>Count itself as in use,</strong> once a day, with nothing that identifies you, unless you turn this off in the app's Settings (see Copies in use, under Technical data).</li>
+          <li><strong>Send optional reports</strong> to UrBudget if you enable either choice under Privacy &amp; data. You can use all the same features with both off.</li>
           <li><strong>Check for updates,</strong> on a computer, if the app was installed from this website or GitHub rather than the Microsoft Store (see Desktop update checks, under Technical data).</li>
         </ul>
         <p>Some optional features connect your device directly to other companies, under your own account with them. These requests do not pass through UrBudget's servers:</p>
@@ -87,6 +88,15 @@
           <li><strong>Account activity:</strong> how many sign-ins, sign-in emails, checkouts started, Sync uploads and account deletions happen each day, and of which kind (for example, website or app sign-in).</li>
         </ul>
         <p>Visits and downloads by crawlers, scripts and automated browsers are counted separately, so the totals reflect people.</p>
+
+        <h3 id="optional-reports">Optional reports</h3>
+        <p>These two choices apply to this copy of the app, including anyone who uses it. Each starts off. When enabled, the app checks whether reporting is available and sends summaries of completed days to urbudget.app. Each summary includes the UTC date, operating system, distribution channel, app version and a random delivery ID. We use the connection address to limit abuse. The summaries exclude your account details, budget identifiers, amounts, names, transaction details, bank messages, files and assistant conversations.</p>
+        <ul>
+          <li><strong>Share feature usage</strong> helps us see which features people try and return to. Examples include starting setup, saving a transaction, using a bank import, accepting a suggested category, applying an assistant change, opening Reports, inviting someone and starting checkout. Counts can reveal which tools you use. A random reporting ID links daily summaries for up to 90 days on this copy. This is pseudonymous data. It stays separate from sign-in and Sync.</li>
+          <li><strong>Share technical diagnostics</strong> helps us investigate reliability. Examples include speed ranges for opening and saving, sync results, update progress and error types. Each daily summary uses its own random ID.</li>
+        </ul>
+        <p>In Privacy &amp; data you can inspect queued counts or stop either kind. Turning one off clears its unsent counts. A request already in progress may finish. At the next reporting check the app discards unsent summaries more than seven days old. Daily server cleanup removes feature summaries after 90 days and diagnostics after 30 days, measured from the day of use.</p>
+        <p>Choose <strong>Delete reporting history</strong> on each copy to stop both kinds and request removal of its reports. <strong>Reset reporting ID</strong> also requests removal and keeps your current choices for future reports. Reopen the app online to finish pending deletions before uninstalling. Our server keeps a one-way reference for about 100 days to block old retries. The original daily count of copies in use has no identifier to delete. Account deletion cannot identify these separate reports. If the local deletion keys are lost, the ordinary expiry periods apply.</p>
 
         <h2>Cookies</h2>
         <p>This website sets one cookie, and only when you sign in: <code>ub_session</code>, an HttpOnly session cookie that keeps you signed in to your account page. It is strictly necessary for that, and it's removed when you sign out. There are no analytics or advertising cookies.</p>

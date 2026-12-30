@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { reportingSignal } from "./useReporting";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import { api } from "./bridge";
@@ -363,6 +364,7 @@ function QuickAssignDialog({
 }) {
   // A change from elsewhere while it's open (a sync, say) works it out again: the last figures
   // stay meanwhile, rather than the dialog emptying, and only fresh ones can be applied.
+  useEffect(() => { reportingSignal("assign"); }, []);
   const heldOutcome = useRef(outcome);
   if (outcome !== undefined) heldOutcome.current = outcome;
   const shownOutcome = outcome !== undefined ? outcome : heldOutcome.current;

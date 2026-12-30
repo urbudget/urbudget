@@ -56,6 +56,7 @@ struct SyncSubscriptionSection: View {
                 }
             }
             .fontWeight(.semibold)
+            .onAppear { NativeCore.reportingSignal("offer") }
             .disabled(busy)
         } else if appStore.unavailable {
             // The App Store didn't list the product. Nothing is said of that until someone asks
@@ -99,6 +100,7 @@ struct SyncSubscriptionSection: View {
     private func subscribe(_ product: Product) {
         run {
             let token = try await appStore.accountToken()
+            NativeCore.reportingSignal("checkout")
             notice = try await appStore.complete(try await purchase(product, options: [.appAccountToken(token)]))
         }
     }

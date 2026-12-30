@@ -1,0 +1,14 @@
+{
+  "product": [
+    "active", "fresh", "upgrade", "setup", "budget", "manual", "file", "sms", "simplefin", "investment",
+    "connect", "fetch", "review", "suggestionAccepted", "suggestionChanged", "suggestionRejected",
+    "reports", "plan", "assign", "savings", "deposit", "assistantApplied", "invited", "joined", "recovered",
+    "offer", "checkout", "day1", "day7", "day14", "day30", "day90", "explained"
+  ],
+  "diagnostics": [
+    "launch", "readyFast", "readyMedium", "readySlow", "saveFast", "saveMedium", "saveSlow", "saveFailed",
+    "syncOk", "syncWaiting", "syncOffline", "syncLocked", "syncAttention", "syncFailed",
+    "recoveryFailed", "sharingFailed", "importFailed", "updateOffered", "downloading", "updateReady", "updateFailed",
+    "firstSync", "updated", "readFast", "readMedium", "readSlow"
+  ]
+}

@@ -10,17 +10,21 @@ import { parseManifest } from "../src/sync-v2/protocol";
 let env: TestEnv;
 const device = "one_device";
 const client =
-  (user: string, capable = true) =>
+  (user: string, capable = true, version = "1.2.0") =>
   async (path: string, body?: unknown, status = 200) => {
     const headers: Record<string, string> = {
       Authorization: "Bearer " + user,
       ...(capable ? { "X-Sync-Resources": "1" } : {}),
-      "X-Sync-Platform": "macos", "X-Sync-Version": "1.2.0",
+      "X-Sync-Platform": "macos", "X-Sync-Version": version,
       "X-Sync-Epoch": user,
       "X-Sync-Installation": device,
       "X-Sync-Generation": "0",
       "Content-Type": "application/json",
     };
+    if (version==="1.2.0" && path==="/bootstrap") {
+      delete headers["X-Sync-Platform"];
+      delete headers["X-Sync-Version"];
+    }
     const raw = path.endsWith("/blob");
     if (raw) headers["X-Sync-Digest"] = String(body);
     const res = await app.request(
@@ -942,7 +946,7 @@ it("pauses ordinary shared writes at prepare and commit, keeping rotation and re
 const secondary = (user:string, version:string | null) => env.DB.sqlite.prepare(
   "INSERT INTO sync_installations_v2(user_id,installation_id,created_at,platform,app_version,updated,last_synced_at) VALUES(?,'secondary','2020','windows',?,?, '2026')"
 ).run(user, version, version ? 1 : 0);
-it.each([null,"1.1.2","1.2.0"])("requires scoped sync confirmation even with an old timestamp on %s",async version=>{
+it.each([null,"1.1.2","1.2.0","1.2.1","1.2.2"])("requires scoped sync confirmation even with an old timestamp on %s",async version=>{
   const {uid,grantId}= (await owner("/sharing/resources")).resources[0];
   secondary("owner",version);
   expect((await owner("/bootstrap")).canSponsor).toBe(false);
@@ -1016,4 +1020,22 @@ it("reports promotion and actual first key delivery separately, including repeat
       expect.objectContaining({feature:"guest",attempted:1,completed:1}),
     ]));
   });
+});
+
+it.each(["1.2.0","1.2.1","1.1.2","1.2.2","1.2.1-beta"])("requires explicit qualification and an exact sync record for a second device on %s", async version=>{
+  secondary("owner",version);
+  env.DB.sqlite.exec(`UPDATE sync_installations_v2 SET confirmed_scope=json_array(platform,app_version,
+    (SELECT key_generation FROM sync_accounts_v2 WHERE user_id='owner'),
+    (SELECT catalog_epoch FROM sync_accounts_v2 WHERE user_id='owner')) WHERE installation_id='secondary'`);
+  expect((await owner("/bootstrap")).canSponsor).toBe(["1.2.0","1.2.1"].includes(version));
+});
+it("requires a fresh confirmation after an interrupted 1.2.0 to 1.2.1 upgrade and downgrade",async()=>{
+  const upgraded=client("owner",true,"1.2.1");
+  for (const reader of [upgraded,owner]) {
+    if (reader===upgraded) expect((await reader("/bootstrap")).canSponsor).toBe(false);
+    await reader("/catalog/snapshot");
+    expect((await reader("/bootstrap")).canSponsor).toBe(false);
+    await reader("/installations/synced",{},204);
+    expect((await reader("/bootstrap")).canSponsor).toBe(true);
+  }
 });

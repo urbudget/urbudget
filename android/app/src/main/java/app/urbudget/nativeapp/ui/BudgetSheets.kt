@@ -1207,6 +1207,7 @@ internal fun quickAssignRead(params: JSONObject): JSONObject {
 @Composable
 internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: String, vm: BudgetViewModel, close: () -> Unit, assignTo: () -> Unit, editIncome: () -> Unit,
                              showView: (String) -> Unit) {
+    androidx.compose.runtime.LaunchedEffect(Unit) { app.urbudget.nativeapp.NativeServices.reportingSignal("assign") }
     val currency = budget.text("currency")
     val prefs = LocalPreferences.current
     var strategy by remember { mutableStateOf<String?>(null) }

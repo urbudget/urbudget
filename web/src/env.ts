@@ -1,6 +1,11 @@
 export interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
+  REPORT_DB?: D1Database;
+  REPORT_LIMIT?: { limit(options:{key:string}): Promise<{success:boolean}> };
+  REPORT_COLLECT?: string;
+  REPORT_UPLOAD?: string;
+  REPORT_ADMINS?: string;
   SYNC: R2Bucket;
   RELEASES: R2Bucket;
   /** Set only after the public Microsoft Store listing is verified, never on upload. */

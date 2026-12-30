@@ -12,9 +12,22 @@ enum NativeCore {
         return try decode(send(urbudget_invoke, request.serialized()))
     }
 
+    static func reportingSignal(_ name: String) {
+        Task.detached(priority: .utility) {
+            _ = try? NativeCore.service("reporting", ["action":"signal", "name":.string(name)])
+        }
+    }
+
     /// Opens the budget library and the sealed credential vault in `directory`.
     static func initialize(directory: URL) throws {
         _ = try decode(send(urbudget_initialize, directory.path))
+        // Keep optional credentials and pending reports off device backups.
+        // The financial database and recovery settings have their own policy.
+        var reports = directory.appendingPathComponent("OptionalReports", isDirectory: true)
+        try? FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try? reports.setResourceValues(flags)
     }
 
     #if DEBUG

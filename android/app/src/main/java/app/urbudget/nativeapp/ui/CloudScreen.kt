@@ -321,7 +321,8 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                                 Text(stringResource(R.string.cloud_subscription_intro), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
                                 val product = catalog?.optJSONObject("sync")
                                 if (catalog == null) PrimaryButton(stringResource(R.string.cloud_show_price), { work { catalog = billing.products() } }, Modifier.fillMaxWidth(), enabled = !busy)
-                                if (product != null) PrimaryButton(stringResource(R.string.cloud_subscribe, product.text("price")), { work { purchaseMessage(billing.subscribe()) } }, Modifier.fillMaxWidth(), enabled = !busy)
+                                if (product != null) LaunchedEffect(Unit) { app.urbudget.nativeapp.NativeServices.reportingSignal("offer") }
+                                if (product != null) PrimaryButton(stringResource(R.string.cloud_subscribe, product.text("price")), { app.urbudget.nativeapp.NativeServices.reportingSignal("checkout"); work { purchaseMessage(billing.subscribe()) } }, Modifier.fillMaxWidth(), enabled = !busy)
                                 catalog?.optJSONObject("errors")?.text("sync")?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.negative) }
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     TextButton({ work { purchaseMessage(billing.restore()) } }, enabled = !busy) { Text(stringResource(R.string.cloud_restore_purchases)) }

@@ -38,6 +38,23 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 ];
 
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Optional reports", "Optionale Berichte"),
+    ("Share feature usage", "Funktionsnutzung teilen"),
+    ("A random ID links daily feature counts on this device for up to 90 days.", "Eine zufällige ID verknüpft die täglichen Nutzungszahlen dieses Geräts bis zu 90 Tage lang."),
+    ("Share technical diagnostics", "Technische Diagnosen teilen"),
+    ("Send error codes and speed ranges for up to 30 days. No budget details.", "Fehlercodes und Zeitspannen für bis zu 30 Tage senden, ohne Budgetdetails."),
+    ("View queued reports", "Ausstehende Berichte anzeigen"),
+    ("Turn off all reporting", "Alle Berichte deaktivieren"),
+    ("Reset reporting ID", "Berichts-ID zurücksetzen"),
+    ("Delete reporting history", "Berichtsverlauf löschen"),
+    ("Deletion pending", "Löschung ausstehend"),
+    ("No thanks", "Nein, danke"),
+    ("Reports paused", "Berichte pausiert"),
+    ("Try again", "Erneut versuchen"),
+    ("A card credit went back to its category this month. That money is already assigned.", "Eine Kartengutschrift ging diesen Monat zurück in ihre Kategorie. Das Geld ist bereits zugewiesen."),
+    ("Positive card balances count as money in your budget.", "Kartenguthaben zählt zum Geld im Budget."),
+    ("Daily example", "Tagesbeispiel"),
+    ("No queued reports", "Keine ausstehenden Berichte"),
     ("Trash", "Papierkorb"),
     ("This is your own address. Sign in on your other device instead.", "Das ist deine eigene Adresse. Melde dich auf deinem anderen Gerät an."),
     ("Already invited. Choose Show invitation or withdraw it first.", "Schon eingeladen. Wähle „Einladung anzeigen“ oder ziehe sie zuerst zurück."),

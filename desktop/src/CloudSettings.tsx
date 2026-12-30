@@ -1,3 +1,4 @@
+import { reportingSignal } from "./useReporting";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Cloud as CloudIcon, CloudOff, Copy, Lock, Plus, RefreshCw } from "lucide-react";
 import { canSync, cloud, type BudgetSync, type Cloud, type Overview, type PairingCode, type SyncDevice, type SyncKeyInfo, type SyncUnlocked } from "./cloud";
@@ -924,7 +925,7 @@ export function SyncSettings({
               </small>
             </div>
             <span className="sync-actions">
-              <button className="primary" onClick={() => void cloud.open("/account/?subscribe=1").catch(fail)}>
+              <button className="primary" ref={offerVisible} onClick={() => { reportingSignal("checkout"); void cloud.open("/account/?subscribe=1").catch(fail); }}>
                 {t("Subscribe")}
               </button>
               <button className="link-button" onClick={loadOverview}>
@@ -1116,4 +1117,9 @@ export function SyncSettings({
       )}
     </>
   );
+}
+
+// Stable callback, independent of price refresh and component rerenders.
+function offerVisible(button: HTMLButtonElement | null) {
+  if (button) reportingSignal("offer");
 }

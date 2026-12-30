@@ -842,6 +842,11 @@ impl MonthFunding {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
+    /// Local evidence for How Unassigned adds up. Only valid in the viewed month.
+    #[serde(skip)]
+    pub(crate) card_category_credit: bool,
+    #[serde(skip)]
+    pub(crate) card_cash: bool,
     #[serde(default)]
     pub month_funding: MonthFunding,
     pub ready_to_assign: i64,

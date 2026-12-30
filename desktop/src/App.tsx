@@ -50,6 +50,7 @@ import { SyncChip, ViewOnlyChip } from "./CloudBadges";
 import { SyncSettings } from "./CloudSettings";
 import { useEditorCheckpoint, flushAllEditorDrafts } from "./editorCheckpoint";
 import { useAutomaticUpdate, useUpdatedNotice, useUpdates } from "./updates";
+import { reportingSignal, useReporting } from "./useReporting";
 import { useUsageCounts } from "./usage";
 import { UpdateChip, UpdateInstalling } from "./UpdateNotice";
 import { TransactionsPage, saveTransaction, scheduledMessage } from "./Register";
@@ -390,8 +391,14 @@ export default function App() {
   model.setExitDrain(async () => { await flushEditor(); await flushImport(); await flushAllEditorDrafts(); await cloud.syncNow(); });
   const updates = useUpdates();
   useUsageCounts();
+  useReporting(updates);
   const startPage = (): Page => (getPref("startPage") === "transactions" ? "transactions" : "budget");
   const [page, setPage] = useState<Page>(startPage);
+  useEffect(() => {
+    if (!desktop || !budgetId) return;
+    if (page === "reports") reportingSignal("reports");
+    if (page === "budget" && plannerOpen) reportingSignal("plan");
+  }, [page, plannerOpen, budgetId]);
   // Reports, Payees, the Budget calendar and the accounts with a page of their own (savings,
   // certificates, investments) are worked out ahead, so opening one, or a report's tab, finds the figures:
   // once for the budget, month and language (an edit since leaves them held, worked out again in

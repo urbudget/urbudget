@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("./bridge", async () => {
   const { templatesFixture } = await import("./budgetTemplates.fixture");
   return {
+    desktop: false,
     api: {
       budgetTemplates: vi.fn(async () => templatesFixture()),
       setupBudget: vi.fn(),

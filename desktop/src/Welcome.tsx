@@ -2,7 +2,9 @@
 // sample budget's banner. Both first screens lead to the setup walkthrough (SetupWalkthrough.tsx).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronRight, FlaskConical } from "lucide-react";
-import { api } from "./bridge";
+import { api, desktop } from "./bridge";
+import { Reporting } from "./Reporting";
+import { reportingSignal } from "./useReporting";
 import { BudgetFormatFields, type FormatValue } from "./BudgetFormatFields";
 import { YnabFileImport } from "./YnabFileImport";
 import { YnabImport } from "./YnabImport";
@@ -273,6 +275,7 @@ export function FirstRunWelcome({
   };
   const create = async (budget: Budget) => openBudget(await api.createBudget(budget));
   const start = () => {
+    reportingSignal("setup");
     writeDraft(draft ? { ...draft, format } : newDraft({ name: t("My budget"), format }));
     onSetup();
   };
@@ -391,6 +394,7 @@ export function FirstRunWelcome({
           {t("I already have a budget")}
         </button>
       </div>
+      {desktop && <Reporting welcome />}
     </div>
   );
 }

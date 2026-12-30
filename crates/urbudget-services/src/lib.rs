@@ -17,6 +17,7 @@ pub mod ibkr;
 pub mod ynab_capture;
 pub mod credentials;
 pub mod usage;
+mod reporting;
 pub mod search;
 #[cfg(target_os = "android")]
 pub mod keystore;

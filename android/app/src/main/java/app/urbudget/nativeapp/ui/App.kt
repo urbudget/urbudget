@@ -977,6 +977,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
     val holdingsSetup = rememberHoldingsSetup()
     val investmentActions = remember(holdingsSetup) { InvestmentActions(connection = { openPage("Interactive Brokers") }, setup = holdingsSetup, holdings = { holdingsFor = it }) }
     // Its accounts sync by themselves once a day when the app opens, where this device has the token.
+    if (budget != null && tab == 3) LaunchedEffect(Unit) {
+        app.urbudget.nativeapp.NativeServices.reportingSignal("reports")
+    }
     DailyIbkrSync(budget, vm, toast)
     if (budget != null && !state.loading) WarmPages(vm, budget, state.summary, state.month,
         tab, registerOpen = tab == 1 && accountFilter.isEmpty() && categoryFilter.isEmpty())

@@ -56,6 +56,23 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 
 /// The engine's own messages, as the code writes them with `t!` and `tr`.
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Optional reports", "تقارير اختيارية"),
+    ("Share feature usage", "مشاركة استخدام الميزات"),
+    ("A random ID links daily feature counts on this device for up to 90 days.", "يربط معرّف عشوائي أعداد استخدام الميزات اليومية على هذا الجهاز لمدة تصل إلى 90 يومًا."),
+    ("Share technical diagnostics", "مشاركة التشخيصات التقنية"),
+    ("Send error codes and speed ranges for up to 30 days. No budget details.", "إرسال رموز الأخطاء ونطاقات السرعة لمدة تصل إلى 30 يومًا دون تفاصيل الميزانية."),
+    ("View queued reports", "عرض التقارير المنتظرة"),
+    ("Turn off all reporting", "إيقاف جميع التقارير"),
+    ("Reset reporting ID", "إعادة تعيين معرّف التقارير"),
+    ("Delete reporting history", "حذف سجل التقارير"),
+    ("Deletion pending", "الحذف قيد الانتظار"),
+    ("No thanks", "لا شكرًا"),
+    ("Reports paused", "التقارير متوقفة مؤقتًا"),
+    ("Try again", "إعادة المحاولة"),
+    ("A card credit went back to its category this month. That money is already assigned.", "عاد رصيد دائن على البطاقة إلى فئته هذا الشهر. هذا المال مخصّص بالفعل."),
+    ("Positive card balances count as money in your budget.", "تُحتسب أرصدة البطاقات الموجبة ضمن أموال ميزانيتك."),
+    ("Daily example", "مثال يومي"),
+    ("No queued reports", "لا توجد تقارير منتظرة"),
     ("Trash", "المهملات"),
     ("This is your own address. Sign in on your other device instead.", "هذا عنوانك أنت. سجّل الدخول على جهازك الآخر."),
     ("Already invited. Choose Show invitation or withdraw it first.", "سبق أن أرسلت دعوة. اختر عرض الدعوة أو اسحبها أولًا."),

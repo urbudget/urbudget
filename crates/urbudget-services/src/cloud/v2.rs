@@ -47,7 +47,7 @@ pub(super) struct Auth<'a> {
 }
 impl urbudget_sync_transport::Authentication for Auth<'_> {
     fn request(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
-        let describe = path.starts_with("/catalog/") || path == "/installations/synced"
+        let describe = path == "/bootstrap" || path.starts_with("/catalog/") || path == "/installations/synced"
             || (method == Method::POST && path == "/installations");
         self.cloud
             .for_session(

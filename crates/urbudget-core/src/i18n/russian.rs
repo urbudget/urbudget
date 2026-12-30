@@ -38,6 +38,23 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 ];
 
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Optional reports", "Необязательные отчёты"),
+    ("Share feature usage", "Делиться данными об использовании функций"),
+    ("A random ID links daily feature counts on this device for up to 90 days.", "Случайный идентификатор связывает ежедневные счётчики на этом устройстве до 90 дней."),
+    ("Share technical diagnostics", "Делиться технической диагностикой"),
+    ("Send error codes and speed ranges for up to 30 days. No budget details.", "Отправлять коды ошибок и диапазоны времени до 30 дней без данных бюджета."),
+    ("View queued reports", "Показать очередь отчётов"),
+    ("Turn off all reporting", "Отключить все отчёты"),
+    ("Reset reporting ID", "Сбросить ID отчётов"),
+    ("Delete reporting history", "Удалить историю отчётов"),
+    ("Deletion pending", "Ожидает удаления"),
+    ("No thanks", "Нет, спасибо"),
+    ("Reports paused", "Отчёты приостановлены"),
+    ("Try again", "Повторить"),
+    ("A card credit went back to its category this month. That money is already assigned.", "В этом месяце зачисление на карту вернулось в свою категорию. Эти деньги уже распределены."),
+    ("Positive card balances count as money in your budget.", "Положительные остатки на картах учитываются в бюджете."),
+    ("Daily example", "Пример за день"),
+    ("No queued reports", "Очередь отчётов пуста"),
     ("Trash", "Корзина"),
     ("This is your own address. Sign in on your other device instead.", "Это ваш собственный адрес. Войдите на другом устройстве."),
     ("Already invited. Choose Show invitation or withdraw it first.", "Приглашение уже есть. Выберите «Показать приглашение» или сначала отзовите его."),

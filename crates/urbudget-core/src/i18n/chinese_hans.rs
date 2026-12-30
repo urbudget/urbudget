@@ -38,6 +38,23 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 ];
 
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Optional reports", "可选报告"),
+    ("Share feature usage", "分享功能使用情况"),
+    ("A random ID links daily feature counts on this device for up to 90 days.", "随机标识符会关联此设备的每日使用次数，最长保留 90 天。"),
+    ("Share technical diagnostics", "分享技术诊断"),
+    ("Send error codes and speed ranges for up to 30 days. No budget details.", "发送错误代码和耗时范围，最长保留 30 天。不包含预算详情。"),
+    ("View queued reports", "查看待发送报告"),
+    ("Turn off all reporting", "关闭所有报告"),
+    ("Reset reporting ID", "重置报告标识符"),
+    ("Delete reporting history", "删除报告历史"),
+    ("Deletion pending", "等待删除"),
+    ("No thanks", "不用了"),
+    ("Reports paused", "报告已暂停"),
+    ("Try again", "重试"),
+    ("A card credit went back to its category this month. That money is already assigned.", "本月有一笔卡片入账退回了原类别。这笔钱已分配。"),
+    ("Positive card balances count as money in your budget.", "卡片正余额计入预算资金。"),
+    ("Daily example", "每日报告示例"),
+    ("No queued reports", "没有待发送的报告"),
     ("Trash", "废纸篓"),
     ("This is your own address. Sign in on your other device instead.", "这是您自己的地址。请在另一台设备上登录。"),
     ("Already invited. Choose Show invitation or withdraw it first.", "已发出邀请。请选择“显示邀请”或先撤回邀请。"),

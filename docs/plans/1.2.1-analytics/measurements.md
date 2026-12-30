@@ -1,6 +1,6 @@
 # UrBudget 1.2.1 — Measurement guide
 
-**Proposal only.** Use with the [deferred implementation plan](README.md). The questions below define what would be useful to learn. No new collection is active under this plan.
+The [implementation plan](README.md) sets the goals. The [current handoff](STATUS.md) distinguishes available measurements from future work. Production collection remains off.
 
 ## First decisions to support
 

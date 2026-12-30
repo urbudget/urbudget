@@ -38,6 +38,23 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 ];
 
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Optional reports", "선택적 보고서"),
+    ("Share feature usage", "기능 사용 내역 공유"),
+    ("A random ID links daily feature counts on this device for up to 90 days.", "무작위 ID로 이 기기의 일별 사용 횟수를 최대 90일 동안 연결합니다."),
+    ("Share technical diagnostics", "기술 진단 공유"),
+    ("Send error codes and speed ranges for up to 30 days. No budget details.", "예산 정보 없이 오류 코드와 처리 시간 범위를 최대 30일 동안 보냅니다."),
+    ("View queued reports", "대기 중인 보고서 보기"),
+    ("Turn off all reporting", "모든 보고 끄기"),
+    ("Reset reporting ID", "보고 ID 재설정"),
+    ("Delete reporting history", "보고 기록 삭제"),
+    ("Deletion pending", "삭제 대기 중"),
+    ("No thanks", "괜찮습니다"),
+    ("Reports paused", "보고 일시 중지됨"),
+    ("Try again", "다시 시도"),
+    ("A card credit went back to its category this month. That money is already assigned.", "이번 달 카드 입금액이 해당 카테고리로 돌아갔습니다. 이미 배정된 금액입니다."),
+    ("Positive card balances count as money in your budget.", "카드의 양수 잔액은 예산의 자금에 포함됩니다."),
+    ("Daily example", "일일 예시"),
+    ("No queued reports", "대기 중인 보고서 없음"),
     ("Trash", "휴지통"),
     ("This is your own address. Sign in on your other device instead.", "본인 주소예요. 다른 기기에서 로그인하세요."),
     ("Already invited. Choose Show invitation or withdraw it first.", "이미 초대했어요. 초대 보기를 선택하거나 기존 초대를 취소하세요."),

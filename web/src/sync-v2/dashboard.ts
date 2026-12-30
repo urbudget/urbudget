@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { configuration, policyId } from "./monitor";
 import { STAGING_MS } from "./protocol";
-import { sharingReady, sharingRelease } from "./rollout";
+import { sharingReady, qualifiedReader } from "./rollout";
 
 // Run on an explicit admin read only. Inventory includes dormant installations.
 // It is deliberately separate from the recent activity sample on the Usage page.
@@ -21,7 +21,7 @@ export async function rolloutReport(env: Env) {
       SELECT
         (SELECT count(*) FROM devices) AS installations,
         (SELECT count(*) FROM devices WHERE app_version IS NULL) AS unknownVersions,
-        (SELECT count(*) FROM devices WHERE app_version='${sharingRelease}') AS currentVersion,
+        (SELECT count(*) FROM devices WHERE ${qualifiedReader("app_version")}) AS currentVersion,
         (SELECT count(*) FROM devices WHERE updated<>1 AND NOT recent) AS dormant,
         (SELECT count(*) FROM households WHERE n>1) AS multi,
         (SELECT count(*) FROM households WHERE n>1 AND ready=n) AS multiReady,

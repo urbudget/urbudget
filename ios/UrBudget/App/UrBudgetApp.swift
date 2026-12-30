@@ -469,7 +469,16 @@ struct RootView: View {
         sync.start()
         appStore.start()
         // Counted as in use, at most once a day, each time the app comes to the front.
-        Task.detached(priority: .utility) { UsageCounts.report() }
+        Task.detached(priority: .utility) {
+            // A profiling build can link an optimized Rust library.
+            #if !DEBUG
+            if Bundle.main.bundleIdentifier == "app.urbudget", let receipt = Bundle.main.appStoreReceiptURL {
+                let channel = UsageCounts.channel(receipt: receipt)
+                _ = try? NativeCore.service("reporting", ["action":"tick","channel":.string(channel)])
+            }
+            #endif
+            UsageCounts.report()
+        }
         AppRating.shared.opened()
     }
 
@@ -662,6 +671,9 @@ struct MainTabs: View {
         .animation(.snappy(duration: 0.25), value: actions.panel?.id)
         // A page's tour, over the tabs and their bar; asked for from anywhere, it goes to the page.
         .overlay { GuideTourLayer() }
+        .onChange(of: tab, initial: true) { _, current in
+            if current == .reports { NativeCore.reportingSignal("reports") }
+        }
         .onChange(of: GuideTour.shared.request) { _, request in if request != nil { tab = Self.tab(for: GuideTour.shared.page) } }
         // Another tab (a keyboard shortcut) ends it: its stops are its page's.
         .onChange(of: tab) { _, tab in if tab != Self.tab(for: GuideTour.shared.page) { GuideTour.shared.end() } }

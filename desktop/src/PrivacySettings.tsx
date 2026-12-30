@@ -1,3 +1,5 @@
+import { Reporting } from "./Reporting";
+import { desktop } from "./bridge";
 import { cloud } from "./cloud";
 import { errorText } from "./format";
 import { usePref } from "./prefs";
@@ -31,6 +33,7 @@ export function PrivacySettings() {
       <input type="checkbox" role="switch" checked={usageCounts} onChange={(e) => setUsageCounts(e.target.checked)} />
     </label>
     </div>
+    {desktop && <Reporting />}
     <button className="secondary" onClick={() => void cloud.open("/privacy/")
       .catch(e => toast({ message: errorText(e), tone: "error" }))}>{t("Privacy policy")}</button>
   </section>;

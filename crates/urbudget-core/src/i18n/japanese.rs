@@ -38,6 +38,23 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 ];
 
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Optional reports", "任意のレポート"),
+    ("Share feature usage", "機能の利用状況を共有"),
+    ("A random ID links daily feature counts on this device for up to 90 days.", "ランダムなIDでこの端末の日別利用回数を最長90日間関連付けます。"),
+    ("Share technical diagnostics", "技術診断を共有"),
+    ("Send error codes and speed ranges for up to 30 days. No budget details.", "エラーコードと処理時間の範囲を最長30日間送信します。予算の詳細は含みません。"),
+    ("View queued reports", "送信待ちレポートを表示"),
+    ("Turn off all reporting", "すべての報告をオフ"),
+    ("Reset reporting ID", "レポートIDをリセット"),
+    ("Delete reporting history", "レポート履歴を削除"),
+    ("Deletion pending", "削除待ち"),
+    ("No thanks", "いいえ、結構です"),
+    ("Reports paused", "報告を一時停止中"),
+    ("Try again", "再試行"),
+    ("A card credit went back to its category this month. That money is already assigned.", "今月、カードへの入金が元のカテゴリーに戻りました。このお金は割り当て済みです。"),
+    ("Positive card balances count as money in your budget.", "カードのプラス残高は予算の資金に含まれます。"),
+    ("Daily example", "日次の例"),
+    ("No queued reports", "送信待ちレポートなし"),
     ("Trash", "ゴミ箱"),
     ("This is your own address. Sign in on your other device instead.", "ご自身のアドレスです。別のデバイスでサインインしてください。"),
     ("Already invited. Choose Show invitation or withdraw it first.", "招待済みです。「招待を表示」を選ぶか、先に招待を取り消してください。"),

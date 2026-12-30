@@ -70,6 +70,11 @@ object NativeServices {
     /** One at a time and in order, so the engine always ends on the latest language. */
     private val languageLane = Dispatchers.IO.limitedParallelism(1)
     private val languageScope = CoroutineScope(SupervisorJob() + languageLane)
+    fun reportingSignal(name: String) {
+        languageScope.launch(Dispatchers.IO) {
+            runCatching { call("reporting", JSONObject().put("action", "signal").put("name", name)) }
+        }
+    }
     @Volatile private var foreground = false
     private val foregroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
@@ -116,6 +121,11 @@ object NativeServices {
      * counted and the next time the app comes to the front tries again.
      */
     fun reportUsage(context: Context) {
+        // Independent of the legacy daily count and its preference.
+        // Custom QA suffixes can also use a release-optimized library.
+        if (BuildConfig.BUILD_TYPE == "release" && BuildConfig.APPLICATION_ID == "app.urbudget" || BuildConfig.RUST_DEBUG) {
+            runCatching { call("reporting", JSONObject().put("action", "tick").put("channel", "play")) }
+        }
         val request = UsageCounts.request(NativePreferences(context)) ?: return
         runCatching { call("usage_report", request) }
     }

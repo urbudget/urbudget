@@ -112,9 +112,9 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
     async simulateSharingDowngrade(user) {
       if (!user.startsWith(accountId + "_") || !/^[a-zA-Z0-9_-]+$/.test(user)) throw new Error("Expected a local fixture account");
       await this.execute(`UPDATE sync_installations_v2 SET updated=1,app_version='1.2.0',platform='macos'
-        WHERE user_id='${user}' AND app_version IS NOT '1.2.0';
+        WHERE user_id='${user}' AND app_version IS NOT '1.2.0' AND app_version IS NOT '1.2.1';
         UPDATE sync_installations_v2 SET confirmed_scope=(SELECT json_array(platform,app_version,key_generation,catalog_epoch)
-          FROM sync_accounts_v2 WHERE user_id='${user}') WHERE user_id='${user}' AND confirmed_scope IS NULL`);
+          FROM sync_accounts_v2 WHERE user_id='${user}') WHERE user_id='${user}' AND app_version='1.2.0' AND confirmed_scope IS NULL`);
     },
     // The Worker writes to the same file, so one of them may have to wait for the other.
     execute: async sql => {

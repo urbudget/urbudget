@@ -38,6 +38,23 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 ];
 
 pub(super) const MESSAGES: &[(&str, &str)] = &[
+    ("Optional reports", "İsteğe bağlı raporlar"),
+    ("Share feature usage", "Özellik kullanımını paylaş"),
+    ("A random ID links daily feature counts on this device for up to 90 days.", "Rastgele bir kimlik bu cihazdaki günlük kullanım sayılarını en fazla 90 gün boyunca ilişkilendirir."),
+    ("Share technical diagnostics", "Teknik tanılamayı paylaş"),
+    ("Send error codes and speed ranges for up to 30 days. No budget details.", "Bütçe ayrıntıları olmadan hata kodlarını ve süre aralıklarını en fazla 30 gün gönder."),
+    ("View queued reports", "Bekleyen raporları göster"),
+    ("Turn off all reporting", "Tüm raporları kapat"),
+    ("Reset reporting ID", "Rapor kimliğini sıfırla"),
+    ("Delete reporting history", "Rapor geçmişini sil"),
+    ("Deletion pending", "Silme bekleniyor"),
+    ("No thanks", "Hayır, teşekkürler"),
+    ("Reports paused", "Raporlar duraklatıldı"),
+    ("Try again", "Tekrar dene"),
+    ("A card credit went back to its category this month. That money is already assigned.", "Bu ay karta gelen bir ödeme kategorisine geri döndü. Bu para zaten atanmış durumda."),
+    ("Positive card balances count as money in your budget.", "Pozitif kart bakiyeleri bütçedeki paraya dahildir."),
+    ("Daily example", "Günlük örnek"),
+    ("No queued reports", "Bekleyen rapor yok"),
     ("Trash", "Çöp Kutusu"),
     ("This is your own address. Sign in on your other device instead.", "Bu sizin adresiniz. Diğer cihazınızda oturum açın."),
     ("Already invited. Choose Show invitation or withdraw it first.", "Zaten davet edildi. Daveti göster'i seçin veya önce daveti geri çekin."),

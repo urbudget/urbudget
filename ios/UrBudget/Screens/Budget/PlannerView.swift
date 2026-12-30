@@ -48,6 +48,7 @@ struct PlannerView: View {
         .onChange(of: layout.pocket, initial: true) { _, pocket in planner.lay(pocket: pocket) }
         .background(Color.groupedBackground.ignoresSafeArea())
         .background { PlannerReads(planner: planner) }
+        .onAppear { NativeCore.reportingSignal("plan") }
         .lockedWhileSaving(applying)
         .sheet(item: $sheet, onDismiss: backToMonth) { sheet in
             switch sheet {

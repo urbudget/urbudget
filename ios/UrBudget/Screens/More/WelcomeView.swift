@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// is made until the walkthrough is skipped or assigns the money. The sample's banner opens it
 /// again, to leave the sample for a budget of your own.
 struct WelcomeView: View {
+    @AppStorage(UsageCounts.key) private var counts = true
     /// Set when leaving the sample budget (see `SampleBanner`).
     var leaving: SampleExit?
     /// With no budget open: the budgets this device has (kept copies, the trash, ones in the
@@ -101,6 +102,7 @@ struct WelcomeView: View {
                     Text("I already have a budget")
                 }
                 .disabled(store.busy)
+                if leaving == nil { Section { OptionalReports(usage: $counts, welcome: true) } }
                 FormErrorView(message: fileError)
             }
             .readableWidth(600)
@@ -163,6 +165,7 @@ struct WelcomeView: View {
     /// Opens the walkthrough on this device's draft, once whatever this screen is in has gone.
     private func start() {
         guard !store.busy else { return }
+        NativeCore.reportingSignal("setup")
         draft.save()
         let request = SetupSession.Request(leaving: leaving)
         guard presented else { SetupSession.shared.request = request; return }

@@ -1,5 +1,5 @@
 import { observe, offer } from "./monitor";
-import { importing, sharingReady, sharingRelease } from "./rollout";
+import { importing, sharingReady, qualifiedReader } from "./rollout";
 import { canDeliver, guestAccess, sponsoring, decline, claim, readable, visibleHead, unlocked, signedIn, validSession, membership, needsMaintenance, needsUpdate, shareable } from "./resources";
 import { MAX_CELLS_BODY, readCells, writeCells } from "./personal";
 import { enabled, fastSaves, notify, subscribe } from "./live";
@@ -90,9 +90,17 @@ syncV2.get("/bootstrap", async c => {
   // Recheck either direction. A downgraded installation can bootstrap and
   // crash before it reports its profile. Do not keep its former capability.
   const installation = c.req.header("X-Sync-Installation");
-  if (installation) await statement(c.env.DB, `UPDATE sync_installations_v2 SET updated=$capability
-    WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated<>$capability`,
-    { user: user(c), id: installation, capability: capable(c) }).run();
+  if (installation) {
+    // Through 1.2.0, bootstrap carries capability alone. Only a declared profile
+    // can replace the last catalog profile. An explicit malformed one fails closed.
+    const described = c.req.header("X-Sync-Platform") !== undefined || c.req.header("X-Sync-Version") !== undefined;
+    const profile = described ? ",platform=$platform,app_version=$version" : "";
+    const changed = described ? " OR platform IS NOT $platform OR app_version IS NOT $version" : "";
+    await statement(c.env.DB, `UPDATE sync_installations_v2 SET updated=$capability${profile}
+      WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0
+        AND (updated<>$capability${changed})`,
+      { user: user(c), id: installation, capability: capable(c), ...(described ? deviceProfile(c) : {}) }).run();
+  }
   const moving = await readiness(c.env, user(c), c.req.header("X-Sync-Installation") ?? "");
   const legacy = !a || a.protocol === 1 ? await statement(c.env.DB, "SELECT CAST(generation AS TEXT) AS generation,salt,key_check FROM sync_keys WHERE user_id=$user", { user: user(c) }).first<{ generation: string; salt: string; key_check: string }>() : null;
   const keyGeneration = a?.protocol === 2 ? a.key_generation : legacy?.generation ?? null;
@@ -272,7 +280,7 @@ syncV2.post("/installations/synced", async c => {
       confirmed_scope=json_array($platform,$version,$generation,$epoch)
     WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0 AND updated=1
       AND platform=$platform AND app_version=$version
-      AND (last_synced_at IS NULL OR last_synced_at<$at)
+      AND (last_synced_at IS NULL OR last_synced_at<$at OR (last_synced_at=$at AND confirmed_scope IS NULL))
       AND EXISTS (SELECT 1 FROM sync_accounts_v2 WHERE user_id=$user AND protocol=2
         AND key_generation=$generation AND catalog_epoch=$epoch)
       AND NOT EXISTS (SELECT 1 FROM sync_staging_v2 WHERE user_id=$user AND installation_id=$id)`,
@@ -316,7 +324,7 @@ async function seen(c: Context<AppEnv>) {
   try {
     await statement(c.env.DB, `UPDATE sync_installations_v2 SET last_seen_at=$at,cut_off=0,updated=$capable,
       platform=$platform,app_version=$version,
-      confirmed_scope=CASE WHEN $held=1 AND $capable=1 AND $version='${sharingRelease}'
+      confirmed_scope=CASE WHEN $held=1 AND $capable=1 AND ${qualifiedReader("$version")}
         AND confirmed_scope IS NULL AND EXISTS(SELECT 1 FROM sync_accounts_v2
           WHERE user_id=$user AND protocol=2 AND key_generation=$generation AND catalog_epoch=$epoch)
         AND NOT EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND state='active')
@@ -325,7 +333,7 @@ async function seen(c: Context<AppEnv>) {
       WHERE user_id=$user AND installation_id=$id AND status='active'
       AND CASE WHEN cut_off=1 THEN $held=1 ELSE last_seen_at IS NULL OR last_seen_at<$before OR updated<>$capable
         OR platform IS NOT $platform OR app_version IS NOT $version
-        OR (confirmed_scope IS NULL AND $held=1 AND $version='${sharingRelease}' AND $capable=1
+        OR (confirmed_scope IS NULL AND $held=1 AND ${qualifiedReader("$version")} AND $capable=1
           AND NOT EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND state='active')) END`,
       { ...identity, at: now(), held: held === "1" ? 1 : 0, before: new Date(Date.now() - 120_000).toISOString() }).run();
   } catch (error) {
@@ -609,7 +617,7 @@ syncV2.post("/sharing/keys",async c=>{
   // This never grants owner readiness or substitutes for a sync of real data.
   if (keyId !== undefined) await statement(c.env.DB,`UPDATE sync_installations_v2
     SET confirmed_scope=json_array(platform,app_version,$generation,$epoch,'empty')
-    WHERE user_id=$user AND installation_id=$id AND updated=1 AND app_version='${sharingRelease}'
+    WHERE user_id=$user AND installation_id=$id AND updated=1 AND ${qualifiedReader("app_version")}
       AND confirmed_scope IS NULL AND ${unlocked}
       AND EXISTS(SELECT 1 FROM sync_sharing_keys WHERE user_id=$user AND generation=$generation)
       AND NOT EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND state='active')

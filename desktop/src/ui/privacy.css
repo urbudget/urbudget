@@ -39,3 +39,9 @@
 input.amount-masked {
   cursor: pointer;
 }
+
+.optional-reports { margin: 1rem 0; min-width: 0; padding: 0; border: 0; }
+.optional-reports legend { font-weight: 600; padding: 0 0 .5rem; }
+.optional-reports summary { cursor: pointer; margin-block: .75rem; }
+.optional-reports pre { overflow: auto; max-height: 14rem; }
+.report-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block: .75rem; }

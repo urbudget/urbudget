@@ -1,20 +1,14 @@
 # UrBudget 1.2.1 — Product analytics and diagnostics
 
-**Proposed on 28 December 2026 · Deferred · No implementation started**
+**App release preparation on 30 December 2026 · New reporting remains off**
+
+See [implementation and qualification](STATUS.md) for the working scope, evidence and remaining release decisions. The original design below records the intended measurements and acceptance criteria.
 
 The goal is to learn where people get stuck, which features they return to and whether an update makes the app easier to use. Keep budgets private and fully usable offline. The [measurement guide](measurements.md) defines the questions, denominators and evidence for each decision.
 
-## When to start
+## Before any external rollout
 
-Read the [1.2.0 handoff](../1.2.0-rollout/STATUS.md) and [rollout plan](../1.2.0-rollout/README.md) first. Leave the observation process, feature settings, app releases and production services alone. This document authorizes no implementation or deployment.
-
-Start only after the owner confirms 1.2.0 has been successfully managed and asks to proceed. Record the following evidence at that point.
-
-- The full production observation window has been reviewed, including missing samples, scheduled cleanup, encrypted file checks, mixed-version sync and any incidents.
-- The operator has recorded the actual release and upgrade outcome for each channel, including Microsoft Store delivery. Any remaining holds are intentional and documented. A stability or data-loss issue takes priority over analytics.
-- The owner has reviewed the first questions to answer against actual 1.2.0 feedback. A deliberately disabled feature can stay disabled. An elapsed timer alone never starts 1.2.1.
-
-Freeze a fresh baseline from the verified release and server revisions when work begins. Record client tags, server revision, effective policy, active distributions, affected users' reports in aggregate, and open issues. Keep the frozen 1.2.0 builds reproducible.
+The owner authorized local implementation during the 1.2.0 observation. Review [the 1.2.0 handoff](../1.2.0-rollout/STATUS.md) and [rollout plan](../1.2.0-rollout/README.md) separately before a rollout decision. Confirm the full observation, gaps, scheduled cleanup, encrypted file checks, mixed versions, incidents and actual channel outcomes including Microsoft Store. Preserve the frozen 1.2.0 builds. Any stability or data-loss issue takes priority. This plan authorizes no release, production action or change to monitoring.
 
 ## What already exists
 
@@ -25,7 +19,7 @@ Freeze a fresh baseline from the verified release and server revisions when work
 | [Sync readiness](../../../web/src/sync-v2/dashboard.ts) and [optional rollout observations](../../../web/src/sync-v2/monitor.ts) | Device compatibility, eligibility and delivery of a rollout | Preserve the existing short retention and access controls. Do not use account or sync installation IDs for product analytics. |
 | [App privacy notice](../../../web/public/privacy/app/index.html) and [existing follow-ups](../../FOLLOW-UPS.md) | Current commitments and known counting limitations | Review defaults, duplicate starts, offline cohorts, abuse controls and provider permissions before expanding collection. |
 
-When implementation starts, trace the current boundaries in the [desktop reporting hook](../../../desktop/src/usage.ts), [Android usage adapter](../../../android/app/src/main/java/app/urbudget/nativeapp/UsageCounts.kt), [iOS app lifecycle](../../../ios/UrBudget/App/UrBudgetApp.swift) and [shared service runtime](../../../crates/urbudget-services/src/runtime.rs). Keep the legacy reporting calls compatible. Give new metrics a separate, versioned contract so an upgrade or downgrade cannot silently change the meaning of an existing choice.
+Review the existing boundaries in the [desktop reporting hook](../../../desktop/src/usage.ts), [Android usage adapter](../../../android/app/src/main/java/app/urbudget/nativeapp/UsageCounts.kt), [iOS app lifecycle](../../../ios/UrBudget/App/UrBudgetApp.swift) and [shared service runtime](../../../crates/urbudget-services/src/runtime.rs). Keep the legacy reporting calls compatible. Give new metrics a separate, versioned contract so an upgrade or downgrade cannot silently change the meaning of an existing choice.
 
 ## Proposed experience
 
@@ -86,4 +80,4 @@ Start with local synthetic traffic, then an isolated test service and consenting
 
 ## Handoff for the next operator
 
-All seven stages are pending. When authorized to begin, add a dated decision log here with the 1.2.0 outcome, scope, owner, revisions, decisions on consent and identifiers, thresholds, completed stages, tests, unresolved risks and next action. Keep real reports and credentials outside Git. The first deliverable is a reviewed measurement catalogue and sample reports using invented data.
+Use the [current handoff](STATUS.md). Keep real reports and credentials outside Git. Keep the service and collection changes separate from app distribution.

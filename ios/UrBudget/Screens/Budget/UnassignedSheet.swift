@@ -171,6 +171,7 @@ struct UnassignedSheet: View {
         .loadPage("unassigned.outcomes", scope: store.month, version: store.version, into: $outcomes) {
             try await quickAssignOutcomes(store)
         }
+        .onAppear { NativeCore.reportingSignal("assign") }
         .task(id: "\(store.version)|\(store.month)") {
             let next = await Guide.explain(store, ["kind": "unassigned"])
             if !Task.isCancelled, next != explanation { withAnimation(.snappy) { explanation = next } }

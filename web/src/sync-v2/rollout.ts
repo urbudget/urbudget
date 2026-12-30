@@ -51,7 +51,11 @@ export const privateReady = `(${registered("$user","$id")} AND NOT ${oldReader("
 
 // Only qualified releases. The generic private-reader bit is also sent by
 // 1.1.2. This is compatibility evidence, never identity or access authority.
-export const sharingRelease = "1.2.0";
+// Explicitly qualify each reader. Keep the exact reported version in confirmed_scope,
+// so even an upgrade between supported versions needs fresh sync evidence.
+export const sharingReleases = ["1.2.0", "1.2.1"] as const;
+export const qualifiedReader = (column: "device.app_version" | "$version" | "app_version") =>
+  `COALESCE(${column} IN (${sharingReleases.map(v => `'${v}'`).join(",")}),0)`;
 export function sharingReady(user: string, guest = false, id?: string) {
   const scope = "device.platform,device.app_version,acct.key_generation,acct.catalog_epoch";
   // A new unpaid guest has no budget to complete until after acceptance.
@@ -61,7 +65,7 @@ export function sharingReady(user: string, guest = false, id?: string) {
     AND NOT EXISTS(SELECT 1 FROM sync_members m0 WHERE m0.user_id=device.user_id AND m0.status='active'))` : "";
   return `(${registered(user,id)} AND NOT EXISTS(
     SELECT 1 FROM sync_installations_v2 device LEFT JOIN sync_accounts_v2 acct ON acct.user_id=device.user_id
-    WHERE ${active(user)} AND (device.updated<>1 OR device.app_version IS NOT '${sharingRelease}'
+    WHERE ${active(user)} AND (device.updated<>1 OR NOT ${qualifiedReader("device.app_version")}
       OR device.platform IS NULL OR acct.protocol IS NOT 2 OR acct.key_generation IS NULL
       OR device.confirmed_scope IS NULL OR NOT (device.confirmed_scope=json_array(${scope})${empty}))))`;
 }

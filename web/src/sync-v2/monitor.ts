@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import type { Defer } from "./live";
-import { cohorts, percentage, sharingRelease, type Cohort } from "./rollout";
+import { cohorts, percentage, sharingReleases, type Cohort } from "./rollout";
 import { sha256 } from "../util";
 
 export type Feature = Cohort | "guest" | "publication";
@@ -24,7 +24,7 @@ export function configuration(env: Env) {
     import: env.SYNC_V2_ENABLED === "1",
   };
   return {
-    enabled: monitoring(env), sharingRelease,
+    enabled: monitoring(env), sharingRelease: sharingReleases.join(" / "), sharingReleases,
     conversion: env.SYNC_LEGACY_CONVERSION_ENABLED === "1",
     revision: env.SYNC_ROLLOUT_REVISION ?? "unlabelled",
     restricted: env.SYNC_ROLLOUT_PILOTS !== undefined,

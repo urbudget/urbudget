@@ -53,7 +53,7 @@ internal fun WelcomeScreen(session: SetupSession, busy: Boolean, start: (SetupDr
     var formatting by rememberSaveable { mutableStateOf(false) }
     // How budgeting works, from the quiet link under the button; its last card starts the walkthrough.
     var lesson by rememberSaveable { mutableStateOf(false) }
-    fun begin() { if (!busy) start(draft) }
+    fun begin() { if (!busy) { app.urbudget.nativeapp.NativeServices.reportingSignal("setup"); start(draft) } }
     Box(Modifier.fillMaxSize().background(ur.bg), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 600.dp).fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -81,6 +81,7 @@ internal fun WelcomeScreen(session: SetupSession, busy: Boolean, start: (SetupDr
                 ListRow(stringResource(R.string.welcome_import), subtitle = stringResource(R.string.welcome_import_detail), icon = Icons.Outlined.FileOpen, onClick = { if (!busy) importFile() }, divider = true)
                 ListRow(stringResource(R.string.welcome_sign_in), subtitle = stringResource(R.string.cloud_sign_in_intro), icon = Icons.Outlined.CloudSync, onClick = { if (!busy) signIn() })
             }
+            if (exportFile == null) ListCard { OptionalReports(LocalPreferences.current, welcome = true) }
             if (exportFile != null) ListCard { ListRow(stringResource(R.string.welcome_export_recovery), icon = Icons.Outlined.FileUpload, onClick = exportFile) }
         }
     }
