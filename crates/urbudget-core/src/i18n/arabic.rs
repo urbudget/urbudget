@@ -13,8 +13,6 @@
 /// reach people through the account, sync and billing services (`i18n::translate`). Keep each
 /// English text exactly as the server writes it; a test checks they're still there.
 pub(super) const SERVER: &[(&str, &str)] = &[
-    ("Your synced budgets would pass the 1 GB limit.", "ستتجاوز ميزانياتك المتزامنة حد 1 غيغابايت."),
-    ("Sync needs an active subscription. Open Account & sync settings to continue.", "تحتاج المزامنة إلى اشتراك نشط. افتح إعدادات الحساب والمزامنة للمتابعة."),
     // Signing in
     ("Sign in to continue.", "سجّل الدخول للمتابعة."),
     ("Enter a valid email address.", "أدخل بريدًا إلكترونيًا صالحًا."),

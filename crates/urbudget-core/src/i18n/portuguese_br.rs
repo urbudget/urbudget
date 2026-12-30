@@ -2,8 +2,6 @@
 //! See docs/LOCALIZATION.md and docs/LOCALIZATION-GLOSSARY.md.
 
 pub(super) const SERVER: &[(&str, &str)] = &[
-    ("Your synced budgets would pass the 1 GB limit.", "Seus orçamentos sincronizados ultrapassariam o limite de 1 GB."),
-    ("Sync needs an active subscription. Open Account & sync settings to continue.", "A sincronização precisa de uma assinatura ativa. Abra as configurações de Conta e sincronização para continuar."),
     ("Sign in to continue.", "Entre para continuar."),
     ("Enter a valid email address.", "Digite um endereço de e-mail válido."),
     ("Too many attempts. Wait a few minutes and try again.", "Muitas tentativas. Aguarde alguns minutos e tente novamente."),

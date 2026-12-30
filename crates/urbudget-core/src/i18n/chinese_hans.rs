@@ -2,8 +2,6 @@
 //! See docs/LOCALIZATION.md and docs/LOCALIZATION-GLOSSARY.md.
 
 pub(super) const SERVER: &[(&str, &str)] = &[
-    ("Your synced budgets would pass the 1 GB limit.", "您同步的预算将超过 1 GB 的上限。"),
-    ("Sync needs an active subscription. Open Account & sync settings to continue.", "同步需要有效的订阅。请打开“账号与同步”设置以继续。"),
     ("Sign in to continue.", "请登录以继续。"),
     ("Enter a valid email address.", "请输入有效的电子邮件地址。"),
     ("Too many attempts. Wait a few minutes and try again.", "尝试次数过多，请稍等几分钟再试。"),
