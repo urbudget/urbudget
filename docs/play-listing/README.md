@@ -208,7 +208,9 @@ The first release of UrBudget on Google Play.
 
 ## Graphics
 
-All in [graphics/](graphics/). Upload the screenshots in this order.
+The current set, in 14 languages and for phones, both tablet sizes and Chromebooks, comes from
+[scripts/screenshots](../../scripts/screenshots/README.md), which also says how it is made and in which
+order the slides go. What follows is the first, English set of November 2026, in [graphics/](graphics/).
 
 | File | Use | Size |
 | --- | --- | --- |

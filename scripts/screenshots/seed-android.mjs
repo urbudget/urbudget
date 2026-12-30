@@ -378,13 +378,13 @@ export function buildLocalizedDb(lang, outDir, { pkg = PKG } = {}) {
   const schedules = [
     {
       id: 'sched-streaming',
-      nextDate: '2026-12-14',
-      anchorDate: '2026-12-14',
+      nextDate: '2026-12-16',
+      anchorDate: '2026-12-16',
       frequency: 'monthly',
       paused: false,
       transaction: {
         id: 'sched-tx-streaming',
-        date: '2026-12-14',
+        date: '2026-12-16',
         accountId: 'acc-card',
         payee: p.streaming,
         memo: '',
@@ -397,13 +397,13 @@ export function buildLocalizedDb(lang, outDir, { pkg = PKG } = {}) {
     },
     {
       id: 'sched-insurance',
-      nextDate: '2026-12-18',
-      anchorDate: '2026-12-18',
+      nextDate: '2026-12-15',
+      anchorDate: '2026-12-15',
       frequency: 'monthly',
       paused: false,
       transaction: {
         id: 'sched-tx-insurance',
-        date: '2026-12-18',
+        date: '2026-12-15',
         accountId: 'acc-checking',
         payee: p.insurance,
         memo: '',
@@ -416,13 +416,13 @@ export function buildLocalizedDb(lang, outDir, { pkg = PKG } = {}) {
     },
     {
       id: 'sched-internet',
-      nextDate: '2026-12-22',
-      anchorDate: '2026-12-22',
+      nextDate: '2027-01-05',
+      anchorDate: '2027-01-05',
       frequency: 'monthly',
       paused: false,
       transaction: {
         id: 'sched-tx-internet',
-        date: '2026-12-22',
+        date: '2027-01-05',
         accountId: 'acc-card',
         payee: p.internet,
         memo: '',
@@ -520,9 +520,12 @@ export function buildLocalizedDb(lang, outDir, { pkg = PKG } = {}) {
     .run(identity, spec.smsSender, spec.smsSender.toLowerCase(), sinceMs);
 
   // Corner Coffee has the newest timestamp so it appears at the very top of Review when expanded!
+  // Rounded to a currency's coarse steps, the bakery's amount can equal a coffee already in the budget,
+  // and Review would ask about a duplicate: it is dearer there.
+  const bakery = [14.5, 11.8].some((usd) => amt(spec, usd) === amt(spec, 12.5)) ? 17.5 : 12.5;
   const pendingSpecs = [
     { id: 'sms:demo01', date: '2026-12-11', ts: '2026-12-11T12:18:00Z', payee: p.coffee1, accountId: 'acc-card', categoryId: 'cat-coffee', usd: 6.4 },
-    { id: 'sms:demo02', date: '2026-12-11', ts: '2026-12-11T08:42:00Z', payee: p.bakery, accountId: 'acc-card', categoryId: 'cat-coffee', usd: 12.5 },
+    { id: 'sms:demo02', date: '2026-12-11', ts: '2026-12-11T08:42:00Z', payee: p.bakery, accountId: 'acc-card', categoryId: 'cat-coffee', usd: bakery },
     { id: 'sms:demo03', date: '2026-12-10', ts: '2026-12-10T20:35:00Z', payee: p.dining2, accountId: 'acc-card', categoryId: 'cat-dining', usd: 46.0 },
     { id: 'sms:demo04', date: '2026-12-10', ts: '2026-12-10T18:15:00Z', payee: p.groceries1, accountId: 'acc-card', categoryId: 'cat-groceries', usd: 64.8 },
     { id: 'sms:demo05', date: '2026-12-09', ts: '2026-12-09T16:40:00Z', payee: p.bookshop, accountId: 'acc-card', categoryId: 'cat-fun', usd: 28.5 },
@@ -625,6 +628,36 @@ export function seedEmulator({ adbBin, serial, lang, pkg = PKG, prepare }) {
       `cp /data/local/tmp/urbudget_prefs.xml shared_prefs/native-preferences.xml`,
     ].join(' && ');
     adb(['shell', `run-as ${pkg} sh -c '${installCmd}'`]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Lists the seeded budget as the open one. A budget file the app's library has never seen is offered
+ * as recovered work, not opened, so the first seed on an install opens the app once and marks the
+ * entry active. Later languages replace the file behind the same entry.
+ */
+export function registerBudget({ adbBin, serial, pkg = PKG }) {
+  const adb = (args) => execFileSync(adbBin, serial ? ['-s', serial, ...args] : args, { stdio: 'pipe', maxBuffer: 32 * 1024 * 1024 });
+  const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  adb(['shell', `am start -W -S -n ${pkg}/app.urbudget.nativeapp.MainActivity`]);
+  wait(5000);
+  adb(['shell', 'am', 'force-stop', pkg]);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'urbudget-library-'));
+  try {
+    const local = path.join(tmpDir, 'library.sqlite3');
+    for (const ext of ['', '-wal']) {
+      fs.writeFileSync(local + ext, adb(['exec-out', `run-as ${pkg} cat files/native/library.sqlite3${ext} 2>/dev/null`]));
+    }
+    const db = new DatabaseSync(local);
+    db.exec("UPDATE local_budgets SET lifecycle='active', status=NULL, last_opened='2026-12-11T06:00:00Z'");
+    db.exec('DELETE FROM sync_hints');
+    db.prepare('UPDATE app_state SET current_id=?').run(BUDGET_ID);
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    db.close();
+    adb(['push', local, '/data/local/tmp/urbudget_library.sqlite3']);
+    adb(['shell', `run-as ${pkg} sh -c 'rm -f files/native/library.sqlite3-wal files/native/library.sqlite3-shm && cp /data/local/tmp/urbudget_library.sqlite3 files/native/library.sqlite3'`]);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

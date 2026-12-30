@@ -141,6 +141,8 @@ final class DriverTests: XCTestCase {
             log = FileHandle(forWritingAtPath: path)
         }
         app = XCUIApplication(bundleIdentifier: plan["bundleId"] as? String ?? "app.urbudget.native")
+        // `attach`: the steps act on the app as it already runs, which capture-ios.mjs launched.
+        if plan["attach"] as? Bool == true { app.activate() }
         for scene in plan["scenes"] as? [[String: Any]] ?? [] {
             let name = scene["name"] as? String ?? "?"
             do {
